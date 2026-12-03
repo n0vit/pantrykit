@@ -24,6 +24,7 @@ export {
 } from './execution/Surface.ts';
 export type { AnyToastSpec, ToastPresentation, ToastSpec } from './execution/ToastSpec.ts';
 export * as Api from './query/Api.ts';
+export { MutationNoAnswer } from './query/ApiMutation.ts';
 export {
   type Before,
   type Check,
