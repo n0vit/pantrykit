@@ -1,0 +1,132 @@
+import { useAtomValue } from '@effect/atom-react';
+import { Data, Effect, Equal, HashMap, Option, Stream, SubscriptionRef } from 'effect';
+import { Atom, AtomRegistry } from 'effect/reactivity';
+import * as React from 'react';
+import type { Place } from '../execution/Place.ts';
+import { type SurfaceEntry, Surfaces } from '../execution/Surface.ts';
+import type { Opened } from './Place.ts';
+
+/** Where a host renders: a slot of a surface. Data, because atom families key by equality. */
+export class HostSlot extends Data.Class<{
+  readonly surface: string;
+  readonly slot: string;
+}> {}
+
+/**
+ * The instance a slot shows in a place just opened there, made by the def the slot holds from
+ * the params it was opened with. `None` when there is nothing to show: no def on the slot, or a
+ * place the surface has already left, whose successor opens a place of its own.
+ */
+export type Placement<R> = (
+  slot: HostSlot,
+  place: Place
+) => Effect.Effect<Option.Option<Opened>, never, R>;
+
+/** One opening of a slot and its instance; `serial` is new on every open. */
+export interface Shown {
+  readonly serial: number;
+  readonly place: Place;
+  readonly opened: Opened;
+}
+
+export interface Instances {
+  /** The instance a slot's host renders. Reading it builds nothing. */
+  readonly of: (slot: HostSlot) => Atom.Atom<Option.Option<Shown>>;
+  /**
+   * Builds each slot's instance as its place opens and drops it as it closes, so an instance is
+   * made by the surface's lifecycle, never by a render. Mounted for the app's life.
+   */
+  readonly driver: Atom.Atom<unknown>;
+}
+
+interface Opening {
+  readonly serial: number;
+  readonly place: Place;
+}
+
+const openingsOf = (entries: ReadonlyArray<SurfaceEntry>): HashMap.HashMap<HostSlot, Opening> =>
+  HashMap.fromIterable(
+    entries.map((entry): [HostSlot, Opening] => [
+      new HostSlot({ surface: entry.origin.surface, slot: entry.origin.slot }),
+      entry,
+    ])
+  );
+
+export const makeInstances = <R,>(
+  runtime: Atom.AtomRuntime<Surfaces | R, unknown>,
+  placement: Placement<R | AtomRegistry.AtomRegistry>
+): Instances => {
+  const shown = Atom.make(HashMap.empty<HostSlot, Shown>()).pipe(Atom.keepAlive);
+
+  const driver = runtime.atom(
+    Effect.gen(function* () {
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const surfaces = yield* Surfaces;
+      // The openings of now, not of the change that woke the driver: changes queue while a
+      // placement runs, and one of them can name a place already closed.
+      const current = Effect.map(SubscriptionRef.get(surfaces.entries), openingsOf);
+      const stillOpen = (slot: HostSlot, opening: Opening) =>
+        Effect.map(current, (now) =>
+          Option.exists(HashMap.get(now, slot), (open) => open.place === opening.place)
+        );
+      // Only a place new to its slot is placed: hiding changes an entry, not its place.
+      // A place that closed while it was placed is dropped; its successor's change is queued.
+      const reconcile = Effect.gen(function* () {
+        const openings = yield* current;
+        const before = registry.get(shown);
+        const next = yield* Effect.reduce(
+          openings,
+          () => HashMap.filter(before, (_, slot) => HashMap.has(openings, slot)),
+          (acc: HashMap.HashMap<HostSlot, Shown>, [slot, opening]) =>
+            Option.exists(HashMap.get(acc, slot), (was) => was.place === opening.place)
+              ? Effect.succeed(acc)
+              : Effect.gen(function* () {
+                  const opened = yield* placement(slot, opening.place);
+                  if (Option.isNone(opened) || !(yield* stillOpen(slot, opening))) {
+                    return HashMap.remove(acc, slot);
+                  }
+                  return HashMap.set(acc, slot, {
+                    serial: opening.serial,
+                    place: opening.place,
+                    opened: opened.value,
+                  });
+                })
+        );
+        if (!Equal.equals(before, next)) registry.set(shown, next);
+      });
+      // A change can arrive in the middle of the app's own update: a router write opens a page
+      // while the atoms derived from the router are still stale. Placement reads those atoms, so
+      // it waits for that update to finish.
+      yield* Stream.runForEach(SubscriptionRef.changes(surfaces.entries), () =>
+        Effect.andThen(Effect.yieldNow, reconcile)
+      );
+    })
+  );
+
+  return {
+    of: Atom.family((slot: HostSlot) => Atom.map(shown, HashMap.get(slot))),
+    driver,
+  };
+};
+
+interface HostProps {
+  readonly instances: Instances;
+  readonly surface: string;
+  readonly slot: string;
+  readonly children: React.ReactNode;
+}
+
+/**
+ * Renders `children` in the instance of the slot's current opening. It reads nothing else, so a
+ * change of state re-renders the components that read it, never the host; a new opening remounts
+ * the subtree. Until the slot's instance is built it renders nothing, which can be one render
+ * late.
+ */
+export function Host({ instances, surface, slot, children }: HostProps) {
+  return Option.match(useAtomValue(instances.of(new HostSlot({ surface, slot }))), {
+    onNone: () => null,
+    onSome: ({ serial, opened }) => (
+      <React.Fragment key={serial}>{opened.provide(children)}</React.Fragment>
+    ),
+  });
+}
