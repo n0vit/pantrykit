@@ -74,11 +74,11 @@ export class Surfaces extends Context.Service<Surfaces, SurfacesShape>()(
             Effect.suspend(() => {
               const held = heldOf(surface);
               const origin = new Origin({ surface: surface.name, slot, key });
+              const left = surface.exclusive ? Array.from(held.values()) : [];
               const present = surface.exclusive
-                ? Array.from(held.values()).some((h) => Equal.equals(h.entry.origin, origin))
+                ? left.some((h) => Equal.equals(h.entry.origin, origin))
                 : held.has(slot);
               if (present) return Effect.void;
-              const left = surface.exclusive ? Array.from(held.values()) : [];
               return Effect.gen(function* () {
                 const opening = yield* places.open(origin);
                 if (surface.exclusive) held.clear();

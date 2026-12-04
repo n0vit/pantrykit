@@ -30,8 +30,8 @@ export interface Placeable<Params, R> {
   /** Equal for params that differ only in state; another key is another instance. */
   readonly key: (params: Params) => string;
   /**
-   * The instance in `place`, made on first ask. `url` is where a page keeps its state; a window,
-   * given `None`, keeps it in the instance.
+   * The instance in `place`, made on first ask. Given `url`, the state lives in the URL; given
+   * `None`, it lives in the instance.
    */
   readonly open: (
     place: Place,
@@ -155,13 +155,11 @@ interface AnyPartDef<Props, S, R> {
 
 // Instances
 
-type ResultsOf<Q> = {
-  readonly [K in keyof Q]: Q[K] extends PartQuery<infer _G, infer _C, infer V, infer E>
-    ? Atom.Atom<AsyncResult.AsyncResult<V, E>>
-    : never;
-};
+type ResultOf<Q, K extends keyof Q> = Q[K] extends PartQuery<infer _G, infer _C, infer V, infer E>
+  ? AsyncResult.AsyncResult<V, E>
+  : never;
 
-type ResultOf<Q, K extends keyof Q> = ResultsOf<Q>[K] extends Atom.Atom<infer T> ? T : never;
+type ResultsOf<Q> = { readonly [K in keyof Q]: Atom.Atom<ResultOf<Q, K>> };
 
 type ExecutionInput<X> = X extends Execution<infer I, infer _A, infer _E, infer _R, infer _P>
   ? I
@@ -305,11 +303,11 @@ const makeQueryBuilder = <Groups, Ctx>(): QueryBuilder<Groups, Ctx> =>
   );
 
 /**
- * A page's state: the fields of the URL that are not props, written back into it, so the URL is
- * the only copy. It follows the URL only while the URL names its instance and the instance is
- * open. Once the router moves to another id, or the instance closes, it keeps its last value and
- * drops writes, so a run that settles late never stamps its tab on another page, not even on a
- * later opening of the same id.
+ * State kept in the URL: the fields of the URL that are not props, written back into it, so the
+ * URL is the only copy. It follows the URL only while the URL names its instance and the instance
+ * is open. Once the URL moves to another key, or the instance closes, it keeps its last value and
+ * drops writes, so a run that settles late never writes into another instance, not even a later
+ * opening of the same key.
  */
 const urlState = <Params, S>(
   url: Atom.Writable<Params>,
@@ -388,7 +386,7 @@ export const makePlaces = <R, Groups>(
             const opened = split(params);
             const own = key(params);
             // The props win over anything a state write carries, and fields a write leaves out
-            // are cleared, as they would be in a window's own state.
+            // are cleared, as they would be in state the instance keeps itself.
             const join = (whole: Params, next: S) =>
               ({ ...next, ...Struct.pick(whole, options.props) }) as Params;
             const state = yield* Option.match(url, {
@@ -550,9 +548,7 @@ export const makePlaces = <R, Groups>(
     const def: PartDef<Props, S, PS, Q, F, X> = {
       name,
       use: () => useInstance(place.name, place.Context).part(def),
-      // `results` is built key by key from `Q`, which the mapped type cannot follow.
-      useResult: (key) =>
-        useAtomValue(def.use().results[key] as unknown as Atom.Atom<ResultOf<Q, typeof key>>),
+      useResult: (key) => useAtomValue(def.use().results[key]),
     };
     place.parts.push({ name, make });
     return def;

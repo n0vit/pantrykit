@@ -49,7 +49,7 @@ export interface Submission {
   readonly afterRefetch: Option.Option<Duration.Duration>;
 }
 
-/** One run as its readers see it: the button, the toast coordinator, a reopened window. */
+/** One run as its readers see it: the button, the toast coordinator, a reopened place. */
 export interface RunState {
   readonly runId: number;
   readonly execution: string;
