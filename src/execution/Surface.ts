@@ -1,4 +1,4 @@
-import { Context, Effect, Equal, Layer, Option, SubscriptionRef } from 'effect';
+import { Context, Effect, Equal, Layer, Option, Semaphore, SubscriptionRef } from 'effect';
 import { gonePlace, type Opening, Places } from './InstanceMap.ts';
 import { CurrentPlace, Origin, type Place } from './Place.ts';
 
@@ -50,6 +50,12 @@ export class Surfaces extends Context.Service<Surfaces, SurfacesShape>()(
       const places = yield* Places;
       const entries = yield* SubscriptionRef.make<ReadonlyArray<SurfaceEntry>>([]);
       const holds = new Map<string, Map<string, Held>>();
+      // A change and the snapshot it publishes happen as one step, so concurrent changes neither
+      // publish out of order nor both replace the same predecessor.
+      const lock = Semaphore.makeUnsafe(1);
+      const serialized = lock.withPermits(1);
+      const closeAll = (left: ReadonlyArray<Held>) =>
+        Effect.forEach(left, (h) => h.opening.close, { discard: true });
 
       const heldOf = (surface: SurfaceKind) => {
         const held = holds.get(surface.name) ?? new Map<string, Held>();
@@ -71,46 +77,64 @@ export class Surfaces extends Context.Service<Surfaces, SurfacesShape>()(
           ),
         open: (surface, slot, key) =>
           Effect.uninterruptible(
-            Effect.suspend(() => {
-              const held = heldOf(surface);
-              const origin = new Origin({ surface: surface.name, slot, key });
-              const left = surface.exclusive ? Array.from(held.values()) : [];
-              const present = surface.exclusive
-                ? left.some((h) => Equal.equals(h.entry.origin, origin))
-                : held.has(slot);
-              if (present) return Effect.void;
-              return Effect.gen(function* () {
-                const opening = yield* places.open(origin);
-                if (surface.exclusive) held.clear();
-                held.set(slot, {
-                  entry: { origin, serial: opening.serial, visible: true, place: opening.place },
-                  opening,
-                });
-                // The successor is published before the one it replaces closes, so a watcher of
-                // the entries never sees the surface empty in between.
-                yield* publish;
-                yield* Effect.forEach(left, (h) => h.opening.close, { discard: true });
-              });
-            })
+            Effect.flatMap(
+              serialized(
+                Effect.suspend(() => {
+                  const held = heldOf(surface);
+                  const origin = new Origin({ surface: surface.name, slot, key });
+                  const left = surface.exclusive ? Array.from(held.values()) : [];
+                  const present = surface.exclusive
+                    ? left.some((h) => Equal.equals(h.entry.origin, origin))
+                    : held.has(slot);
+                  if (present) return Effect.succeed([]);
+                  return Effect.gen(function* () {
+                    const opening = yield* places.open(origin);
+                    if (surface.exclusive) held.clear();
+                    held.set(slot, {
+                      entry: {
+                        origin,
+                        serial: opening.serial,
+                        visible: true,
+                        place: opening.place,
+                      },
+                      opening,
+                    });
+                    yield* publish;
+                    return left;
+                  });
+                })
+              ),
+              // The successor is published before the one it replaces closes, so a watcher of the
+              // entries never sees the surface empty in between. Closing runs outside the lock, as
+              // a finalizer may change a surface itself.
+              closeAll
+            )
           ),
         close: (surface, slot) =>
           Effect.uninterruptible(
+            Effect.flatMap(
+              serialized(
+                Effect.suspend(() => {
+                  const held = heldOf(surface);
+                  const opened = held.get(slot);
+                  if (opened === undefined) return Effect.succeed([]);
+                  held.delete(slot);
+                  return Effect.as(publish, [opened]);
+                })
+              ),
+              closeAll
+            )
+          ),
+        setVisible: (surface, slot, visible) =>
+          serialized(
             Effect.suspend(() => {
               const held = heldOf(surface);
               const opened = held.get(slot);
-              if (opened === undefined) return Effect.void;
-              held.delete(slot);
-              return Effect.andThen(publish, opened.opening.close);
+              if (opened === undefined || opened.entry.visible === visible) return Effect.void;
+              held.set(slot, { ...opened, entry: { ...opened.entry, visible } });
+              return publish;
             })
           ),
-        setVisible: (surface, slot, visible) =>
-          Effect.suspend(() => {
-            const held = heldOf(surface);
-            const opened = held.get(slot);
-            if (opened === undefined || opened.entry.visible === visible) return Effect.void;
-            held.set(slot, { ...opened, entry: { ...opened.entry, visible } });
-            return publish;
-          }),
       };
     }),
   }
