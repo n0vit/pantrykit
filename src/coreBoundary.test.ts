@@ -10,10 +10,10 @@ const SRC = __dirname;
 const SELF = join(SRC, 'coreBoundary.test.ts');
 
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]/g;
-const LIBRARY = /^(?:effect(?:\/.*)?|@effect\/.+|react)$/;
+const LIBRARY = /^(?:effect(?:\/.*)?|@effect\/atom-react|react)$/;
 // What a test cannot do without: the runner and the DOM renderer. Only test files and the
 // helpers under `src/test` may import them.
-const TEST_TOOL = /^(?:vitest|@testing-library\/react)$/;
+const TEST_TOOL = /^(?:vitest|@effect\/vitest|@testing-library\/react)$/;
 const TEST_FILE = /\.test\.tsx?$/;
 const SOURCE_FILE = /\.tsx?$/;
 

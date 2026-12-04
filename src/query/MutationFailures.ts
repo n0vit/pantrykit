@@ -12,6 +12,9 @@ export interface MutationFailuresShape {
  * declares refusals provides its own policy; otherwise a refused write counts as possibly written
  * and stays retryable.
  */
-export const MutationFailures = Context.Reference<MutationFailuresShape>('Api/MutationFailures', {
-  defaultValue: () => ({ isRejection: () => false, onFailure: () => Effect.void }),
-});
+export const MutationFailures = Context.Reference<MutationFailuresShape>(
+  '@pantrykit/core/query/MutationFailures',
+  {
+    defaultValue: () => ({ isRejection: () => false, onFailure: () => Effect.void }),
+  }
+);

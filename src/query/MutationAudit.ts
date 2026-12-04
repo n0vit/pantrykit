@@ -73,6 +73,9 @@ export const noopAudit: MutationAuditShape = {
   intended: () => (mutation) => mutation,
 };
 
-export const MutationAudit = Context.Reference<MutationAuditShape>('Api/MutationAudit', {
-  defaultValue: () => noopAudit,
-});
+export const MutationAudit = Context.Reference<MutationAuditShape>(
+  '@pantrykit/core/query/MutationAudit',
+  {
+    defaultValue: () => noopAudit,
+  }
+);

@@ -62,7 +62,7 @@ export interface Key<K> {
   readonly all: string;
 }
 
-const GroupName: unique symbol = Symbol.for('Api/GroupName');
+const GroupName: unique symbol = Symbol.for('@pantrykit/core/query/GroupName');
 
 export type Keys<Name extends string, S> = {
   readonly [M in keyof S]: S[M] extends KeyType<infer K> ? Key<K> : never;
@@ -70,7 +70,7 @@ export type Keys<Name extends string, S> = {
 
 /**
  * One key of a `keys` declaration. Its strings are `<group>.<member>` unless `name` is given, which
- * only a query sharing its strings with a legacy collection needs.
+ * only a query sharing its strings with a store outside the service needs.
  */
 export const key = <K = void>(name?: string): NoInfer<KeyType<K>> => ({ name });
 
@@ -604,6 +604,6 @@ const build = <const Name extends string, Groups extends Record<string, unknown>
   return Service;
 };
 
-/** One injectable service and layer, assembled explicitly like ConsoleAPI. */
+/** One injectable service and its layer, with every group named explicitly. */
 export const make = <const Name extends string>(name: Name) =>
   build<Name, Record<never, never>, GroupServices>(name, []);
