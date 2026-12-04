@@ -81,7 +81,13 @@ export const makeInstances = <R,>(
             Option.exists(HashMap.get(acc, slot), (was) => was.place === opening.place)
               ? Effect.succeed(acc)
               : Effect.gen(function* () {
-                  const opened = yield* placement(slot, opening.place);
+                  // A placement runs the app's factories; one that dies leaves only its own slot
+                  // empty, so the driver goes on placing every other slot.
+                  const opened = yield* Effect.catchDefect(
+                    placement(slot, opening.place),
+                    (defect) =>
+                      Effect.as(Effect.logError('Placement died', defect), Option.none<Opened>())
+                  );
                   if (Option.isNone(opened) || !(yield* stillOpen(slot, opening))) {
                     return HashMap.remove(acc, slot);
                   }

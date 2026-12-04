@@ -15,6 +15,7 @@ import { nextTick } from '../test/atom.ts';
 import { makeExecutionTest } from '../test/execution.ts';
 import { Pages, Windows } from '../test/surfaces.ts';
 import { Host, HostSlot, type Instances, makeInstances } from './hosts.tsx';
+import type { Opened } from './Place.ts';
 import * as Place from './Place.ts';
 
 const note = Api.group('note')
@@ -447,5 +448,35 @@ describe('place hosts', () => {
     await turns();
 
     expect(saw.at(-1)).toBe(2);
+  });
+});
+
+describe('a placement that dies', () => {
+  it('leaves its slot empty and the other slots placed', async () => {
+    const registry = AtomRegistry.make();
+    const execution = makeExecutionTest();
+    const runtime = Atom.runtime(execution.layer.pipe(Layer.provideMerge(Reactivity.layer)));
+    const shown: Opened = { provide: (children) => <>{children}</> };
+    const instances = makeInstances(runtime, (slot: HostSlot) =>
+      slot.slot === 'broken'
+        ? Effect.die(new Error('a part factory threw'))
+        : Effect.succeed(Option.some(shown))
+    );
+    teardown.push(registry.mount(runtime), registry.mount(instances.driver), () =>
+      registry.dispose()
+    );
+    const services = await Effect.runPromise(AtomRegistry.getResult(registry, runtime));
+    const run = (effect: Effect.Effect<void, never, Surfaces>) =>
+      Effect.runPromise(effect.pipe(Effect.provideContext(services as Context.Context<Surfaces>)));
+    const isShown = (slot: string) =>
+      Option.isSome(registry.get(instances.of(new HostSlot({ surface: Windows.name, slot }))));
+
+    await run(Windows.open('broken'));
+    await turns();
+    await run(Windows.open('after'));
+    await turns();
+
+    expect(isShown('broken')).toBe(false);
+    expect(isShown('after')).toBe(true);
   });
 });
