@@ -11,10 +11,6 @@ export class Origin extends Data.Class<{
   readonly key: string;
 }> {}
 
-/** One string per origin, for keys that cannot hold a value. */
-export const originKey = (origin: Origin): string =>
-  `${origin.surface}:${origin.slot}:${origin.key}`;
-
 /** Values that live as long as one instance: made on first ask, released when it closes. */
 export interface InstanceStore {
   /**

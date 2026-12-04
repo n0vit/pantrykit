@@ -480,3 +480,71 @@ describe('a placement that dies', () => {
     expect(isShown('after')).toBe(true);
   });
 });
+
+describe('a placement that throws or dies', () => {
+  const setup = async (placement: (slot: HostSlot) => Effect.Effect<Option.Option<Opened>>) => {
+    const registry = AtomRegistry.make();
+    const execution = makeExecutionTest();
+    const runtime = Atom.runtime(execution.layer.pipe(Layer.provideMerge(Reactivity.layer)));
+    const instances = makeInstances(runtime, placement);
+    teardown.push(registry.mount(runtime), registry.mount(instances.driver), () =>
+      registry.dispose()
+    );
+    const services = await Effect.runPromise(AtomRegistry.getResult(registry, runtime));
+    const run = (effect: Effect.Effect<void, never, Surfaces>) =>
+      Effect.runPromise(effect.pipe(Effect.provideContext(services as Context.Context<Surfaces>)));
+    const isShown = (slot: string) =>
+      Option.isSome(registry.get(instances.of(new HostSlot({ surface: Windows.name, slot }))));
+    return { run, isShown };
+  };
+  const shown: Opened = { provide: (children) => <>{children}</> };
+
+  it('a placement that throws before it returns an effect leaves the other slots placed', async () => {
+    const { run, isShown } = await setup((slot) => {
+      if (slot.slot === 'broken') throw new Error('a part factory threw');
+      return Effect.succeed(Option.some(shown));
+    });
+
+    await run(Windows.open('broken'));
+    await turns();
+    await run(Windows.open('after'));
+    await turns();
+
+    expect(isShown('broken')).toBe(false);
+    expect(isShown('after')).toBe(true);
+  });
+
+  it('a place whose placement died is not placed again on later changes', async () => {
+    let attempts = 0;
+    const { run } = await setup((slot) => {
+      if (slot.slot !== 'broken') return Effect.succeed(Option.some(shown));
+      attempts++;
+      return Effect.die(new Error('a part factory threw'));
+    });
+
+    await run(Windows.open('broken'));
+    await turns();
+    await run(Windows.open('other'));
+    await run(Windows.setVisible('other', false));
+    await turns();
+
+    expect(attempts).toBe(1);
+  });
+});
+
+it('a run on one origin never shows on another whose parts join to the same text', async () => {
+  const { registry, runtime, run } = await makeRuntime(Atom.make(defaultParams));
+  await run(Pages.open('a', 'b:c'));
+  await run(Pages.inSlot('a')(renaming.run('Taken')));
+  await run(Effect.flatMap(NoteApi.Test, (test) => test.fail((a) => a.note.rename)('taken')));
+  await turns();
+
+  const { executionAtom } = makeExecutionAtoms(runtime);
+  const own = executionAtom(renaming, { origin: Pages.origin('a', 'b:c') });
+  const other = executionAtom(renaming, { origin: Pages.origin('a:b', 'c') });
+  teardown.push(registry.mount(own), registry.mount(other));
+  await turns();
+
+  expect(AsyncResult.isFailure(registry.get(own))).toBe(true);
+  expect(AsyncResult.isInitial(registry.get(other))).toBe(true);
+});

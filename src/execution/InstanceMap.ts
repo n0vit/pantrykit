@@ -91,7 +91,10 @@ const makeStore = (owner: Scope.Scope): InstanceStore => {
             scope,
             Effect.sync(() => values.delete(key))
           );
-          const value = yield* Scope.provide(make, scope);
+          // A value that fails to be made releases what it acquired, so asking again starts clean.
+          const value = yield* Scope.provide(make, scope).pipe(
+            Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause)))
+          );
           values.set(key, value);
           return value;
         });

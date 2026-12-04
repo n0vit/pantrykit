@@ -69,6 +69,9 @@ export const makeInstances = <R,>(
         Effect.map(current, (now) =>
           Option.exists(HashMap.get(now, slot), (open) => open.place === opening.place)
         );
+      // A place whose placement died is not placed again: it would die again on every change. Its
+      // slot stays empty until the surface opens another place there.
+      const died = new WeakSet<Place>();
       // Only a place new to its slot is placed: hiding changes an entry, not its place.
       // A place that closed while it was placed is dropped; its successor's change is queued.
       const reconcile = Effect.gen(function* () {
@@ -78,15 +81,19 @@ export const makeInstances = <R,>(
           openings,
           () => HashMap.filter(before, (_, slot) => HashMap.has(openings, slot)),
           (acc: HashMap.HashMap<HostSlot, Shown>, [slot, opening]) =>
-            Option.exists(HashMap.get(acc, slot), (was) => was.place === opening.place)
+            Option.exists(HashMap.get(acc, slot), (was) => was.place === opening.place) ||
+            died.has(opening.place)
               ? Effect.succeed(acc)
               : Effect.gen(function* () {
                   // A placement runs the app's factories; one that dies leaves only its own slot
                   // empty, so the driver goes on placing every other slot.
                   const opened = yield* Effect.catchDefect(
-                    placement(slot, opening.place),
+                    Effect.suspend(() => placement(slot, opening.place)),
                     (defect) =>
-                      Effect.as(Effect.logError('Placement died', defect), Option.none<Opened>())
+                      Effect.sync(() => died.add(opening.place)).pipe(
+                        Effect.andThen(Effect.logError('Placement died', defect)),
+                        Effect.as(Option.none<Opened>())
+                      )
                   );
                   if (Option.isNone(opened) || !(yield* stillOpen(slot, opening))) {
                     return HashMap.remove(acc, slot);

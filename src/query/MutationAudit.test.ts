@@ -10,7 +10,7 @@ const outcomes: Record<Outcome, true> = { Partial: true, Conflict: true, Unconfi
 describe('isUnsettled', () => {
   // The domain's ClearMessage keeps its own copy of this list; its test names the same three.
   it.each(Object.keys(outcomes))('recognises a write whose outcome is %s', (outcome) => {
-    expect(isUnsettled({ outcome, cause: new Error('x') })).toBe(true);
+    expect(isUnsettled({ outcome, cause: new Error('x'), fresh: Option.none() })).toBe(true);
   });
 
   it('recognises the class itself', () => {
@@ -21,8 +21,11 @@ describe('isUnsettled', () => {
     ).toBe(true);
   });
 
-  it('refuses an unknown outcome and an error without a cause', () => {
-    expect(isUnsettled({ outcome: 'Refused', cause: 'x' })).toBe(false);
-    expect(isUnsettled({ outcome: 'Partial' })).toBe(false);
+  // Its readers look into `fresh`, so a lookalike without it would fail them later.
+  it('refuses an unknown outcome, and an error without a cause or a fresh read', () => {
+    expect(isUnsettled({ outcome: 'Refused', cause: 'x', fresh: Option.none() })).toBe(false);
+    expect(isUnsettled({ outcome: 'Partial', fresh: Option.none() })).toBe(false);
+    expect(isUnsettled({ outcome: 'Partial', cause: 42 })).toBe(false);
+    expect(isUnsettled({ outcome: 'Partial', cause: 42, fresh: 'later' })).toBe(false);
   });
 });

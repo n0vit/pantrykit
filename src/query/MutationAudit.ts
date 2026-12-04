@@ -1,4 +1,4 @@
-import { Context, Data, type Effect, type Option, Predicate } from 'effect';
+import { Context, Data, type Effect, Option, Predicate } from 'effect';
 
 // The port around a mutation: an implementation records the change an intent describes and verifies
 // it against a fresh read; the default records and verifies nothing.
@@ -54,7 +54,9 @@ const unsettledOutcomes: ReadonlyArray<unknown> = ['Partial', 'Conflict', 'Uncon
 export const isUnsettled = (u: unknown): u is MutationUnsettled<unknown, unknown> =>
   Predicate.hasProperty(u, 'outcome') &&
   unsettledOutcomes.includes(u.outcome) &&
-  Predicate.hasProperty(u, 'cause');
+  Predicate.hasProperty(u, 'cause') &&
+  Predicate.hasProperty(u, 'fresh') &&
+  Option.isOption(u.fresh);
 
 /** What `intended` adds to a mutation's requirements: nothing yet, its transaction later. */
 export type MutationAuditServices = never;
