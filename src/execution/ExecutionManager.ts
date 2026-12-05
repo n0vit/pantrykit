@@ -16,6 +16,7 @@ import {
 import { AsyncResult } from 'effect/reactivity';
 import type { Origin } from './Place.ts';
 import type { AnyToastSpec } from './ToastSpec.ts';
+import { UnloadGuard } from './UnloadGuard.ts';
 
 /** What `Execution.run` hands over: the work and every fact the manager schedules it by. */
 export interface Submission {
@@ -103,19 +104,14 @@ interface Job {
 /** How long a success stays readable after it settles. */
 const SUCCESS_SHOWN = '2 seconds';
 
-const blockUnload = (event: BeforeUnloadEvent) => {
-  event.preventDefault();
-  event.returnValue = '';
-};
-
 const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const fibers = yield* FiberMap.make<number>();
   const runs = yield* SubscriptionRef.make<ReadonlyArray<RunState>>([]);
   const jobs = new Map<number, Job>();
   const lanes = new Map<string, Queue.Queue<Job>>();
+  const unload = yield* UnloadGuard;
   let nextRunId = 0;
-  let blocking = 0;
 
   const publish = Effect.suspend(() =>
     SubscriptionRef.set(
@@ -128,12 +124,10 @@ const make = Effect.gen(function* () {
   };
 
   const holdUnload = (job: Job) => {
-    if (!job.submission.blocksUnload) return;
-    if (blocking++ === 0) window.addEventListener('beforeunload', blockUnload);
+    if (job.submission.blocksUnload) unload.hold();
   };
   const releaseUnload = (job: Job) => {
-    if (!job.submission.blocksUnload) return;
-    if (--blocking === 0) window.removeEventListener('beforeunload', blockUnload);
+    if (job.submission.blocksUnload) unload.release();
   };
 
   const forget = (job: Job) =>

@@ -23,6 +23,7 @@ export {
   Surfaces,
 } from './execution/Surface.ts';
 export type { AnyToastSpec, ToastPresentation, ToastSpec } from './execution/ToastSpec.ts';
+export { UnloadGuard, UnloadGuardLive, type UnloadGuardShape } from './execution/UnloadGuard.ts';
 export * as Api from './query/Api.ts';
 export { MutationNoAnswer } from './query/ApiMutation.ts';
 export {
