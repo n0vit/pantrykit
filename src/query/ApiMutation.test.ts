@@ -96,7 +96,7 @@ describe('Api mutations', () => {
     }).pipe(Effect.provide(layer));
   });
 
-  // The body used to run in the Api layer's scope, so a resource lived until the layer closed.
+  // Guards against a body running in the Api layer's scope, where a resource lives until the layer closes.
   it.effect('what a call acquires is released when that call ends', () =>
     Effect.gen(function* () {
       const { note } = yield* Notes;

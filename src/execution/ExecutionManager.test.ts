@@ -32,7 +32,7 @@ describe('a run whose work throws before returning an Effect', () => {
     { toast: false }
   );
 
-  // The throw used to kill the lane worker: the run stayed Queued and later runs joined it.
+  // Guards against a throw killing the lane worker, which leaves the run Queued for later runs to join.
   it.effect('settles as a defect and leaves the lane free for the next run', () =>
     Effect.gen(function* () {
       const first = yield* boom.run(1);
@@ -55,7 +55,7 @@ describe('a test that forgets to answer a call the manager made', () => {
     Exit.isFailure(exit) &&
     Cause.pretty(exit.cause).includes('unresolved calls at the end: note.save');
 
-  // Closing the manager first used to withdraw the call before the check saw it.
+  // Guards against the manager closing first and withdrawing the call before the check sees it.
   it.effect.each([
     ['the Api first', () => Layer.mergeAll(NoteApi.testLayer, makeExecutionTest().layer)],
     ['the manager first', () => Layer.mergeAll(makeExecutionTest().layer, NoteApi.testLayer)],
