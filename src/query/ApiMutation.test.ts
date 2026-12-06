@@ -1,26 +1,24 @@
 import { it } from '@effect/vitest';
-import { Cause, Context, Effect, Exit, Layer, Option, Schema } from 'effect';
+import { Cause, Context, Effect, Exit, Layer, Option } from 'effect';
 import { HttpClientError, HttpClientRequest } from 'effect/http';
 import { Reactivity } from 'effect/reactivity';
 import { describe, expect } from 'vitest';
 import * as Api from './Api.ts';
-import { MutationAudit, type MutationAuditShape, MutationUnsettled } from './MutationAudit.ts';
-import { MutationFailures } from './MutationFailures.ts';
-
-class AbsentError extends Schema.TaggedError<AbsentError>()('AbsentError', {}) {}
+import { MutationUnsettled } from './MutationUnsettled.ts';
 
 const lost = new HttpClientError.HttpClientError({
   reason: new HttpClientError.TransportError({ request: HttpClientRequest.post('/notes') }),
 });
 
+type WriteError = HttpClientError.HttpClientError | MutationUnsettled<unknown, never>;
+
 class Store extends Context.Service<
   Store,
-  {
-    readonly write: (
-      n: number
-    ) => Effect.Effect<number, AbsentError | HttpClientError.HttpClientError>;
-  }
+  { readonly write: (n: number) => Effect.Effect<number, WriteError> }
 >()('ApiMutationTest/Store') {}
+
+let acquired = 0;
+let released = 0;
 
 const keys = Api.keys('note', { byId: Api.key<number>() });
 const notes = Api.group(keys)
@@ -30,17 +28,15 @@ const notes = Api.group(keys)
     invalidates: (n) => [keys.byId.at(n)],
     run: (n: number) => Effect.flatMap(Store, (store) => store.write(n)),
   })
-  .mutation('audited', {
-    invalidates: (n) => [keys.byId.at(n)],
-    audit: (n) =>
-      Effect.succeed({
-        entity: { domain: 'note' },
-        id: String(n),
-        before: { _tag: 'Absent' as const },
-        check: { _tag: 'Atomic' as const },
-        after: (): Option.Option<string> => Option.none(),
-      }),
-    run: (n: number) => Effect.flatMap(Store, (store) => store.write(n)),
+  .mutation('holding', {
+    run: (n: number) =>
+      Effect.as(
+        Effect.acquireRelease(
+          Effect.sync(() => acquired++),
+          () => Effect.sync(() => released++)
+        ),
+        n
+      ),
   })
   .mutation('lanes', {
     lane: (n) => `note:${n}`,
@@ -48,35 +44,15 @@ const notes = Api.group(keys)
   });
 class Notes extends Api.make('ApiMutationTest').add(notes) {}
 
-/** Turns every failure it is not told was a refusal into an unsettled write of `outcome`. */
-const unsettling = (outcome: 'Partial' | 'Conflict' | 'Unconfirmed'): MutationAuditShape => ({
-  intended: (intent) => (mutation) =>
-    Effect.catch(mutation, (error) =>
-      Effect.fail(
-        intent.isRejected(error)
-          ? error
-          : new MutationUnsettled({ outcome, cause: error, fresh: Option.none() })
-      )
-    ),
-});
+const unsettled = (outcome: 'Partial' | 'Conflict' | 'Unconfirmed') =>
+  new MutationUnsettled({ outcome, cause: lost, fresh: Option.none() });
 
-/** The failure policy of these tests: only an absent entity is a refusal. */
-const refusals = {
-  isRejection: (error: unknown) => error instanceof AbsentError,
-  onFailure: () => Effect.void,
-};
-
-const setup = (
-  write: (n: number) => Effect.Effect<number, AbsentError | HttpClientError.HttpClientError>,
-  audit?: MutationAuditShape
-) => {
+const setup = (write: (n: number) => Effect.Effect<number, WriteError>) => {
   const reactivity = Effect.runSync(Reactivity.make);
   const heard: Array<string> = [];
   reactivity.registerUnsafe([keys.byId.at(1)], () => heard.push(keys.byId.at(1)));
   const layer = Notes.layer.pipe(
     Layer.provide(Layer.succeed(Store, { write })),
-    Layer.provide(audit === undefined ? Layer.empty : Layer.succeed(MutationAudit, audit)),
-    Layer.provide(Layer.succeed(MutationFailures, refusals)),
     Layer.provideMerge(Layer.succeed(Reactivity.Reactivity, reactivity))
   );
   return { heard, layer };
@@ -107,45 +83,28 @@ describe('Api mutations', () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect('an unsettled write that landed in part or differently invalidates', () =>
-    Effect.gen(function* () {
-      for (const outcome of ['Partial', 'Conflict'] as const) {
-        const { heard, layer } = setup(() => Effect.fail(lost), unsettling(outcome));
-        const error = yield* Effect.flip(Effect.flatMap(Notes, ({ note }) => note.audited(1))).pipe(
-          Effect.provide(layer)
-        );
-        expect(error).toMatchObject({ _tag: 'MutationUnsettled', outcome, cause: lost });
-        expect(heard).toEqual([keys.byId.at(1)]);
-      }
-    })
-  );
+  it.effect.each([
+    ['Partial', true],
+    ['Conflict', true],
+    ['Unconfirmed', false],
+  ] as const)('an unsettled %s write invalidates: %s', ([outcome, invalidates]) => {
+    const { heard, layer } = setup(() => Effect.fail(unsettled(outcome)));
+    return Effect.gen(function* () {
+      const { note } = yield* Notes;
+      expect(yield* Effect.flip(note.save(1))).toMatchObject({ outcome });
+      expect(heard).toEqual(invalidates ? [keys.byId.at(1)] : []);
+    }).pipe(Effect.provide(layer));
+  });
 
-  it.effect('an unconfirmed write and a refused one invalidate nothing', () =>
-    Effect.gen(function* () {
-      const unconfirmed = setup(() => Effect.fail(lost), unsettling('Unconfirmed'));
-      expect(
-        yield* Effect.flip(Effect.flatMap(Notes, ({ note }) => note.audited(1))).pipe(
-          Effect.provide(unconfirmed.layer)
-        )
-      ).toMatchObject({ outcome: 'Unconfirmed' });
-      expect(unconfirmed.heard).toEqual([]);
-
-      const refused = setup(() => Effect.fail(new AbsentError()), unsettling('Partial'));
-      expect(
-        yield* Effect.flip(Effect.flatMap(Notes, ({ note }) => note.audited(1))).pipe(
-          Effect.provide(refused.layer)
-        )
-      ).toBeInstanceOf(AbsentError);
-      expect(refused.heard).toEqual([]);
-    })
-  );
-
-  it.effect('neither a refusal nor an unknown outcome of an atomic mutation is retried', () =>
+  // The body used to run in the Api layer's scope, so a resource lived until the layer closed.
+  it.effect('what a call acquires is released when that call ends', () =>
     Effect.gen(function* () {
       const { note } = yield* Notes;
-      expect(yield* note.save.descriptor.retry(1, new AbsentError())).toBe(false);
-      expect(yield* note.save.descriptor.retry(1, lost)).toBe(false);
-      expect(yield* note.audited.descriptor.retry(1, lost)).toBe(false);
+      for (const n of [1, 2, 3]) {
+        yield* note.holding(n);
+        expect(released).toBe(acquired);
+      }
+      expect(acquired).toBe(3);
     }).pipe(Effect.provide(setup(Effect.succeed).layer))
   );
 });

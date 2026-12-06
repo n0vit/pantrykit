@@ -4,7 +4,7 @@ import { Reactivity } from 'effect/reactivity';
 import { describe, expect } from 'vitest';
 import * as Api from '../query/Api.ts';
 import { MutationNoAnswer } from '../query/ApiMutation.ts';
-import { isUnsettled } from '../query/MutationAudit.ts';
+import { isUnsettled } from '../query/MutationUnsettled.ts';
 import { makeExecutionTest, settle } from '../test/execution.ts';
 import { Pages, Windows } from '../test/surfaces.ts';
 import * as Execution from './Execution.ts';
@@ -108,11 +108,12 @@ describe('stream mutations', () => {
   it.effect('cancelled before any progress, a run is only interrupted and leaves nothing', () => {
     const { invalidations, run } = provide(
       Effect.gen(function* () {
-        yield* JobApi.Test;
+        const test = yield* JobApi.Test;
         const ref = yield* exporting.run(1);
         yield* settle;
         expect(yield* ref.cancel).toBe(true);
         expect(isInterrupted(yield* Effect.exit(ref.join))).toBe(true);
+        yield* test.interrupted((a) => a.job.export)(1);
         expect(invalidations()).toBe(0);
       })
     );
@@ -127,6 +128,7 @@ describe('stream mutations', () => {
         yield* test.emit((a) => a.job.export)(new Step({ scene: 2 }));
         yield* settle;
         expect(yield* ref.cancel).toBe(true);
+        yield* test.interrupted((a) => a.job.export)(1);
         const failure = failureOf(yield* Effect.exit(ref.join));
         expect(Option.exists(failure, (e) => isUnsettled(e) && e.outcome === 'Partial')).toBe(true);
         expect(invalidations()).toBe(1);
@@ -237,6 +239,7 @@ describe('page places', () => {
           yield* Pages.open('UserProfileList');
           yield* settle;
           expect(isInterrupted(yield* Effect.exit(stopped.join))).toBe(true);
+          yield* test.interrupted((a) => a.job.export)(1);
           expect(harness.toasts()).toEqual([{ runId: going.runId, status: 'Pending' }]);
           expect(Option.isSome(harness.toast(going.runId)?.cancel ?? Option.none())).toBe(true);
 

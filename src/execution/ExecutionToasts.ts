@@ -22,7 +22,10 @@ export interface ToastView {
 }
 
 export interface ToastSinkShape {
-  /** Shows the toast, or updates it when one with this id is on screen. */
+  /**
+   * Shows the toast, or updates it when one with this id is on screen. A success is never taken
+   * away once its run is forgotten: the sink closes it on its own, after as long as it wants it read.
+   */
   readonly show: (view: ToastView) => Effect.Effect<void>;
   /** Takes the toast away without counting as the user's close. */
   readonly remove: (id: string) => Effect.Effect<void>;

@@ -14,15 +14,12 @@ import {
 } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import {
-  type AuditIntent,
   type Mutation,
   type MutationDefinition,
-  type MutationError,
   makeMutation,
   type StreamBodyError,
   type StreamMutationDefinition,
 } from './ApiMutation.ts';
-import { MutationAudit } from './MutationAudit.ts';
 import { MutationFailures } from './MutationFailures.ts';
 import { QueryKey } from './QueryKey.ts';
 import {
@@ -34,11 +31,9 @@ import {
 import { type Implementation, makeTestApi, type TestApi } from './TestApi.ts';
 
 export type {
-  AuditIntent,
   Mutation,
   MutationDefinition,
   MutationDescriptor,
-  MutationError,
   StreamMutationDefinition,
 } from './ApiMutation.ts';
 export { MutationNoAnswer, MutationStopped } from './ApiMutation.ts';
@@ -95,8 +90,11 @@ export const keys = <const Name extends string, const S extends Record<string, K
 // biome-ignore lint/suspicious/noConfusingVoidType: a parameterless query is called with no argument
 type KeyOf<A> = A extends readonly [infer K] ? K : void;
 
+/** A query is keyed by one value or by nothing; a second parameter would never be passed. */
+type FetchParameters = readonly [] | readonly [unknown];
+
 /** One query of a group. `fetch` fixes its key and answer, so nothing else needs a type. */
-export interface QueryDefinition<A extends ReadonlyArray<unknown>, V, E, R> {
+export interface QueryDefinition<A extends FetchParameters, V, E, R> {
   readonly fetch: (...key: A) => Effect.Effect<V, E, R>;
   readonly staleTime?: Duration.Input;
   readonly gcTime?: Duration.Input;
@@ -150,7 +148,7 @@ type KeyFits<KS, N, K> = N extends keyof KS
 // Mutations
 
 /** The fields every mutation shares, whatever its body returns; `q` is the group's queries. */
-interface GroupMutationPolicy<I, A, E, S, AE, Q> {
+interface GroupMutationPolicy<I, Q> {
   /**
    * Reactivity keys announced once the write is known to have landed, in whole or in part, in the
    * same uninterruptible step as the end of the body.
@@ -160,23 +158,17 @@ interface GroupMutationPolicy<I, A, E, S, AE, Q> {
   readonly id?: (input: I) => string | number;
   /** Writes that run one after another. Defaults to the mutation's own name. */
   readonly lane?: (input: I) => string;
-  /** `false` forbids retrying; otherwise the failure decides. */
+  /** `false` forbids the user's retry. Defaults to true. */
   readonly retryable?: boolean;
   /** Defaults to false: a running write is not cancelled. */
   readonly interruptible?: boolean;
-  /**
-   * The intended change, built per call, so each attempt reads `before` afresh through `q`. A
-   * failure of that read happens before anything is sent.
-   */
-  readonly audit?: (input: I, q: Q) => Effect.Effect<AuditIntent<S, A, E>, AE>;
 }
 
 /**
  * One write. `run` comes first when it reads `q`: its annotated input then types the fields
  * after it, which a context-sensitive `run` written later could not.
  */
-export interface GroupMutationDefinition<I, A, E, R, S, AE, Q>
-  extends GroupMutationPolicy<I, A, E, S, AE, Q> {
+export interface GroupMutationDefinition<I, A, E, R, Q> extends GroupMutationPolicy<I, Q> {
   readonly run: (input: I, context: { readonly q: Q }) => Effect.Effect<A, E, R>;
 }
 
@@ -185,8 +177,7 @@ export interface GroupMutationDefinition<I, A, E, R, S, AE, Q>
  * stream that ends without one fails with `MutationNoAnswer`; one that fails or is stopped after
  * its first item fails with an unsettled `Partial`, and `invalidates` runs.
  */
-export interface GroupStreamMutationDefinition<I, P, A, E, R, S, AE, Q>
-  extends GroupMutationPolicy<I, A, StreamBodyError<E>, S, AE, Q> {
+export interface GroupStreamMutationDefinition<I, P, A, E, R, Q> extends GroupMutationPolicy<I, Q> {
   readonly run: (input: I, context: { readonly q: Q }) => Stream.Stream<P, E, R>;
   readonly done: (item: P) => Option.Option<A>;
 }
@@ -230,7 +221,7 @@ export interface Buildable<Name extends string, Methods, R> {
  * needed; a `.seed` sees the queries above it, a `.mutation` every query above it.
  */
 export interface Group<Name extends string, Q, M, R, KS> extends Buildable<Name, Q & M, R> {
-  readonly query: <const N extends string, A extends ReadonlyArray<unknown>, V, E, RQ>(
+  readonly query: <const N extends string, A extends FetchParameters, V, E, RQ>(
     name: N & Fresh<N, Q & M>,
     definition: QueryDefinition<A, V, E, RQ> & KeyFits<KS, N, KeyOf<A>>
   ) => Group<Name, Q & { readonly [P in N]: GroupQuery<KeyOf<A>, V, E> }, M, R | RQ, KS>;
@@ -253,28 +244,20 @@ export interface Group<Name extends string, Q, M, R, KS> extends Buildable<Name,
     ) => Iterable<readonly [TargetKey<Q, T>, TargetValue<Q, T>]>;
   }) => Group<Name, Q, M, R, KS>;
   readonly mutation: {
-    <const N extends string, I, P, A, E, RM, S = never, AE = never>(
+    <const N extends string, I, P, A, E, RM>(
       name: N & Fresh<N, Q & M>,
-      definition: GroupStreamMutationDefinition<I, P, A, E, RM, S, AE, Q>
+      definition: GroupStreamMutationDefinition<I, P, A, E, RM, Q>
     ): Group<
       Name,
       Q,
-      M & {
-        readonly [K in N]: Mutation<I, A, E, MutationError<StreamBodyError<E>, S, AE>, P>;
-      },
+      M & { readonly [K in N]: Mutation<I, A, E, StreamBodyError<E>, P> },
       R | RM,
       KS
     >;
-    <const N extends string, I, A, E, RM, S = never, AE = never>(
+    <const N extends string, I, A, E, RM>(
       name: N & Fresh<N, Q & M>,
-      definition: GroupMutationDefinition<I, A, E, RM, S, AE, Q>
-    ): Group<
-      Name,
-      Q,
-      M & { readonly [K in N]: Mutation<I, A, E, MutationError<E, S, AE>> },
-      R | RM,
-      KS
-    >;
+      definition: GroupMutationDefinition<I, A, E, RM, Q>
+    ): Group<Name, Q, M & { readonly [K in N]: Mutation<I, A, E> }, R | RM, KS>;
   };
   /** One of this group's queries, for another group's `.seed`. */
   readonly ref: <const N extends keyof Q & string>(name: N) => QueryRef<KeyIn<Q[N]>, ValueIn<Q[N]>>;
@@ -282,7 +265,7 @@ export interface Group<Name extends string, Q, M, R, KS> extends Buildable<Name,
 
 interface QuerySpec {
   readonly member: string;
-  readonly definition: QueryDefinition<ReadonlyArray<never>, unknown, unknown, unknown>;
+  readonly definition: QueryDefinition<readonly [never], unknown, unknown, unknown>;
 }
 interface SeedSpec {
   readonly from: string;
@@ -304,7 +287,6 @@ interface AnyGroupMutation {
   readonly lane?: (input: never) => string;
   readonly retryable?: boolean;
   readonly interruptible?: boolean;
-  readonly audit?: (input: never, q: never) => Effect.Effect<unknown, unknown>;
 }
 interface GroupSpec {
   readonly name: string;
@@ -336,17 +318,15 @@ const withWriters = (
 
 /** The group's own fields of a mutation, with `q` bound; `done` only on a stream. */
 const bind = (definition: AnyGroupMutation, q: unknown) => {
-  const { run, invalidates, audit, ...policy } = definition as unknown as {
+  const { run, invalidates, ...policy } = definition as unknown as {
     readonly run: (input: unknown, context: { readonly q: unknown }) => unknown;
     readonly invalidates?: (input: unknown, q: unknown) => ReadonlyArray<string>;
-    readonly audit?: (input: unknown, q: unknown) => Effect.Effect<unknown, unknown>;
-  } & Omit<AnyGroupMutation, 'run' | 'invalidates' | 'audit'>;
+  } & Omit<AnyGroupMutation, 'run' | 'invalidates'>;
   return {
     ...policy,
     ...(invalidates === undefined
       ? {}
       : { invalidates: (input: unknown) => invalidates(input, q) }),
-    ...(audit === undefined ? {} : { audit: (input: unknown) => audit(input, q) }),
     run: (input: unknown) => run(input, { q }),
   };
 };
@@ -396,9 +376,9 @@ const assemble = (spec: GroupSpec, implementation: Implementation, resolve: Reso
       ]);
     }
 
-    // Mutations run with the services the layer was built with, not with their caller's.
+    // Mutations run with the services the layer was built with, laid over their caller's: the
+    // layer's win where both carry one, and the rest of the caller's (a transaction) reaches `run`.
     const context = yield* Effect.context<never>();
-    const audit = yield* MutationAudit;
     const failures = yield* MutationFailures;
     const reactivity = yield* Reactivity.Reactivity;
     const members: Record<string, unknown> = { ...handles };
@@ -425,7 +405,6 @@ const assemble = (spec: GroupSpec, implementation: Implementation, resolve: Reso
                 ),
               },
         context: context as Context.Context<unknown>,
-        audit,
         failures,
         reactivity,
       });

@@ -206,7 +206,10 @@ const make = Effect.gen(function* () {
           FiberMap.run(
             fibers,
             job.handle.runId
-          )(job.submission.start(job.submission.input, report, invalidated))
+          )(
+            // Suspended, so work that throws before returning an Effect fails this run alone.
+            Effect.suspend(() => job.submission.start(job.submission.input, report, invalidated))
+          )
         ),
         Effect.flatMap(Fiber.await),
         Effect.flatMap((exit) => {

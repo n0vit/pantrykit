@@ -26,18 +26,9 @@ export type { AnyToastSpec, ToastPresentation, ToastSpec } from './execution/Toa
 export { UnloadGuard, UnloadGuardLive, type UnloadGuardShape } from './execution/UnloadGuard.ts';
 export * as Api from './query/Api.ts';
 export { MutationNoAnswer } from './query/ApiMutation.ts';
-export {
-  type Before,
-  type Check,
-  type EntityDiff,
-  type Intent,
-  isUnsettled,
-  MutationAudit,
-  type MutationAuditShape,
-  MutationUnsettled,
-} from './query/MutationAudit.ts';
 export { MutationFailures, type MutationFailuresShape } from './query/MutationFailures.ts';
-export { QueryFocusLive } from './query/QueryFocus.ts';
+export { isUnsettled, MutationUnsettled } from './query/MutationUnsettled.ts';
+export { QueryFocus, QueryFocusLive, type QueryFocusShape } from './query/QueryFocus.ts';
 export { QueryKey } from './query/QueryKey.ts';
 export * as QueryService from './query/QueryService.ts';
 export {

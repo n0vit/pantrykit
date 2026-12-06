@@ -1,6 +1,6 @@
 import { Option } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { isUnsettled, MutationUnsettled } from './MutationAudit.ts';
+import { isUnsettled, MutationUnsettled } from './MutationUnsettled.ts';
 
 type Outcome = MutationUnsettled<unknown, unknown>['outcome'];
 

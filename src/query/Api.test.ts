@@ -251,6 +251,10 @@ describe('the group builder', () => {
     base.seed({ from: 'label', to: dish.ref('step'), entries: (text) => [[1, text]] });
     // @ts-expect-error the key in keys.ts takes a number.
     Api.group(dishKeys).query('byId', { fetch: (id: string) => Effect.succeed(id) });
+    Api.group('pair').query('pair', {
+      // @ts-expect-error a query is keyed by one value; a second parameter would get `undefined`.
+      fetch: (a: number, b: string) => Effect.succeed(`${a}${b}`),
+    });
     base.mutation('touch', {
       run: (id: number) => Effect.succeed(id),
       // @ts-expect-error the entry is keyed by number, and the input is one.

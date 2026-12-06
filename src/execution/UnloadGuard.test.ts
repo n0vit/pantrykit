@@ -54,8 +54,13 @@ describe('leaving with a write in flight', () => {
   it.effect('a write that asks not to block leaves the guard alone', () =>
     withHolds((holds) =>
       Effect.gen(function* () {
-        yield* savingQuietly.run(1);
+        const test = yield* NoteApi.Test;
+        const ref = yield* savingQuietly.run(1);
         yield* settle;
+        expect(holds()).toBe(0);
+
+        yield* test.resolve((a) => a.note.save)('saved');
+        yield* ref.join;
         expect(holds()).toBe(0);
       })
     )
