@@ -39,13 +39,10 @@ export interface Submission {
   readonly interruptible: boolean;
   readonly retryable: boolean;
   readonly blocksUnload: boolean;
-  readonly concurrency: 'queue' | 'replace';
   readonly whenGone: 'continue' | 'interrupt';
   readonly owner: Option.Option<Scope.Scope>;
   readonly origin: Option.Option<Origin>;
   readonly toast: AnyToastSpec | false;
-  /** The failure a run settles with when it is interrupted after its first progress value. */
-  readonly stopped: Option.Option<unknown>;
   /** How long a run whose write invalidated entries waits for their refetches before it settles. */
   readonly afterRefetch: Option.Option<Duration.Duration>;
 }
@@ -137,21 +134,11 @@ const make = Effect.gen(function* () {
       return publish;
     });
 
-  // Interrupted once part of it may have landed, a run is a failure the user should see.
-  const settledExit = (job: Job, exit: Exit.Exit<unknown, unknown>) =>
-    Exit.isFailure(exit) &&
-    Cause.hasInterruptsOnly(exit.cause) &&
-    Option.isSome(job.state.progress) &&
-    Option.isSome(job.submission.stopped)
-      ? Exit.fail(job.submission.stopped.value)
-      : exit;
-
   // A success shows and is dropped; a failure stays until it is retried or dismissed; an
   // interrupted run leaves nothing behind.
-  const settle = (job: Job, ended: Exit.Exit<unknown, unknown>) =>
+  const settle = (job: Job, exit: Exit.Exit<unknown, unknown>) =>
     Effect.suspend(() => {
       if (job.state.status === 'Settled') return Effect.void;
-      const exit = settledExit(job, ended);
       const failed = Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause);
       update(job, {
         status: 'Settled',
@@ -212,14 +199,14 @@ const make = Effect.gen(function* () {
           )
         ),
         Effect.flatMap(Fiber.await),
-        Effect.flatMap((exit) => {
-          const interrupted = Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
-          return Option.isSome(job.submission.afterRefetch) &&
-            refetches !== undefined &&
-            !interrupted
+        // Only a success waits for its refetches; a failure is delivered at once.
+        Effect.flatMap((exit) =>
+          Option.isSome(job.submission.afterRefetch) &&
+          refetches !== undefined &&
+          Exit.isSuccess(exit)
             ? awaitRefetches(job, exit, refetches, job.submission.afterRefetch.value)
-            : settle(job, exit);
-        })
+            : settle(job, exit)
+        )
       );
     });
 
@@ -269,11 +256,6 @@ const make = Effect.gen(function* () {
         // The latest run per request id is what readers see.
         for (const job of jobs.values()) {
           if (job.submission.requestId === submission.requestId) jobs.delete(job.handle.runId);
-        }
-        if (submission.concurrency === 'replace') {
-          for (const job of jobs.values()) {
-            if (isLive(job) && job.submission.lane === submission.lane) yield* drop(job);
-          }
         }
 
         const runId = ++nextRunId;

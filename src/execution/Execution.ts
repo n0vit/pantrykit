@@ -35,8 +35,6 @@ export class ExecutionNoResult extends Schema.TaggedError<ExecutionNoResult>()(
 export interface UsagePolicy<A, P> {
   /** The place closed while the run is queued or running. Defaults to `continue`. */
   readonly whenGone?: 'continue' | 'interrupt';
-  /** A second run in the same lane while one is live. Defaults to `queue`. */
-  readonly concurrency?: 'queue' | 'replace';
   /** Shown while the place the run started from is hidden or gone; `false` stays quiet. */
   readonly toast: ToastSpec<A, P> | false;
   /** Warns before the tab closes while the run is live. Defaults to true for a mutation. */
@@ -112,7 +110,6 @@ interface Facts<I> {
   readonly lane: (input: I) => string;
   readonly interruptible: boolean;
   readonly retryable: boolean;
-  readonly stopped: Option.Option<unknown>;
 }
 
 /** What names a run of work that is not a mutation. */
@@ -178,16 +175,15 @@ const defineWith = <I, A, E, R, P, RF>(
 ): Execution<I, A, E, R | RF, P> => {
   const id = `${name}#${++definitions}`;
   const whenGone = policy.whenGone ?? 'continue';
-  const concurrency = policy.concurrency ?? 'queue';
   return {
     id,
     run: (input, options) =>
       Effect.gen(function* () {
         const manager = yield* ExecutionManager;
         const known = yield* facts(input);
-        if (!known.interruptible && (whenGone === 'interrupt' || concurrency === 'replace')) {
+        if (!known.interruptible && whenGone === 'interrupt') {
           return yield* Effect.die(
-            new Error(`${id}: a write that cannot be interrupted runs with 'queue' and 'continue'`)
+            new Error(`${id}: a write that cannot be interrupted runs with whenGone 'continue'`)
           );
         }
         const place = yield* Effect.serviceOption(CurrentPlace);
@@ -203,14 +199,12 @@ const defineWith = <I, A, E, R, P, RF>(
           interruptible: known.interruptible,
           retryable: known.retryable,
           blocksUnload: policy.blocksUnload ?? isMutation,
-          concurrency,
           whenGone,
           owner: Option.map(place, (p) => p.owner),
           origin: Option.orElse(Option.fromNullishOr(options?.origin), () =>
             Option.map(place, (p) => p.origin)
           ),
           toast: toast as AnyToastSpec | false,
-          stopped: known.stopped,
           afterRefetch: Option.map(
             Option.fromNullishOr(policy.afterRefetch),
             Duration.fromInputUnsafe
@@ -264,7 +258,7 @@ export const make = <Self, Groups>(api: Context.Service<Self, Groups>) => {
         'mutation',
         () =>
           Effect.map(mutationOf, ({ descriptor }) =>
-            Struct.pick(descriptor, ['requestId', 'lane', 'interruptible', 'retryable', 'stopped'])
+            Struct.pick(descriptor, ['requestId', 'lane', 'interruptible', 'retryable'])
           ),
         (input, report, invalidated) =>
           Effect.flatMap(mutationOf, (mutation) =>
@@ -282,7 +276,6 @@ export const make = <Self, Groups>(api: Context.Service<Self, Groups>) => {
       lane: requestId,
       interruptible: source.interruptible ?? true,
       retryable: true,
-      stopped: Option.none(),
     };
     const start: Start<never, unknown> =
       'stream' in source

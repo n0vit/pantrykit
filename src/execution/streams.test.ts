@@ -4,7 +4,6 @@ import { Reactivity } from 'effect/reactivity';
 import { describe, expect } from 'vitest';
 import * as Api from '../query/Api.ts';
 import { MutationNoAnswer } from '../query/ApiMutation.ts';
-import { isUnsettled } from '../query/MutationUnsettled.ts';
 import { makeExecutionTest, settle } from '../test/execution.ts';
 import { Pages, Windows } from '../test/surfaces.ts';
 import * as Execution from './Execution.ts';
@@ -51,8 +50,6 @@ const writing = define((api) => api.job.write, {
 
 const isInterrupted = (exit: Exit.Exit<unknown, unknown>) =>
   Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
-const failureOf = (exit: Exit.Exit<unknown, unknown>) =>
-  Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
 
 const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) => {
   const harness = makeExecutionTest();
@@ -105,42 +102,28 @@ describe('stream mutations', () => {
       ).run
   );
 
-  it.effect('cancelled before any progress, a run is only interrupted and leaves nothing', () => {
-    const { invalidations, run } = provide(
-      Effect.gen(function* () {
-        const test = yield* JobApi.Test;
-        const ref = yield* exporting.run(1);
-        yield* settle;
-        expect(yield* ref.cancel).toBe(true);
-        expect(isInterrupted(yield* Effect.exit(ref.join))).toBe(true);
-        yield* test.interrupted((a) => a.job.export)(1);
-        expect(invalidations()).toBe(0);
-      })
-    );
-    return run;
-  });
-
-  it.effect('cancelled after progress, a run settles Partial and invalidates', () => {
-    const { harness, invalidations, run } = provide(
-      Effect.gen(function* () {
-        const test = yield* JobApi.Test;
-        const ref = yield* exporting.run(1);
-        yield* test.emit((a) => a.job.export)(new Step({ scene: 2 }));
-        yield* settle;
-        expect(yield* ref.cancel).toBe(true);
-        yield* test.interrupted((a) => a.job.export)(1);
-        const failure = failureOf(yield* Effect.exit(ref.join));
-        expect(Option.exists(failure, (e) => isUnsettled(e) && e.outcome === 'Partial')).toBe(true);
-        expect(invalidations()).toBe(1);
-        yield* settle;
-        expect(harness.toasts()).toEqual([{ runId: ref.runId, status: 'Failure' }]);
-      })
-    );
-    return run;
-  });
+  it.effect(
+    'a cancelled run is only interrupted, even after progress, and still invalidates',
+    () => {
+      const { harness, invalidations, run } = provide(
+        Effect.gen(function* () {
+          const test = yield* JobApi.Test;
+          const ref = yield* exporting.run(1);
+          yield* test.emit((a) => a.job.export)(new Step({ scene: 2 }));
+          yield* settle;
+          expect(yield* ref.cancel).toBe(true);
+          expect(isInterrupted(yield* Effect.exit(ref.join))).toBe(true);
+          expect(invalidations()).toBe(1);
+          yield* settle;
+          expect(harness.toasts()).toEqual([]);
+        })
+      );
+      return run;
+    }
+  );
 
   it.effect(
-    'a failure after progress is Partial and invalidates; before progress it is the error',
+    "a failure is the stream's own error, before or after progress, and invalidates",
     () => {
       const { invalidations, run } = provide(
         Effect.gen(function* () {
@@ -148,14 +131,13 @@ describe('stream mutations', () => {
           const early = yield* exporting.run(1);
           yield* test.fail((a) => a.job.export)(new Refused());
           expect(yield* Effect.flip(early.join)).toEqual(new Refused());
-          expect(invalidations()).toBe(0);
+          expect(invalidations()).toBe(1);
 
           const late = yield* exporting.run(2);
           yield* test.emit((a) => a.job.export)(new Step({ scene: 1 }));
           yield* test.fail((a) => a.job.export)(new Refused());
-          const error = yield* Effect.flip(late.join);
-          expect(isUnsettled(error) && error.outcome === 'Partial').toBe(true);
-          expect(invalidations()).toBe(1);
+          expect(yield* Effect.flip(late.join)).toEqual(new Refused());
+          expect(invalidations()).toBe(2);
         })
       );
       return run;
@@ -239,7 +221,6 @@ describe('page places', () => {
           yield* Pages.open('UserProfileList');
           yield* settle;
           expect(isInterrupted(yield* Effect.exit(stopped.join))).toBe(true);
-          yield* test.interrupted((a) => a.job.export)(1);
           expect(harness.toasts()).toEqual([{ runId: going.runId, status: 'Pending' }]);
           expect(Option.isSome(harness.toast(going.runId)?.cancel ?? Option.none())).toBe(true);
 

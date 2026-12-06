@@ -1,14 +1,12 @@
 import { type Context, Effect, Option, Ref, Schema, Stream } from 'effect';
 import type { Reactivity } from 'effect/reactivity';
-import type { MutationFailuresShape } from './MutationFailures.ts';
-import { isUnsettled, MutationUnsettled } from './MutationUnsettled.ts';
 import { invalidateAndSettle } from './QueryService.ts';
 
 /** The fields every mutation shares, whatever its body returns. */
 interface MutationPolicy<I> {
   /**
-   * Reactivity keys announced once the write is known to have landed, in whole or in part, in the
-   * same uninterruptible step as the end of the body.
+   * Reactivity keys announced whenever a call ends, whatever its outcome: a failed or stopped
+   * write may still have landed, and a refetch costs less than a stale cache.
    */
   readonly invalidates?: (input: I) => ReadonlyArray<string>;
   /** The part of the request id after the mutation's own name; without it, one live request. */
@@ -44,24 +42,11 @@ export class MutationNoAnswer extends Schema.TaggedError<MutationNoAnswer>()(
   }
 }
 
-/** The run was stopped after its first progress item, so part of it may have landed. */
-export class MutationStopped extends Schema.TaggedError<MutationStopped>()('MutationStopped', {}) {
-  get message(): string {
-    return 'The operation was stopped before it finished';
-  }
-}
-
-/**
- * What a stream body fails with: its own error before any item, an unsettled `Partial` once an
- * item has arrived, or no answer at the end.
- */
-export type StreamBodyError<E> =
-  | E
-  | MutationNoAnswer
-  | MutationUnsettled<E | MutationStopped, never>;
+/** What a stream body fails with: its own error, or no answer at the end. */
+export type StreamBodyError<E> = E | MutationNoAnswer;
 
 /** What a later executor reads to schedule a mutation. Nothing here is enforced by the call. */
-export interface MutationDescriptor<I, F> {
+export interface MutationDescriptor<I> {
   readonly group: string;
   readonly name: string;
   readonly requestId: (input: I) => string;
@@ -69,11 +54,6 @@ export interface MutationDescriptor<I, F> {
   readonly interruptible: boolean;
   /** `false` when no failure of this mutation may be run again, even by the user. */
   readonly retryable: boolean;
-  /**
-   * What a stream mutation settles with when it is interrupted after its first progress item;
-   * `None` for a mutation without progress, whose interruption is only an interruption.
-   */
-  readonly stopped: Option.Option<F>;
 }
 
 declare const BodyError: unique symbol;
@@ -93,7 +73,7 @@ export interface Mutation<I, A, E, F = E, P = never> {
     report: (progress: P) => Effect.Effect<void>,
     invalidated?: Invalidated
   ) => Effect.Effect<A, F>;
-  readonly descriptor: MutationDescriptor<I, F>;
+  readonly descriptor: MutationDescriptor<I>;
   /** The body's own error. */
   readonly [BodyError]?: E;
   readonly [ProgressItem]?: P;
@@ -106,13 +86,8 @@ export interface MutationOptions<I, A, E, R> {
     | MutationDefinition<I, A, E, R>
     | StreamMutationDefinition<I, unknown, A, E, R>;
   readonly context: Context.Context<R>;
-  readonly failures: MutationFailuresShape;
   readonly reactivity: Reactivity.Reactivity;
 }
-
-/** Partly or differently landed: what is cached may be stale either way. */
-const landedSomething = (error: unknown) =>
-  isUnsettled(error) && (error.outcome === 'Partial' || error.outcome === 'Conflict');
 
 const isStream = <I, A, E, R>(
   definition: MutationOptions<I, A, E, R>['definition']
@@ -120,33 +95,19 @@ const isStream = <I, A, E, R>(
 
 type Report = (progress: unknown) => Effect.Effect<void>;
 
-/** Runs the stream to its end; once an item has arrived, a failure is an unsettled `Partial`. */
+/** Runs the stream to its end and answers with the last item `done` picks. */
 const streamBody = <I, A, E, R>(
   definition: StreamMutationDefinition<I, unknown, A, E, R>,
   input: I,
-  report: Report,
-  seen: Ref.Ref<boolean>
+  report: Report
 ): Effect.Effect<A, StreamBodyError<E>, R> =>
   Effect.gen(function* () {
     const answer = yield* Ref.make(Option.none<A>());
     yield* Stream.runForEach(definition.run(input), (item) =>
-      Effect.andThen(
-        Ref.set(seen, true),
-        Option.match(definition.done(item), {
-          onNone: () => report(item),
-          onSome: (value) => Ref.set(answer, Option.some(value)),
-        })
-      )
-    ).pipe(
-      Effect.catch((error) =>
-        Effect.flatMap(Ref.get(seen), (progressed) =>
-          Effect.fail(
-            progressed
-              ? new MutationUnsettled({ outcome: 'Partial', cause: error, fresh: Option.none() })
-              : error
-          )
-        )
-      )
+      Option.match(definition.done(item), {
+        onNone: () => report(item),
+        onSome: (value) => Ref.set(answer, Option.some(value)),
+      })
     );
     return yield* Effect.flatMap(Ref.get(answer), (last) =>
       Effect.mapError(Effect.fromOption(last), () => new MutationNoAnswer())
@@ -158,7 +119,6 @@ export const makeMutation = <I, A, E, R>({
   name,
   definition,
   context,
-  failures,
   reactivity,
 }: MutationOptions<I, A, E, R>): Mutation<I, A, E, E, unknown> => {
   const path = `${group}.${name}`;
@@ -172,32 +132,17 @@ export const makeMutation = <I, A, E, R>({
         });
   // A scope of its own per call: what the body acquires is released when the call ends, not
   // when the Api layer closes.
-  const bodyOf = (input: I, report: Report, seen: Ref.Ref<boolean>): Effect.Effect<A, E, R> =>
+  const bodyOf = (input: I, report: Report): Effect.Effect<A, E, R> =>
     Effect.scoped(
       isStream(definition)
-        ? (streamBody(definition, input, report, seen) as Effect.Effect<A, E, R>)
+        ? (streamBody(definition, input, report) as Effect.Effect<A, E, R>)
         : Effect.suspend(() => definition.run(input))
     );
 
   const execute = (input: I, report: Report, invalidated: Invalidated | undefined) =>
-    Effect.flatMap(Ref.make(false), (seen) => {
-      const body = Effect.tapError(bodyOf(input, report, seen), failures.onFailure);
-      return Effect.uninterruptibleMask((restore) =>
-        restore(body).pipe(
-          Effect.onInterrupt(() =>
-            Effect.flatMap(Ref.get(seen), (progressed) =>
-              progressed ? invalidate(input, invalidated) : Effect.void
-            )
-          ),
-          Effect.tap(() => invalidate(input, invalidated)),
-          Effect.tapError((error) =>
-            landedSomething(error) ? invalidate(input, invalidated) : Effect.void
-          )
-        )
-      );
-    });
+    Effect.ensuring(bodyOf(input, report), invalidate(input, invalidated));
 
-  const descriptor: MutationDescriptor<I, E> = {
+  const descriptor: MutationDescriptor<I> = {
     group,
     name,
     requestId: (input) =>
@@ -205,15 +150,6 @@ export const makeMutation = <I, A, E, R>({
     lane: definition.lane ?? (() => path),
     interruptible: definition.interruptible ?? false,
     retryable: definition.retryable ?? true,
-    stopped: isStream(definition)
-      ? Option.some(
-          new MutationUnsettled({
-            outcome: 'Partial',
-            cause: new MutationStopped(),
-            fresh: Option.none(),
-          }) as E
-        )
-      : Option.none(),
   };
 
   const reporting = (input: I, report: Report, invalidated?: Invalidated) =>

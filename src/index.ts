@@ -1,12 +1,6 @@
 export { followWhile } from './atom/followWhile.ts';
 export * as Execution from './execution/Execution.ts';
-export {
-  ExecutionManager,
-  type ExecutionManagerShape,
-  type RunHandle,
-  type RunState,
-  type Submission,
-} from './execution/ExecutionManager.ts';
+export { ExecutionManager, type RunState } from './execution/ExecutionManager.ts';
 export {
   coordinate,
   ToastSink,
@@ -25,9 +19,6 @@ export {
 export type { AnyToastSpec, ToastPresentation, ToastSpec } from './execution/ToastSpec.ts';
 export { UnloadGuard, UnloadGuardLive, type UnloadGuardShape } from './execution/UnloadGuard.ts';
 export * as Api from './query/Api.ts';
-export { MutationNoAnswer } from './query/ApiMutation.ts';
-export { MutationFailures, type MutationFailuresShape } from './query/MutationFailures.ts';
-export { isUnsettled, MutationUnsettled } from './query/MutationUnsettled.ts';
 export { QueryFocus, QueryFocusLive, type QueryFocusShape } from './query/QueryFocus.ts';
 export { QueryKey } from './query/QueryKey.ts';
 export * as QueryService from './query/QueryService.ts';

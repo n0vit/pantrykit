@@ -20,7 +20,6 @@ import {
   type StreamBodyError,
   type StreamMutationDefinition,
 } from './ApiMutation.ts';
-import { MutationFailures } from './MutationFailures.ts';
 import { QueryKey } from './QueryKey.ts';
 import {
   make as makeQuery,
@@ -36,7 +35,7 @@ export type {
   MutationDescriptor,
   StreamMutationDefinition,
 } from './ApiMutation.ts';
-export { MutationNoAnswer, MutationStopped } from './ApiMutation.ts';
+export { MutationNoAnswer } from './ApiMutation.ts';
 export type { Fetch, Trigger } from './QueryService.ts';
 export type { TestApi } from './TestApi.ts';
 
@@ -149,10 +148,7 @@ type KeyFits<KS, N, K> = N extends keyof KS
 
 /** The fields every mutation shares, whatever its body returns; `q` is the group's queries. */
 interface GroupMutationPolicy<I, Q> {
-  /**
-   * Reactivity keys announced once the write is known to have landed, in whole or in part, in the
-   * same uninterruptible step as the end of the body.
-   */
+  /** Reactivity keys announced whenever a call ends, whatever its outcome. */
   readonly invalidates?: (input: I, q: Q) => ReadonlyArray<string>;
   /** The part of the request id after the mutation's own name; without it, one live request. */
   readonly id?: (input: I) => string | number;
@@ -174,8 +170,7 @@ export interface GroupMutationDefinition<I, A, E, R, Q> extends GroupMutationPol
 
 /**
  * A write whose body streams progress items and ends on the one `done` takes as its answer. A
- * stream that ends without one fails with `MutationNoAnswer`; one that fails or is stopped after
- * its first item fails with an unsettled `Partial`, and `invalidates` runs.
+ * stream that ends without one fails with `MutationNoAnswer`.
  */
 export interface GroupStreamMutationDefinition<I, P, A, E, R, Q> extends GroupMutationPolicy<I, Q> {
   readonly run: (input: I, context: { readonly q: Q }) => Stream.Stream<P, E, R>;
@@ -379,7 +374,6 @@ const assemble = (spec: GroupSpec, implementation: Implementation, resolve: Reso
     // Mutations run with the services the layer was built with, laid over their caller's: the
     // layer's win where both carry one, and the rest of the caller's (a transaction) reaches `run`.
     const context = yield* Effect.context<never>();
-    const failures = yield* MutationFailures;
     const reactivity = yield* Reactivity.Reactivity;
     const members: Record<string, unknown> = { ...handles };
     for (const { member, definition } of spec.mutations) {
@@ -405,7 +399,6 @@ const assemble = (spec: GroupSpec, implementation: Implementation, resolve: Reso
                 ),
               },
         context: context as Context.Context<unknown>,
-        failures,
         reactivity,
       });
     }
@@ -517,8 +510,7 @@ export interface ApiClass<Name extends string, Groups extends Record<string, unk
   readonly Test: Context.Service<TestApi<Groups>, TestApi<Groups>>;
   /**
    * The service built from the same definitions, with every `fetch` and `run` a call the test
-   * resolves through `Test`. Cache, seeds and invalidation are the real ones. A call still pending
-   * when the layer closes fails the test.
+   * resolves through `Test`. Cache, seeds and invalidation are the real ones.
    */
   readonly testLayer: Layer.Layer<
     Context.ServiceClass.Shape<Name, Groups> | TestApi<Groups>,
@@ -564,8 +556,6 @@ const build = <const Name extends string, Groups extends Record<string, unknown>
           Effect.provideService(QueryFetchLog, test.record)
         );
         test.register(api);
-        // Registered after the caches, so it runs before they close and drop their requests.
-        yield* Effect.addFinalizer(() => test.unresolved);
         return Context.make(Service, api).pipe(Context.add(Service.Test, test.controller));
       })
     );

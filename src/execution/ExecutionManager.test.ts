@@ -9,12 +9,6 @@ import * as Execution from './Execution.ts';
 class NoApi extends Api.make('NoApi') {}
 const { define } = Execution.make(NoApi);
 
-const note = Api.group(Api.keys('note', {})).mutation('save', {
-  run: (_: number): Effect.Effect<string> => Effect.never,
-});
-class NoteApi extends Api.make('NoteApi').add(note) {}
-const saving = Execution.make(NoteApi).define((api) => api.note.save, { toast: false });
-
 const harness = () =>
   Layer.mergeAll(NoApi.testLayer, makeExecutionTest().layer).pipe(
     Layer.provideMerge(Reactivity.layer)
@@ -43,31 +37,5 @@ describe('a run whose work throws before returning an Effect', () => {
       expect(second.runId).not.toBe(first.runId);
       expect(yield* second.join).toBe(2);
     }).pipe(Effect.scoped, Effect.provide(harness()))
-  );
-});
-
-describe('a test that forgets to answer a call the manager made', () => {
-  const forgetful = Effect.gen(function* () {
-    yield* saving.run(1);
-    yield* Effect.yieldNow;
-  });
-  const pendingAtEnd = (exit: Exit.Exit<unknown, unknown>) =>
-    Exit.isFailure(exit) &&
-    Cause.pretty(exit.cause).includes('unresolved calls at the end: note.save');
-
-  // Guards against the manager closing first and withdrawing the call before the check sees it.
-  it.effect.each([
-    ['the Api first', () => Layer.mergeAll(NoteApi.testLayer, makeExecutionTest().layer)],
-    ['the manager first', () => Layer.mergeAll(makeExecutionTest().layer, NoteApi.testLayer)],
-  ] as const)('fails with %s', ([, layers]) =>
-    Effect.gen(function* () {
-      const exit = yield* Effect.exit(
-        forgetful.pipe(
-          Effect.scoped,
-          Effect.provide(layers().pipe(Layer.provideMerge(Reactivity.layer)))
-        )
-      );
-      expect(pendingAtEnd(exit)).toBe(true);
-    })
   );
 });

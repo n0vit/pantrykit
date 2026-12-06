@@ -112,7 +112,7 @@ describe('afterRefetch', () => {
     )
   );
 
-  it.effect('a refused save fails at once and refetches nothing', () =>
+  it.effect('a refused save fails at once, without waiting for the refetch it starts', () =>
     provide(
       Effect.gen(function* () {
         const api = yield* NoteApi;
@@ -125,7 +125,7 @@ describe('afterRefetch', () => {
         expect(
           exit !== undefined && Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : undefined
         ).toEqual(Option.some(new Refused()));
-        expect(yield* refetchesSince(1)).toEqual([]);
+        expect(yield* refetchesSince(1)).toHaveLength(1);
       })
     )
   );

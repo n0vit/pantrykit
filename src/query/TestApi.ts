@@ -62,14 +62,6 @@ export interface TestApi<Groups> {
   readonly fail: <S>(
     select: (api: Groups) => S
   ) => (error: CallOf<S>['error'], input?: CallOf<S>['input']) => Effect.Effect<void>;
-  /**
-   * Confirms a call was interrupted before the test answered it. Every such call needs this, or
-   * the layer fails at the end as it does for a pending one: a call the test forgot and one
-   * cut off when the layer closed look the same otherwise.
-   */
-  readonly interrupted: <S>(
-    select: (api: Groups) => S
-  ) => (input?: CallOf<S>['input']) => Effect.Effect<void>;
   /** One item of a pending stream mutation, which stays pending; `resolve` ends it. */
   readonly emit: <S>(
     select: (api: Groups) => S
@@ -98,23 +90,15 @@ export const makeTestApi = <Groups>(): {
   /** Where the query handles report each request they start. */
   readonly record: (fetch: Fetch) => void;
   readonly controller: TestApi<Groups>;
-  /** Fails with the paths of the calls still pending or interrupted unconfirmed. */
-  readonly unresolved: Effect.Effect<void>;
 } => {
   const calls: Array<Call> = [];
   const fetches: Array<Fetch> = [];
   const paths = new Map<unknown, string>();
   let built: Groups | undefined;
 
-  // Interrupted before the test answered them; each stays here until `interrupted` confirms it.
-  const withdrawn: Array<Call> = [];
-  const removeFrom = (list: Array<Call>, call: Call) => {
-    const index = list.indexOf(call);
-    if (index >= 0) list.splice(index, 1);
-    return index >= 0;
-  };
-  const withdraw = (call: Call) => {
-    if (removeFrom(calls, call)) withdrawn.push(call);
+  const remove = (call: Call) => {
+    const index = calls.indexOf(call);
+    if (index >= 0) calls.splice(index, 1);
   };
   const pending =
     (path: string): Run =>
@@ -122,7 +106,7 @@ export const makeTestApi = <Groups>(): {
       Effect.callback<unknown, unknown>((resume) => {
         const call: Call = { path, input, settle: resume, emit: Option.none() };
         calls.push(call);
-        return Effect.sync(() => withdraw(call));
+        return Effect.sync(() => remove(call));
       });
   // Resolving emits the value as the last item and ends the stream; failing fails it.
   const pendingStream =
@@ -144,47 +128,40 @@ export const makeTestApi = <Groups>(): {
             emit: Option.some((item) => Queue.offerUnsafe(queue, item)),
           };
           calls.push(call);
-          return Stream.fromQueue(queue).pipe(Stream.ensuring(Effect.sync(() => withdraw(call))));
+          return Stream.fromQueue(queue).pipe(Stream.ensuring(Effect.sync(() => remove(call))));
         })
       );
 
   const pathOf = <S>(select: (api: Groups) => S) =>
     Option.fromNullishOr(built === undefined ? undefined : paths.get(select(built)));
-  const find = (list: ReadonlyArray<Call>, path: string, input: unknown) =>
+  const find = (path: string, input: unknown) =>
     Arr.findFirst(
-      list,
+      calls,
       (call) => call.path === path && (input === undefined || Equal.equals(call.input, input))
     );
-  const takeFrom = <S>(
-    list: ReadonlyArray<Call>,
-    what: string,
-    select: (api: Groups) => S,
-    input: unknown
-  ) =>
+  const take = <S>(select: (api: Groups) => S, input: unknown) =>
     Option.match(pathOf(select), {
       onNone: () => Effect.die(new Error('TestApi: the selector picks no query or mutation')),
       onSome: (path) =>
-        Effect.suspend(() => Effect.fromOption(find(list, path, input))).pipe(
+        Effect.suspend(() => Effect.fromOption(find(path, input))).pipe(
           Effect.tapError(() => Effect.yieldNow),
           Effect.retry({ times: WAIT_TURNS }),
           Effect.catch(() =>
             Effect.die(
               new Error(
-                `TestApi: no ${what} to ${path}${input === undefined ? '' : ` with ${JSON.stringify(input)}`}`
+                `TestApi: no call to ${path}${input === undefined ? '' : ` with ${JSON.stringify(input)}`}`
               )
             )
           )
         ),
     });
-  const take = <S>(select: (api: Groups) => S, input: unknown) =>
-    takeFrom(calls, 'call', select, input);
   const settle = <S>(
     select: (api: Groups) => S,
     input: unknown,
     result: Effect.Effect<unknown, unknown>
   ) =>
     Effect.map(take(select, input), (call) => {
-      removeFrom(calls, call);
+      remove(call);
       call.settle(result);
     });
 
@@ -193,18 +170,6 @@ export const makeTestApi = <Groups>(): {
     record: (fetch) => {
       fetches.push(fetch);
     },
-    unresolved: Effect.suspend(() =>
-      Arr.match([...calls, ...withdrawn], {
-        onEmpty: () => Effect.void,
-        // A call cut off as the layers closed counts too, so the order they close in does not matter.
-        onNonEmpty: (left) =>
-          Effect.die(
-            new Error(
-              `TestApi: unresolved calls at the end: ${Arr.map(left, (call) => call.path).join(', ')}`
-            )
-          ),
-      })
-    ),
     register: (api) => {
       built = api;
       for (const [group, members] of Record.toEntries(api as Record<string, object>)) {
@@ -217,10 +182,6 @@ export const makeTestApi = <Groups>(): {
       expect: (select) => (input) => Effect.map(take(select, input), (call) => call.input as never),
       resolve: (select) => (value, input) => settle(select, input, Effect.succeed(value)),
       fail: (select) => (error, input) => settle(select, input, Effect.fail(error)),
-      interrupted: (select) => (input) =>
-        Effect.map(takeFrom(withdrawn, 'interrupted call', select, input), (call) => {
-          removeFrom(withdrawn, call);
-        }),
       emit: (select) => (item, input) =>
         Effect.flatMap(take(select, input), (call) =>
           Option.match(call.emit, {
