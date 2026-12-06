@@ -9,7 +9,6 @@ import {
   FiberMap,
   Layer,
   Option,
-  Queue,
   Scope,
   SubscriptionRef,
 } from 'effect';
@@ -106,7 +105,8 @@ const make = Effect.gen(function* () {
   const fibers = yield* FiberMap.make<number>();
   const runs = yield* SubscriptionRef.make<ReadonlyArray<RunState>>([]);
   const jobs = new Map<number, Job>();
-  const lanes = new Map<string, Queue.Queue<Job>>();
+  /** The jobs waiting on each lane that has a worker; a lane with no worker has no entry. */
+  const lanes = new Map<string, Array<Job>>();
   const unload = yield* UnloadGuard;
   let nextRunId = 0;
 
@@ -231,16 +231,28 @@ const make = Effect.gen(function* () {
       );
     });
 
-  const laneOf = (lane: string) =>
+  // Taking the next job and retiring an empty lane are one synchronous step, and so is joining
+  // a lane, so a job is never handed to a worker that has already left.
+  const drain = (lane: string, waiting: Array<Job>): Effect.Effect<void> =>
     Effect.suspend(() => {
-      const known = lanes.get(lane);
-      if (known !== undefined) return Effect.succeed(known);
-      return Effect.gen(function* () {
-        const queue = yield* Queue.unbounded<Job>();
-        lanes.set(lane, queue);
-        yield* Effect.forkIn(Effect.forever(Effect.flatMap(Queue.take(queue), runJob)), scope);
-        return queue;
-      });
+      const next = waiting.shift();
+      if (next === undefined) {
+        lanes.delete(lane);
+        return Effect.void;
+      }
+      return Effect.andThen(runJob(next), drain(lane, waiting));
+    });
+
+  const enqueue = (lane: string, job: Job) =>
+    Effect.suspend(() => {
+      const waiting = lanes.get(lane);
+      if (waiting !== undefined) {
+        waiting.push(job);
+        return Effect.void;
+      }
+      const started = [job];
+      lanes.set(lane, started);
+      return Effect.asVoid(Effect.forkIn(drain(lane, started), scope));
     });
 
   const isLive = (job: Job) => job.state.status !== 'Settled';
@@ -296,7 +308,7 @@ const make = Effect.gen(function* () {
             Effect.suspend(() => drop(job))
           );
         }
-        yield* Queue.offer(yield* laneOf(submission.lane), job);
+        yield* enqueue(submission.lane, job);
         return job.handle;
       })
     );
