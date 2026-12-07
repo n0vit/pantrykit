@@ -45,8 +45,27 @@ export const makeExecutionAtoms = <R, ER>(runtime: Atom.AtomRuntime<ExecutionMan
         : Option.none();
     })
   );
+  // Recomputed only when the run shown changes, not on every update of it.
+  const shownRunId = Atom.family((key: RunKey) =>
+    Atom.readable((get) => Option.map(get(latestRun(key)), (run) => run.runId))
+  );
+  const holdShown = Atom.family((key: RunKey) =>
+    runtime.atom((get) =>
+      Option.match(get(shownRunId(key)), {
+        onNone: () => Effect.void,
+        onSome: (runId) => Effect.flatMap(ExecutionManager, (manager) => manager.hold(runId)),
+      })
+    )
+  );
+  /** The latest run, kept by the manager for as long as a view reads it. */
+  const shownRun = Atom.family((key: RunKey) =>
+    Atom.readable((get) => {
+      get(holdShown(key));
+      return get(latestRun(key));
+    })
+  );
   const runOf = <I, A, E, RX, P>(execution: Execution<I, A, E, RX, P>, match: RunMatch = {}) =>
-    latestRun(
+    shownRun(
       new RunKey({ execution: execution.id, requestId: match.requestId, origin: match.origin })
     );
 

@@ -1,4 +1,4 @@
-import { Context, Effect, Option, Stream, SubscriptionRef } from 'effect';
+import { Context, Effect, Exit, Option, Scope, Stream, SubscriptionRef } from 'effect';
 import type { AsyncResult } from 'effect/reactivity';
 import { ExecutionManager, type RunState } from './ExecutionManager.ts';
 import { isVisible, type SurfaceEntry, Surfaces } from './Surface.ts';
@@ -17,7 +17,10 @@ export interface ToastView {
   readonly retry: Option.Option<Effect.Effect<unknown>>;
   /** Hides a running toast; it comes back once the run settles. */
   readonly hide: Effect.Effect<void>;
-  /** The user closed a settled toast: the run is forgotten. */
+  /**
+   * The user closed the toast: it stays closed, and the run is no longer kept for it. A view that
+   * still shows the run keeps it, with its error and retry.
+   */
   readonly close: Effect.Effect<void>;
 }
 
@@ -50,6 +53,23 @@ export const coordinate = Effect.gen(function* () {
   const surfaces = yield* Surfaces;
   const sink = yield* ToastSink;
   const shown = new Map<number, RunState>();
+  /** A shown toast keeps its run; closing the toast or taking it away lets go. */
+  const holds = new Map<number, Scope.Closeable>();
+  const closed = new Set<number>();
+
+  const keep = (runId: number) =>
+    Effect.gen(function* () {
+      if (holds.has(runId)) return;
+      const scope = yield* Scope.make();
+      holds.set(runId, scope);
+      yield* Scope.provide(manager.hold(runId), scope);
+    });
+  const letGo = (runId: number) =>
+    Effect.suspend(() => {
+      const scope = holds.get(runId);
+      holds.delete(runId);
+      return scope === undefined ? Effect.void : Scope.close(scope, Exit.void);
+    });
 
   const viewOf = (run: RunState, spec: AnyToastSpec): ToastView => ({
     id: toastId(run.runId),
@@ -61,7 +81,11 @@ export const coordinate = Effect.gen(function* () {
     cancel: run.cancellable ? Option.some(manager.cancel(run.runId)) : Option.none(),
     retry: run.retryable ? Option.some(manager.retry(run.runId)) : Option.none(),
     hide: manager.hide(run.runId),
-    close: manager.dismiss(run.runId),
+    close: Effect.suspend(() => {
+      closed.add(run.runId);
+      shown.delete(run.runId);
+      return Effect.andThen(letGo(run.runId), sink.remove(toastId(run.runId)));
+    }),
   });
 
   const apply = (runs: ReadonlyArray<RunState>, screen: ReadonlyArray<SurfaceEntry>) =>
@@ -70,7 +94,7 @@ export const coordinate = Effect.gen(function* () {
       for (const run of runs) {
         present.add(run.runId);
         const spec = run.toast;
-        if (spec === false) continue;
+        if (spec === false || closed.has(run.runId)) continue;
         const live = run.status !== 'Settled';
         const away =
           spec.when === 'always' ||
@@ -79,14 +103,18 @@ export const coordinate = Effect.gen(function* () {
         if (wanted) {
           if (shown.get(run.runId) === run) continue;
           shown.set(run.runId, run);
+          yield* keep(run.runId);
           yield* sink.show(viewOf(run, spec));
         } else if (shown.delete(run.runId)) {
+          yield* letGo(run.runId);
           yield* sink.remove(toastId(run.runId));
         }
       }
+      for (const runId of closed) if (!present.has(runId)) closed.delete(runId);
       for (const [runId, last] of shown) {
         if (present.has(runId)) continue;
         shown.delete(runId);
+        yield* letGo(runId);
         if (last.status !== 'Settled' || last.result._tag !== 'Success') {
           yield* sink.remove(toastId(runId));
         }

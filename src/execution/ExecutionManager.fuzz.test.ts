@@ -9,7 +9,7 @@ import { ExecutionManager, type RunHandle, type Submission } from './ExecutionMa
  * properties that hold however the manager schedules: a lane runs one job at a time and in the
  * order it took them, a request has one live run (an id, or equal input when there is no id),
  * every run settles, and once the failures
- * are dismissed nothing is left in `runs` or running.
+ * have expired nothing is left in `runs` or running.
  */
 
 const Command = Schema.Union([
@@ -180,9 +180,8 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
       expect(yield* Deferred.isDone(handle.done), `run ${handle.runId} settles`).toBe(true);
     }
 
-    for (const state of yield* SubscriptionRef.get(manager.runs))
-      yield* manager.dismiss(state.runId);
-    yield* TestClock.adjust(QUIESCE);
+    // Nobody shows these runs, so even a failure goes once its grace has passed.
+    yield* TestClock.adjust('10 minutes');
     yield* settle;
     expect(yield* SubscriptionRef.get(manager.runs), 'every run is forgotten').toEqual([]);
     expect(fibers.live(), 'nothing is left running').toBe(baseline);

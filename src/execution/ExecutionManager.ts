@@ -91,8 +91,13 @@ export interface ExecutionManagerShape {
   readonly retry: (runId: number) => Effect.Effect<Option.Option<RunHandle>>;
   /** Hides a running run's toast until it settles. */
   readonly hide: (runId: number) => Effect.Effect<void>;
-  /** Forgets a settled run. */
+  /** Forgets a settled run, whoever still shows it. */
   readonly dismiss: (runId: number) => Effect.Effect<void>;
+  /**
+   * Keeps a failed run for as long as the scope is open: a view or a toast that shows it. A
+   * failure nobody holds is forgotten `FAILURE_KEPT` after its last holder lets go.
+   */
+  readonly hold: (runId: number) => Effect.Effect<void, never, Scope.Scope>;
 }
 
 interface Job {
@@ -101,10 +106,16 @@ interface Job {
   state: RunState;
   /** Under `whenGone: 'interrupt'`, a child of the owner whose close drops the run. */
   gone: Option.Option<Scope.Closeable>;
+  /** Views and toasts showing the run; a failure stays while there is one. */
+  holders: number;
+  /** The pending forget of a failure nobody holds. */
+  expiry: Fiber.Fiber<void> | undefined;
 }
 
 /** How long a success stays readable after it settles. */
 const SUCCESS_SHOWN = '2 seconds';
+/** How long a failure stays once nothing shows it: long enough to come back to its place. */
+const FAILURE_KEPT = '5 minutes';
 
 const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
@@ -133,11 +144,39 @@ const make = Effect.gen(function* () {
     if (job.submission.blocksUnload) unload.release();
   };
 
+  const stopExpiry = (job: Job) => {
+    job.expiry?.interruptUnsafe();
+    job.expiry = undefined;
+  };
+
+  /** Drops a job from the state; however it goes, its pending expiry goes with it. */
+  const remove = (job: Job) => {
+    stopExpiry(job);
+    jobs.delete(job.handle.runId);
+  };
+
   const forget = (job: Job) =>
     Effect.suspend(() => {
       if (jobs.get(job.handle.runId) !== job) return Effect.void;
-      jobs.delete(job.handle.runId);
+      remove(job);
       return publish;
+    });
+
+  const isFailure = (job: Job) =>
+    job.state.status === 'Settled' && job.state.result._tag === 'Failure';
+
+  // Called whenever a failure may have lost its last holder.
+  const expireUnheld = (job: Job) =>
+    Effect.suspend(() => {
+      if (!isFailure(job) || job.holders > 0 || job.expiry !== undefined) return Effect.void;
+      // The expiry lets go of itself first, so forgetting cannot interrupt the fiber doing it.
+      const expire = Effect.suspend(() => {
+        job.expiry = undefined;
+        return forget(job);
+      });
+      return Effect.map(Effect.forkIn(Effect.delay(expire, FAILURE_KEPT), scope), (fiber) => {
+        job.expiry = fiber;
+      });
     });
 
   // A success shows and is dropped; a failure stays until it is retried or dismissed; an
@@ -163,7 +202,7 @@ const make = Effect.gen(function* () {
       const keep = Exit.isSuccess(exit)
         ? Effect.andThen(publish, Effect.forkIn(Effect.delay(forget(job), SUCCESS_SHOWN), scope))
         : failed
-          ? publish
+          ? Effect.andThen(publish, expireUnheld(job))
           : forget(job);
       return Effect.all([detach, Deferred.done(job.handle.done, exit), keep], {
         discard: true,
@@ -277,8 +316,7 @@ const make = Effect.gen(function* () {
 
         // A settled run gives way to the next run of its request id; a live one stays readable.
         for (const job of jobs.values()) {
-          if (!isLive(job) && job.submission.requestId === submission.requestId)
-            jobs.delete(job.handle.runId);
+          if (!isLive(job) && job.submission.requestId === submission.requestId) remove(job);
         }
 
         const runId = ++nextRunId;
@@ -304,6 +342,8 @@ const make = Effect.gen(function* () {
             hidden: false,
           },
           gone: Option.none(),
+          holders: 0,
+          expiry: undefined,
         };
         jobs.set(runId, job);
         holdUnload(job);
@@ -342,7 +382,7 @@ const make = Effect.gen(function* () {
     retry: (runId) =>
       withJob(runId, Option.none(), (job) => {
         if (!job.state.retryable) return Effect.succeedNone;
-        jobs.delete(runId);
+        remove(job);
         return Effect.asSome(submit(job.submission));
       }),
     hide: (runId) =>
@@ -353,6 +393,25 @@ const make = Effect.gen(function* () {
       }),
     dismiss: (runId) =>
       withJob(runId, undefined, (job) => (isLive(job) ? Effect.void : forget(job))),
+    hold: (runId) =>
+      Effect.asVoid(
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const job = jobs.get(runId);
+            if (job === undefined) return undefined;
+            job.holders += 1;
+            stopExpiry(job);
+            return job;
+          }),
+          (job) =>
+            job === undefined
+              ? Effect.void
+              : Effect.suspend(() => {
+                  job.holders -= 1;
+                  return expireUnheld(job);
+                })
+        )
+      ),
   };
   return shape;
 });
