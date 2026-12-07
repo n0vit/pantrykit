@@ -7,13 +7,16 @@ import { ExecutionManager, type RunHandle, type Submission } from './ExecutionMa
 /**
  * Random programs of submits, cancels, retries, dismissals and clock steps, checked against
  * properties that hold however the manager schedules: a lane runs one job at a time and in the
- * order it took them, a request id has one live run, every run settles, and once the failures
+ * order it took them, a request has one live run (an id, or equal input when there is no id),
+ * every run settles, and once the failures
  * are dismissed nothing is left in `runs` or running.
  */
 
 const Command = Schema.Union([
   Schema.TaggedStruct('Submit', {
-    id: Schema.Literals([0, 1, 2, 3]),
+    /** `none` submits without an id: only equal input joins a live run. */
+    id: Schema.Literals([0, 1, 2, 3, 'none']),
+    input: Schema.Literals(['p', 'q']),
     lane: Schema.Literals(['x', 'y']),
     fails: Schema.Boolean,
     ms: Schema.Literals([10, 50, 120]),
@@ -62,14 +65,17 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
     const started: Record<string, Array<number>> = { x: [], y: [] };
     const running: Record<string, number> = { x: 0, y: 0 };
     /** Each submit's token, by the runs it produced; a retry runs the same submission again. */
-    const submitted = new Map<number, { readonly lane: string; readonly token: number }>();
+    const submitted = new Map<
+      number,
+      { readonly lane: string; readonly token: number; readonly request: string }
+    >();
     let overlaps = 0;
     let tokens = 0;
 
-    const track = (handle: RunHandle, lane: string, token: number) => {
+    const track = (handle: RunHandle, lane: string, token: number, request: string) => {
       handles.push(handle);
       if (submitted.has(handle.runId)) return;
-      submitted.set(handle.runId, { lane, token });
+      submitted.set(handle.runId, { lane, token, request });
       accepted[lane]?.push(token);
     };
 
@@ -80,9 +86,10 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
       const { lane } = command;
       return {
         execution: 'fuzz',
-        requestId: `fuzz:${command.id}`,
+        requestId: requestIdOf(command),
+        dedupe: command.id === 'none' ? 'input' : 'requestId',
         lane,
-        input: undefined,
+        input: command.input,
         start: () =>
           Effect.suspend(() => {
             running[lane] = (running[lane] ?? 0) + 1;
@@ -103,20 +110,27 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
         afterRefetch: Option.none(),
       };
     };
+    const requestIdOf = (command: Extract<typeof Command.Type, { _tag: 'Submit' }>) =>
+      command.id === 'none' ? 'fuzz' : `fuzz:${command.id}`;
+    /** What one request is: the id, or the input as well when there is no id. */
+    const requestOf = (command: Extract<typeof Command.Type, { _tag: 'Submit' }>) =>
+      command.id === 'none' ? `fuzz/${command.input}` : `fuzz:${command.id}`;
     const picked = (pick: number) => handles[pick % Math.max(handles.length, 1)];
 
     for (const command of commands) {
       switch (command._tag) {
         case 'Submit': {
           const token = tokens++;
-          const requestId = `fuzz:${command.id}`;
+          const request = requestOf(command);
           const live = (yield* SubscriptionRef.get(manager.runs)).find(
-            (state) => state.requestId === requestId && state.status !== 'Settled'
+            (state) => state.status !== 'Settled' && submitted.get(state.runId)?.request === request
           );
           const handle = yield* manager.submit(submission(command, token));
           if (live !== undefined)
-            expect(handle.runId, `a submit joins the live run of ${requestId}`).toBe(live.runId);
-          track(handle, command.lane, token);
+            expect(handle.runId, `a submit joins the live run of ${request}`).toBe(live.runId);
+          else
+            expect(submitted.has(handle.runId), `${request} starts a run of its own`).toBe(false);
+          track(handle, command.lane, token, request);
           break;
         }
         case 'Act': {
@@ -128,7 +142,7 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
             const again = yield* manager.retry(handle.runId);
             const known = submitted.get(handle.runId);
             if (Option.isSome(again) && known !== undefined)
-              track(again.value, known.lane, known.token);
+              track(again.value, known.lane, known.token, known.request);
           }
           break;
         }
@@ -140,8 +154,15 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
       const live = (yield* SubscriptionRef.get(manager.runs)).filter(
         (state) => state.status !== 'Settled'
       );
-      const ids = live.map((state) => state.requestId);
-      expect(new Set(ids).size, `one live run per request id: ${ids}`).toBe(ids.length);
+      const shown = new Set(live.map((state) => state.runId));
+      for (const handle of handles) {
+        if (!(yield* Deferred.isDone(handle.done)))
+          expect(shown.has(handle.runId), `run ${handle.runId} is live, so it stays in runs`).toBe(
+            true
+          );
+      }
+      const requests = live.map((state) => submitted.get(state.runId)?.request);
+      expect(new Set(requests).size, `one live run per request: ${requests}`).toBe(requests.length);
     }
 
     yield* TestClock.adjust(QUIESCE);

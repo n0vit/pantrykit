@@ -4,6 +4,7 @@ import {
   Deferred,
   type Duration,
   Effect,
+  Equal,
   Exit,
   Fiber,
   FiberMap,
@@ -21,8 +22,13 @@ import { UnloadGuard } from './UnloadGuard.ts';
 export interface Submission {
   /** The definition the run belongs to. */
   readonly execution: string;
-  /** Equal ids while one is live are one request. */
+  /** Equal ids while one is live are one request, subject to `dedupe`. */
   readonly requestId: string;
+  /**
+   * `'requestId'`: the id alone names the request, as its author declared. `'input'`: there was
+   * no id, so a live run is joined only by an `Equal` input, and other input queues on the lane.
+   */
+  readonly dedupe: 'requestId' | 'input';
   /** Runs of one lane go one at a time, in order. */
   readonly lane: string;
   readonly input: unknown;
@@ -77,7 +83,7 @@ export interface RunHandle {
 export interface ExecutionManagerShape {
   /** Every run that is live, failed, or succeeded a moment ago, oldest first. */
   readonly runs: SubscriptionRef.SubscriptionRef<ReadonlyArray<RunState>>;
-  /** Queues the work and returns at once; a live run with the same request id is returned instead. */
+  /** Queues the work and returns at once; a live run of the same request is returned instead. */
   readonly submit: (submission: Submission) => Effect.Effect<RunHandle>;
   /** Drops a queued run or interrupts a running interruptible one; false when neither applies. */
   readonly cancel: (runId: number) => Effect.Effect<boolean>;
@@ -261,13 +267,18 @@ const make = Effect.gen(function* () {
     Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = Array.from(jobs.values()).find(
-          (job) => isLive(job) && job.submission.requestId === submission.requestId
+          (job) =>
+            isLive(job) &&
+            job.submission.requestId === submission.requestId &&
+            (submission.dedupe === 'requestId' ||
+              Equal.equals(job.submission.input, submission.input))
         );
         if (existing !== undefined) return existing.handle;
 
-        // The latest run per request id is what readers see.
+        // A settled run gives way to the next run of its request id; a live one stays readable.
         for (const job of jobs.values()) {
-          if (job.submission.requestId === submission.requestId) jobs.delete(job.handle.runId);
+          if (!isLive(job) && job.submission.requestId === submission.requestId)
+            jobs.delete(job.handle.runId);
         }
 
         const runId = ++nextRunId;

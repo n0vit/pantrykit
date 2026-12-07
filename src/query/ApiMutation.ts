@@ -9,7 +9,10 @@ interface MutationPolicy<I> {
    * write may still have landed, and a refetch costs less than a stale cache.
    */
   readonly invalidates?: (input: I) => ReadonlyArray<string>;
-  /** The part of the request id after the mutation's own name; without it, one live request. */
+  /**
+   * The part of the request id after the mutation's own name: calls with equal ids while one is
+   * live are one request. Without it, only a call with `Equal` input joins a live one.
+   */
   readonly id?: (input: I) => string | number;
   /** Writes that run one after another. Defaults to the mutation's own name. */
   readonly lane?: (input: I) => string;
@@ -50,6 +53,8 @@ export interface MutationDescriptor<I> {
   readonly group: string;
   readonly name: string;
   readonly requestId: (input: I) => string;
+  /** `'input'` when the mutation declares no `id`: see `Submission.dedupe`. */
+  readonly dedupe: 'requestId' | 'input';
   readonly lane: (input: I) => string;
   readonly interruptible: boolean;
   /** `false` when no failure of this mutation may be run again, even by the user. */
@@ -147,6 +152,7 @@ export const makeMutation = <I, A, E, R>({
     name,
     requestId: (input) =>
       definition.id === undefined ? path : `${path}:${String(definition.id(input))}`,
+    dedupe: definition.id === undefined ? 'input' : 'requestId',
     lane: definition.lane ?? (() => path),
     interruptible: definition.interruptible ?? false,
     retryable: definition.retryable ?? true,

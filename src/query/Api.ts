@@ -150,7 +150,10 @@ type KeyFits<KS, N, K> = N extends keyof KS
 interface GroupMutationPolicy<I, Q> {
   /** Reactivity keys announced whenever a call ends, whatever its outcome. */
   readonly invalidates?: (input: I, q: Q) => ReadonlyArray<string>;
-  /** The part of the request id after the mutation's own name; without it, one live request. */
+  /**
+   * The part of the request id after the mutation's own name: calls with equal ids while one is
+   * live are one request. Without it, only a call with `Equal` input joins a live one.
+   */
   readonly id?: (input: I) => string | number;
   /** Writes that run one after another. Defaults to the mutation's own name. */
   readonly lane?: (input: I) => string;

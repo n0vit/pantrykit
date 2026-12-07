@@ -85,3 +85,36 @@ describe('runs on lanes of their own', () => {
     );
   });
 });
+
+describe('a run without an id', () => {
+  const saved: Array<string> = [];
+  const save = define(
+    {
+      name: 'save',
+      work: (name: string) =>
+        Effect.as(
+          Effect.andThen(
+            Effect.sleep('1 second'),
+            Effect.sync(() => void saved.push(name))
+          ),
+          name
+        ),
+    },
+    { toast: false }
+  );
+
+  // Guards against a second save with other input being absorbed into the live one and lost.
+  it.effect('joins a live run only with equal input; other input runs after it', () =>
+    Effect.gen(function* () {
+      saved.length = 0;
+      const first = yield* save.run('milk');
+      const again = yield* save.run('milk');
+      const other = yield* save.run('bread');
+      expect(again.runId).toBe(first.runId);
+      expect(other.runId).not.toBe(first.runId);
+      yield* TestClock.adjust('2 seconds');
+      expect([yield* first.join, yield* other.join]).toEqual(['milk', 'bread']);
+      expect(saved).toEqual(['milk', 'bread']);
+    }).pipe(Effect.scoped, Effect.provide(harness()))
+  );
+});

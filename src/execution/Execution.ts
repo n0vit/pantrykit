@@ -107,6 +107,7 @@ export interface StreamSource<I, V, E, R, P extends V> {
 
 interface Facts<I> {
   readonly requestId: (input: I) => string;
+  readonly dedupe: 'requestId' | 'input';
   readonly lane: (input: I) => string;
   readonly interruptible: boolean;
   readonly retryable: boolean;
@@ -115,7 +116,7 @@ interface Facts<I> {
 /** What names a run of work that is not a mutation. */
 interface WorkFacts<I> {
   readonly name: string;
-  /** The part of the request id after `name`; without it, one live request. */
+  /** The part of the request id after `name`; without it, only `Equal` input joins a live run. */
   readonly id?: (input: I) => string;
   readonly interruptible?: boolean;
 }
@@ -192,6 +193,7 @@ const defineWith = <I, A, E, R, P, RF>(
         const submission: Submission = {
           execution: id,
           requestId: known.requestId(input),
+          dedupe: known.dedupe,
           lane: known.lane(input),
           input,
           start: (stored, report, invalidated) =>
@@ -258,7 +260,7 @@ export const make = <Self, Groups>(api: Context.Service<Self, Groups>) => {
         'mutation',
         () =>
           Effect.map(mutationOf, ({ descriptor }) =>
-            Struct.pick(descriptor, ['requestId', 'lane', 'interruptible', 'retryable'])
+            Struct.pick(descriptor, ['requestId', 'dedupe', 'lane', 'interruptible', 'retryable'])
           ),
         (input, report, invalidated) =>
           Effect.flatMap(mutationOf, (mutation) =>
@@ -273,6 +275,7 @@ export const make = <Self, Groups>(api: Context.Service<Self, Groups>) => {
       source.id === undefined ? source.name : `${source.name}:${source.id(input)}`;
     const facts: Facts<never> = {
       requestId,
+      dedupe: source.id === undefined ? 'input' : 'requestId',
       lane: requestId,
       interruptible: source.interruptible ?? true,
       retryable: true,
