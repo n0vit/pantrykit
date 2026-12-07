@@ -187,3 +187,22 @@ it.effect('a fetch that interrupts itself fails its readers instead of interrupt
     })
   )
 );
+
+it.effect('a read after a failed refresh asks again, though the kept value is still fresh', () =>
+  scoped(
+    Effect.gen(function* () {
+      let calls = 0;
+      const service = yield* make({
+        key: 'after-failure',
+        staleTime: '1 hour',
+        fetch: (_: string) =>
+          Effect.suspend(() => (++calls === 2 ? Effect.fail('down') : Effect.succeed(calls))),
+      });
+      expect(yield* service.read('a')).toBe(1);
+      expect(yield* Effect.flip(service.refresh('a'))).toBe('down');
+      // The failure says the entry can no longer be trusted, whatever its age.
+      expect(yield* service.read('a')).toBe(3);
+      expect(calls).toBe(3);
+    })
+  )
+);
