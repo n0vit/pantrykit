@@ -1,6 +1,5 @@
 import { it } from '@effect/vitest';
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Scope, Stream } from 'effect';
-import { constVoid } from 'effect/Function';
 import { AsyncResult, Reactivity } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { expect } from 'vitest';
@@ -106,16 +105,21 @@ it.effect(
     )
 );
 
-it.effect('a request that never answers is asked again once its age passes staleTime', () =>
+// Guards against a slow request being restarted on every return to the tab, which can keep it
+// from ever answering; a request that hangs is its fetch's timeout to end.
+it.effect('focus and a new watcher join a request in flight, however old it is', () =>
   scoped(
     Effect.gen(function* () {
       const handlers = new Set<() => void>();
       let calls = 0;
       const service = yield* make({
-        key: 'hung',
-        staleTime: '10 seconds',
+        key: 'slow',
+        staleTime: 0,
         fetch: (_: string) =>
-          Effect.suspend(() => (++calls === 1 ? Effect.never : Effect.succeed('ok'))),
+          Effect.suspend(() => {
+            calls++;
+            return Effect.as(Effect.sleep('10 seconds'), 'ok');
+          }),
       }).pipe(
         Effect.provideService(QueryFocus, {
           subscribe: (handler) => {
@@ -137,37 +141,17 @@ it.effect('a request that never answers is asked again once its age passes stale
       });
       const first = yield* visit();
       yield* Scope.close(first.scope, Exit.void);
-      // Coming back while the request is younger than staleTime joins it.
-      yield* TestClock.adjust('5 seconds');
+      yield* TestClock.adjust('4 seconds');
       const second = yield* visit();
+      for (let i = 0; i < 2; i++) {
+        yield* TestClock.adjust('2 seconds');
+        for (const handler of handlers) handler();
+      }
       expect(calls).toBe(1);
-      expect(second.shown().waiting).toBe(true);
-      // Returning to the tab once it is older replaces it, even with a watcher on it.
-      yield* TestClock.adjust('6 seconds');
-      for (const handler of handlers) handler();
-      expect(calls).toBe(2);
+      yield* TestClock.adjust('2 seconds');
       expect(second.shown()).toMatchObject({ _tag: 'Success', value: 'ok', waiting: false });
+      expect(calls).toBe(1);
       yield* Scope.close(second.scope, Exit.void);
-    })
-  )
-);
-
-it.effect('coming back to an entry whose request is older than staleTime asks again', () =>
-  scoped(
-    Effect.gen(function* () {
-      let calls = 0;
-      const service = yield* make({
-        key: 'hung-return',
-        staleTime: '10 seconds',
-        fetch: (_: string) =>
-          Effect.suspend(() => (++calls === 1 ? Effect.never : Effect.succeed('ok'))),
-      });
-      const first = yield* Scope.make();
-      yield* Scope.provide(service.observe('a', constVoid), first);
-      yield* Scope.close(first, Exit.void);
-      yield* TestClock.adjust('11 seconds');
-      expect(yield* service.read('a')).toBe('ok');
-      expect(calls).toBe(2);
     })
   )
 );

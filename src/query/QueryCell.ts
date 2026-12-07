@@ -39,7 +39,6 @@ export interface CellEnv<K, V, E> {
 /** Identifies one request; its fiber does not exist yet while the request starts. */
 export interface Run {
   fiber: Fiber.Fiber<unknown> | undefined;
-  readonly startedAt: number;
 }
 
 /**
@@ -163,12 +162,13 @@ export class Cell<K, V, E> {
     } else this.publish();
   }
 
-  /** The user is back: a stale entry someone asked to keep current asks again. */
+  /**
+   * The user is back: a stale entry someone asked to keep current asks again. A request in
+   * flight is joined however old it is; a request that hangs is its fetch's timeout to end.
+   */
   revalidate(): void {
     if (this.focusWatchers === 0) return;
-    if (this.run === undefined) {
-      if (this.peek() === undefined) this.start('focus', false);
-    } else if (this.overdue(this.run)) this.restart('focus');
+    if (this.run === undefined && this.peek() === undefined) this.start('focus', false);
   }
 
   /**
@@ -176,10 +176,9 @@ export class Cell<K, V, E> {
    * in flight with one that starts now.
    */
   enter(sink: Sink<V, E>, force: boolean, trigger: 'watch' | 'read'): void {
-    const abandoned = this.watchers === 0 && this.run !== undefined && this.overdue(this.run);
     this.watchers += 1;
     if (sink.focus) this.focusWatchers += 1;
-    if (force || abandoned) this.restart(trigger);
+    if (force) this.restart(trigger);
     else if (this.run === undefined && this.peek() === undefined) this.start(trigger, false);
     // The owner may have closed while the request was starting; a watcher added now would
     // wait on a dead entry.
@@ -274,16 +273,6 @@ export class Cell<K, V, E> {
     run?.fiber?.interruptUnsafe();
   }
 
-  /**
-   * A request as old as the stale time would answer with data already stale, and one that
-   * never answers would otherwise be joined for as long as anyone keeps coming back. It is
-   * given up only when someone comes back to it: on the user's return, or when the first
-   * watcher joins it, not each time another watcher does.
-   */
-  private overdue(run: Run): boolean {
-    return this.env.now() - run.startedAt >= this.env.staleMs;
-  }
-
   private commit(run: Run, exit: Exit.Exit<V, E>): void {
     if (this.run !== run) return;
     this.run = undefined;
@@ -306,7 +295,7 @@ export class Cell<K, V, E> {
   private start(trigger: Trigger, restart: boolean): void {
     // A pass over the method's entries may still reach one its owner has just closed.
     if (this.closed) return;
-    const run: Run = { fiber: undefined, startedAt: this.env.now() };
+    const run: Run = { fiber: undefined };
     this.run = run;
     this.publish();
     // A listener may have replaced the run already, and so may the request itself before its
