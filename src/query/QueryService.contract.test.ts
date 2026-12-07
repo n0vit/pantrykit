@@ -242,6 +242,47 @@ it.effect('refresh asks again even when a request is already in flight', () =>
   )
 );
 
+// Guards against a caller failing, hanging or keeping an old answer because its request was replaced.
+it.effect.each([
+  { watched: true, readers: 'a watcher, a read and a refresh' },
+  { watched: false, readers: 'a read and a refresh' },
+])('$readers waiting through two invalidations get the answer asked last', ({ watched }) =>
+  scoped(
+    Effect.gen(function* () {
+      const answers = ['first', 'second', 'third', 'fourth'];
+      const gates = yield* Effect.forEach(answers, () => Deferred.make<string>());
+      let calls = 0;
+      const service = yield* make({
+        key: 'dish',
+        fetch: (_: string) => Effect.suspend(() => Deferred.await(gates[calls++]!)),
+      });
+      const watcher = watched ? yield* collect(service.watch('a')) : undefined;
+      const read = yield* Effect.forkChild(service.read('a'));
+      yield* settle;
+      const refreshed = yield* Effect.forkChild(service.refresh('a'));
+      yield* settle;
+      yield* service.invalidate('a');
+      yield* settle;
+      yield* service.invalidate('a');
+      yield* settle;
+      yield* Effect.forEach(gates, (gate, at) => Deferred.succeed(gate, answers[at]!));
+      yield* settle;
+      // A caller still waiting asks for the entry as a watcher does, so each invalidation asks again.
+      expect(calls).toBe(4);
+      expect(yield* Fiber.join(read)).toBe('fourth');
+      expect(yield* Fiber.join(refreshed)).toBe('fourth');
+      if (watcher !== undefined) {
+        expect(watcher.seen.at(-1)).toMatchObject({
+          _tag: 'Success',
+          value: 'fourth',
+          waiting: false,
+        });
+        yield* Fiber.interrupt(watcher.fiber);
+      }
+    })
+  )
+);
+
 it.effect('a request outlives its watchers, and its answer is there for whoever comes back', () =>
   scoped(
     Effect.gen(function* () {

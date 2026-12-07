@@ -1,5 +1,5 @@
 import { it } from '@effect/vitest';
-import { Context, Effect, Layer } from 'effect';
+import { Context, Effect, Fiber, Layer, Logger } from 'effect';
 import { HttpClientError, HttpClientRequest } from 'effect/http';
 import { Reactivity } from 'effect/reactivity';
 import { describe, expect } from 'vitest';
@@ -25,6 +25,12 @@ const notes = Api.group(keys)
   .mutation('save', {
     id: (n) => n,
     invalidates: (n) => [keys.byId.at(n)],
+    run: (n: number) => Effect.flatMap(Store, (store) => store.write(n)),
+  })
+  .mutation('careless', {
+    invalidates: (_: number): ReadonlyArray<string> => {
+      throw new Error('no keys for this note');
+    },
     run: (n: number) => Effect.flatMap(Store, (store) => store.write(n)),
   })
   .mutation('holding', {
@@ -77,6 +83,40 @@ describe('Api mutations', () => {
       yield* note.save(1);
       expect(heard).toEqual([keys.byId.at(1), keys.byId.at(1)]);
     }).pipe(Effect.provide(layer));
+  });
+
+  it.effect('invalidates after a call is stopped, which may have landed as well', () => {
+    const { heard, layer } = setup(() => Effect.never);
+    return Effect.gen(function* () {
+      const { note } = yield* Notes;
+      const call = yield* Effect.forkChild(note.save(1));
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(call);
+      expect(heard).toEqual([keys.byId.at(1)]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  // Guards against a bug in `invalidates` turning a write that landed into a defect the user retries.
+  it.effect('an `invalidates` that throws is reported and leaves the call its own outcome', () => {
+    const reported: Array<unknown> = [];
+    let fails = false;
+    const { layer } = setup((n) => (fails ? Effect.fail(lost) : Effect.succeed(n)));
+    return Effect.gen(function* () {
+      const { note } = yield* Notes;
+      expect(yield* note.careless(2)).toBe(2);
+      fails = true;
+      expect(yield* Effect.flip(note.careless(2))).toBe(lost);
+      expect(
+        reported.filter((message) => message === 'A mutation could not announce what it changed')
+      ).toHaveLength(2);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provide(
+        Logger.layer([Logger.make(({ message }) => reported.push(...[message].flat()))], {
+          mergeWithExisting: false,
+        })
+      )
+    );
   });
 
   // Guards against a body running in the Api layer's scope, where a resource lives until the layer closes.

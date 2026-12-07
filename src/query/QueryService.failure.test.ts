@@ -190,3 +190,37 @@ it.effect('a read after a failed refresh asks again, though the kept value is st
     })
   )
 );
+
+// Guards against an error vanishing from the screen while the entry asks again, before anything
+// has replaced it.
+it.effect('a failure stays shown while the entry asks again, until an answer replaces it', () =>
+  scoped(
+    Effect.gen(function* () {
+      const settle = Effect.forEach(Array.from({ length: 30 }), () => Effect.yieldNow);
+      const gate = yield* Deferred.make<string>();
+      let calls = 0;
+      const service = yield* make({
+        key: 'asking-again',
+        fetch: (_: string) =>
+          Effect.suspend(() => (++calls === 1 ? Effect.fail('down') : Deferred.await(gate))),
+      });
+      const seen: Array<AsyncResult.AsyncResult<string, string>> = [];
+      const watcher = yield* Effect.forkChild(
+        Stream.runForEach(service.watch('a'), (result) => Effect.sync(() => seen.push(result)))
+      );
+      yield* settle;
+      const refreshed = yield* Effect.forkChild(service.refresh('a'));
+      yield* settle;
+      yield* Deferred.succeed(gate, 'back');
+      expect(yield* Fiber.join(refreshed)).toBe('back');
+      yield* settle;
+      const fromFailure = seen.slice(seen.findIndex(AsyncResult.isFailure));
+      expect(fromFailure.map((result) => [result._tag, result.waiting])).toEqual([
+        ['Failure', false],
+        ['Failure', true],
+        ['Success', false],
+      ]);
+      yield* Fiber.interrupt(watcher);
+    })
+  )
+);

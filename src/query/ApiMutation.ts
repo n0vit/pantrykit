@@ -1,4 +1,4 @@
-import { type Context, Effect, Option, Ref, Schema, Stream } from 'effect';
+import { Cause, type Context, Effect, Option, Ref, Schema, Stream } from 'effect';
 import type { Reactivity } from 'effect/reactivity';
 import { invalidateAndSettle } from './QueryService.ts';
 
@@ -134,7 +134,12 @@ export const makeMutation = <I, A, E, R>({
       : Effect.sync(() => {
           const refetches = invalidateAndSettle(reactivity, invalidates(input));
           invalidated?.(refetches);
-        });
+        }).pipe(
+          // The write may have landed, so a bug in what it announces must not make the call fail.
+          Effect.catchDefect((defect) =>
+            Effect.logError('A mutation could not announce what it changed', Cause.die(defect))
+          )
+        );
   // A scope of its own per call: what the body acquires is released when the call ends, not
   // when the Api layer closes.
   const bodyOf = (input: I, report: Report): Effect.Effect<A, E, R> =>
