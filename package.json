@@ -2,25 +2,45 @@
   "name": "@pantrykit/core",
   "version": "0.0.0",
   "private": true,
+  "description": "Effect-first query service, execution manager and place model for React apps",
   "type": "module",
   "license": "MIT",
   "sideEffects": false,
-  "exports": {
-    ".": "./src/index.ts",
-    "./react": "./src/react.ts",
-    "./test": "./src/test.ts"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/n0vit/pantrykit.git"
   },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    },
+    "./test": {
+      "types": "./dist/test.d.ts",
+      "import": "./dist/test.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx"
+  ],
   "scripts": {
-    "typecheck": "tsc --noEmit --incremental --tsBuildInfoFile ../../node_modules/.cache/tsc/pantrykit.tsbuildinfo"
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "validate": "npm run typecheck && npm run build && npm run test"
   },
   "peerDependencies": {
     "@effect/atom-react": "^4.1.5",
     "effect": "^4.1.5",
     "react": "^19.2.8",
     "vitest": "^5.0.5"
-  },
-  "devDependencies": {
-    "@console/tsconfig": "0.0.0"
   },
   "peerDependenciesMeta": {
     "@effect/atom-react": {
@@ -32,5 +52,21 @@
     "vitest": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "@effect/atom-react": "4.1.5",
+    "@effect/vitest": "4.1.5",
+    "@testing-library/dom": "10.4.1",
+    "@testing-library/react": "16.3.2",
+    "@types/node": "22.15.29",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.5",
+    "effect": "4.1.5",
+    "fast-check": "4.10.2",
+    "happy-dom": "20.8.9",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "typescript": "7.0.2",
+    "vitest": "5.0.5"
   }
 }
