@@ -384,6 +384,50 @@ it.effect('active watchers retain their entry and idle retention starts after re
   )
 );
 
+// Guards against the first view to close releasing an entry another view still shows.
+it.effect('an entry stays while any of its watchers remains; retention starts after the last', () =>
+  scoped(
+    Effect.gen(function* () {
+      let calls = 0;
+      const service = yield* make({
+        key: 'dish',
+        staleTime: '1 hour',
+        gcTime: '10 seconds',
+        fetch: (_: string) => Effect.sync(() => ++calls),
+      });
+      const first = yield* Effect.forkChild(Stream.runDrain(service.watch('a')));
+      const second = yield* Effect.forkChild(Stream.runDrain(service.watch('a')));
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(first);
+      yield* TestClock.adjust('1 minute');
+      expect(second.pollUnsafe(), 'the other view is still watching').toBeUndefined();
+      expect(yield* service.read('a')).toBe(1);
+      yield* Fiber.interrupt(second);
+      yield* TestClock.adjust('11 seconds');
+      expect(yield* service.read('a')).toBe(2);
+    })
+  )
+);
+
+// Guards memory: a list answer writes one entry per row, and rows nobody reads must still go.
+it.effect('an entry that was only ever written is collected like one that was fetched', () =>
+  scoped(
+    Effect.gen(function* () {
+      let calls = 0;
+      const service = yield* make({
+        key: 'row',
+        staleTime: '1 hour',
+        gcTime: '10 seconds',
+        fetch: (_: string) => Effect.sync(() => ++calls),
+      });
+      yield* service.set('a', 7);
+      expect(yield* service.read('a')).toBe(7);
+      yield* TestClock.adjust('11 seconds');
+      expect(yield* service.read('a')).toBe(1);
+    })
+  )
+);
+
 it.effect('a lazily acquired cache outlives its first caller scope', () =>
   scoped(
     Effect.gen(function* () {
