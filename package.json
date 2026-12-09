@@ -15,9 +15,21 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./data": {
+      "types": "./dist/data/index.d.ts",
+      "import": "./dist/data/index.js"
+    },
     "./react": {
       "types": "./dist/react.d.ts",
       "import": "./dist/react.js"
+    },
+    "./surfaces": {
+      "types": "./dist/surfaces.d.ts",
+      "import": "./dist/surfaces.js"
+    },
+    "./toast": {
+      "types": "./dist/execution/ToastSpec.d.ts",
+      "import": "./dist/execution/ToastSpec.js"
     },
     "./test": {
       "types": "./dist/test.d.ts",

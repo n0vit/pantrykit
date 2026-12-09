@@ -2,7 +2,7 @@ import { it } from '@effect/vitest';
 import { Effect, Layer, Option, Stream } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { describe, expect } from 'vitest';
-import * as Api from '../query/Api.ts';
+import * as Api from '../data/Api.ts';
 import { makeExecutionTest, settle } from '../test/execution.ts';
 import * as Execution from './Execution.ts';
 import { UnloadGuard, UnloadGuardLive } from './UnloadGuard.ts';

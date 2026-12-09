@@ -1,6 +1,7 @@
-import { Context, Effect, Equal, Layer, Option, Semaphore, SubscriptionRef } from 'effect';
+import { Context, Effect, Equal, Layer, Option, Semaphore, Stream, SubscriptionRef } from 'effect';
 import { gonePlace, type Opening, Places } from './InstanceMap.ts';
 import { CurrentPlace, Origin, type Place } from './Place.ts';
+import { Presence } from './Presence.ts';
 
 /** One place on a surface while it is open. */
 export interface SurfaceEntry {
@@ -140,14 +141,24 @@ export class Surfaces extends Context.Service<Surfaces, SurfacesShape>()(
   }
 ) {
   static readonly layer = Layer.effect(this, this.make).pipe(Layer.provide(Places.layer));
-}
 
-/**
- * Whether the run's own place is on screen: an entry for exactly this origin, key included, that
- * is visible. A run started on one key stays away once its surface shows another.
- */
-export const isVisible = (entries: ReadonlyArray<SurfaceEntry>, origin: Origin): boolean =>
-  entries.some((entry) => Equal.equals(entry.origin, origin) && entry.visible);
+  /**
+   * What is on screen, as the surfaces see it: an open place that is not hidden. A component's own
+   * mount counts for nothing here; the surfaces decide.
+   */
+  static readonly presence: Layer.Layer<Presence, never, Surfaces> = Layer.effect(
+    Presence,
+    Effect.gen(function* () {
+      const surfaces: SurfacesShape = yield* Surfaces;
+      return {
+        visible: Stream.map(SubscriptionRef.changes(surfaces.entries), (entries) =>
+          entries.filter((entry) => entry.visible).map((entry) => entry.origin)
+        ),
+        mount: () => Effect.void,
+      };
+    })
+  );
+}
 
 /** One kind of place the app defines; its operations act on the `Surfaces` service. */
 export interface Surface extends SurfaceKind {

@@ -444,3 +444,88 @@ it.effect('a lazily acquired cache outlives its first caller scope', () =>
     })
   )
 );
+
+it.effect('a tag reaches every entry whose key gives it, and no other', () =>
+  scoped(
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const service = yield* make({
+        key: 'todos',
+        tags: (key: { project: number; filter: string }) => [`project:${key.project}`],
+        fetch: (key: { project: number; filter: string }) =>
+          Effect.sync(() => {
+            calls.push(`${key.project}/${key.filter}`);
+            return calls.length;
+          }),
+      });
+      const keys = [
+        { project: 1, filter: 'open' },
+        { project: 1, filter: 'done' },
+        { project: 2, filter: 'open' },
+      ];
+      yield* Effect.forEach(keys, service.read);
+      yield* Reactivity.invalidate(['project:1']);
+      yield* Effect.forEach(keys, service.read);
+      expect(calls).toEqual(['1/open', '1/done', '2/open', '1/open', '1/done']);
+    })
+  )
+);
+
+it.effect('a swept entry leaves its tag', () =>
+  scoped(
+    Effect.gen(function* () {
+      const reactivity = yield* Reactivity.Reactivity;
+      let handlers = 0;
+      const counting: Reactivity.Reactivity = {
+        ...reactivity,
+        registerUnsafe: (keys, handler) => {
+          const mine = Array.isArray(keys) && keys.includes('project:1');
+          if (mine) handlers++;
+          const remove = reactivity.registerUnsafe(keys, handler);
+          return () => {
+            if (mine) handlers--;
+            remove();
+          };
+        },
+      };
+      const service = yield* make({
+        key: 'todos',
+        gcTime: '1 minute',
+        tags: (project: number) => [`project:${project}`],
+        fetch: (project: number) => Effect.succeed(project),
+      }).pipe(Effect.provideService(Reactivity.Reactivity, counting));
+      yield* service.read(1);
+      expect(handlers).toBe(1);
+      yield* TestClock.adjust('3 minutes');
+      expect(handlers).toBe(0);
+    })
+  )
+);
+
+it.effect('an entry that shows a value asks again through refetch, given that value', () =>
+  scoped(
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const service = yield* make({
+        key: 'feed',
+        fetch: (key: string) =>
+          Effect.sync(() => {
+            calls.push(`fetch ${key}`);
+            return [1];
+          }),
+        refetch: (previous: ReadonlyArray<number>, key: string) =>
+          Effect.sync(() => {
+            calls.push(`refetch ${key} ${previous.length}`);
+            return [...previous, previous.length + 1];
+          }),
+      });
+      expect(yield* service.read('a')).toEqual([1]);
+      yield* service.invalidate('a');
+      expect(yield* service.read('a')).toEqual([1, 2]);
+      expect(yield* service.refresh('a')).toEqual([1, 2, 3]);
+      // Another entry has nothing to ask again from.
+      expect(yield* service.read('b')).toEqual([1]);
+      expect(calls).toEqual(['fetch a', 'refetch a 1', 'refetch a 2', 'fetch b']);
+    })
+  )
+);

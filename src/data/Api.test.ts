@@ -32,8 +32,13 @@ class Queries extends Api.make('QueryTest').add(brands).add(search) {}
 
 // These contracts prevent a new group from erasing another group's inputs or dependencies.
 expectTypeOf<Layer.Success<typeof Queries.layer>>().toEqualTypeOf<Queries>();
-expectTypeOf<Layer.Services<typeof Queries.layer>>().toEqualTypeOf<
+expectTypeOf<Layer.Services<typeof Queries.layer>>().toEqualTypeOf<Catalog | Search>();
+expectTypeOf<Layer.Services<typeof Queries.layerWithoutReactivity>>().toEqualTypeOf<
   Catalog | Search | Reactivity.Reactivity
+>();
+expectTypeOf<Layer.Services<typeof Queries.testLayer>>().toEqualTypeOf<never>();
+expectTypeOf<Layer.Services<typeof Queries.testLayerWithoutReactivity>>().toEqualTypeOf<
+  Reactivity.Reactivity
 >();
 
 it('rejects duplicate group names instead of replacing another cache', () => {
@@ -335,4 +340,93 @@ describe('the group builder', () => {
       )
     ).rejects.toThrow('seeds write to missing queries dish.byId');
   });
+});
+
+describe('layer and layerWithoutReactivity', () => {
+  const listKeys = Api.keys('shelf', { all: Api.key<void>() });
+  const writes = Api.group('stock').mutation('restock', {
+    invalidates: () => [listKeys.all.at(undefined)],
+    run: (_: void) => Effect.void,
+  });
+  const make = () => {
+    let fetches = 0;
+    const reads = Api.group(listKeys).query('all', {
+      fetch: () => Effect.sync(() => ++fetches),
+      staleTime: '1 hour',
+    });
+    class Shelf extends Api.make('LayerTest/Shelf').add(reads) {}
+    class Stock extends Api.make('LayerTest/Stock').add(writes) {}
+    return { Shelf, Stock, fetches: () => fetches };
+  };
+
+  it.effect('services built from `layer` together share one Reactivity', () => {
+    const { Shelf, Stock, fetches } = make();
+    return Effect.gen(function* () {
+      const shelf = yield* Shelf;
+      const stock = yield* Stock;
+      yield* shelf.shelf.all.read();
+      yield* stock.stock.restock();
+      yield* shelf.shelf.all.read();
+      expect(fetches()).toBe(2);
+    }).pipe(Effect.provide(Layer.mergeAll(Shelf.layer, Stock.layer)));
+  });
+
+  it.effect('`layerWithoutReactivity` uses the Reactivity the app provides', () => {
+    const { Shelf, fetches } = make();
+    return Effect.gen(function* () {
+      const shelf = yield* Shelf;
+      yield* shelf.shelf.all.read();
+      yield* Reactivity.invalidate([listKeys.all.at(undefined)]);
+      yield* shelf.shelf.all.read();
+      expect(fetches()).toBe(2);
+    }).pipe(Effect.provide(Shelf.layerWithoutReactivity.pipe(Layer.provideMerge(Reactivity.layer))));
+  });
+});
+
+it.effect("a mutation's invalidates reaches the entries a tag names, whatever their key", () => {
+  const calls: string[] = [];
+  const byProject = (project: number) => `todos.project:${project}`;
+  const todos = Api.group('todos')
+    .query('list', {
+      tags: (key: { project: number; filter: string }) => [byProject(key.project)],
+      fetch: (key: { project: number; filter: string }) =>
+        Effect.sync(() => {
+          calls.push(`${key.project}/${key.filter}`);
+          return calls.length;
+        }),
+    })
+    .mutation('add', {
+      invalidates: (project: number) => [byProject(project)],
+      run: (_: number) => Effect.void,
+    });
+  class Todos extends Api.make('TagTest').add(todos) {}
+  return Effect.gen(function* () {
+    const api = yield* Todos;
+    const keys = [
+      { project: 1, filter: 'open' },
+      { project: 1, filter: 'done' },
+      { project: 2, filter: 'open' },
+    ];
+    yield* Effect.forEach(keys, api.todos.list.read);
+    yield* api.todos.add(1);
+    yield* Effect.forEach(keys, api.todos.list.read);
+    expect(calls).toEqual(['1/open', '1/done', '2/open', '1/open', '1/done']);
+  }).pipe(Effect.provide(Todos.layer));
+});
+
+it.effect('a query asks again through its refetch, typed by the answer of fetch', () => {
+  const feed = Api.group('feed').query('pages', {
+    fetch: (_: string) => Effect.succeed([1]),
+    refetch: (previous, key) => {
+      expectTypeOf(previous).toEqualTypeOf<Array<number>>();
+      expectTypeOf(key).toEqualTypeOf<string>();
+      return Effect.succeed([...previous, previous.length + 1]);
+    },
+  });
+  class Feed extends Api.make('RefetchTest').add(feed) {}
+  return Effect.gen(function* () {
+    const api = yield* Feed;
+    expect(yield* api.feed.pages.read('a')).toEqual([1]);
+    expect(yield* api.feed.pages.refresh('a')).toEqual([1, 2]);
+  }).pipe(Effect.provide(Feed.layer));
 });

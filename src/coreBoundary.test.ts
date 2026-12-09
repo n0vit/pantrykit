@@ -56,6 +56,20 @@ describe('the pantrykit package', () => {
     expect(found).toEqual([]);
   });
 
+  it('keeps data/internal to the data layer', () => {
+    const data = join(SRC, 'data');
+    const reaches = (file: string, source: string) =>
+      Arr.fromIterable(source.matchAll(SPECIFIER)).some(
+        (match) =>
+          match[1]?.startsWith('.') === true &&
+          inside(join(data, 'internal'), resolve(dirname(file), match[1]))
+      );
+    const found = sourcesIn(SRC)
+      .filter((file) => !inside(data, file) && reaches(file, readFileSync(file, 'utf8')))
+      .map((file) => relative(SRC, file));
+    expect(found).toEqual([]);
+  });
+
   it('flags an app import, a package outside the allow-list and a path above the package', () => {
     const file = join(SRC, 'query', 'QueryService.ts');
     const source = [

@@ -2,15 +2,14 @@ import { type Context, Effect, Layer, Option, SubscriptionRef } from 'effect';
 import { AsyncResult, Atom, AtomRegistry, Reactivity } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { afterEach, describe, expect, it } from 'vitest';
-import * as Api from '../query/Api.ts';
 import { nextTick } from '../test/atom.ts';
 import { makeExecutionTest } from '../test/execution.ts';
 import { makeExecutionAtoms } from './atoms.ts';
 import * as Execution from './Execution.ts';
 import { ExecutionManager } from './ExecutionManager.ts';
 
-class NoApi extends Api.make('AtomsTest') {}
-const { define } = Execution.make(NoApi);
+// Work with no Api behind it.
+const { define } = Execution;
 
 const save = define(
   { name: 'save', work: (_: string) => Effect.fail('refused') },
@@ -26,7 +25,7 @@ const setup = async () => {
   const registry = AtomRegistry.make();
   const execution = makeExecutionTest();
   const runtime = Atom.runtime(
-    Layer.mergeAll(NoApi.testLayer, execution.layer).pipe(
+    execution.layer.pipe(
       Layer.provideMerge(Reactivity.layer),
       Layer.provideMerge(TestClock.layer())
     )

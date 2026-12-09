@@ -10,79 +10,36 @@ import {
   Result,
   type Scope,
   type Stream,
-  Struct,
 } from 'effect';
 import { Reactivity } from 'effect/reactivity';
+import { QueryFetchLog } from './internal/fetchLog.ts';
 import {
-  type Mutation,
-  type MutationDefinition,
-  makeMutation,
-  type StreamBodyError,
-  type StreamMutationDefinition,
-} from './ApiMutation.ts';
-import { QueryKey } from './QueryKey.ts';
-import {
-  make as makeQuery,
-  type QueryConfig,
-  QueryFetchLog,
-  type QueryHandle,
-} from './QueryService.ts';
+  type AnyGroupMutation,
+  type AnyHandle,
+  assemble,
+  type GroupServices,
+  type GroupSpec,
+  type QuerySpec,
+  type Resolve,
+  real,
+  type SeedSpec,
+  taken,
+} from './internal/group.ts';
+import { GroupName, type Key } from './Keys.ts';
+import type { Mutation, StreamBodyError } from './Mutation.ts';
+import type { QueryHandle } from './QueryService.ts';
 import { type Implementation, makeTestApi, type TestApi } from './TestApi.ts';
 
+export { type Key, type Keys, type KeyType, key, keys } from './Keys.ts';
 export type {
   Mutation,
   MutationDefinition,
   MutationDescriptor,
   StreamMutationDefinition,
-} from './ApiMutation.ts';
-export { MutationNoAnswer } from './ApiMutation.ts';
+} from './Mutation.ts';
+export { MutationNoAnswer } from './Mutation.ts';
 export type { Fetch, Trigger } from './QueryService.ts';
 export type { TestApi } from './TestApi.ts';
-
-// Keys
-
-declare const KeyInput: unique symbol;
-
-/** The declaration of one key in `keys`; `K` is the value that addresses one entry. */
-export interface KeyType<K> {
-  readonly name: string | undefined;
-  readonly [KeyInput]?: (key: K) => void;
-}
-
-/** The reactivity strings of one query: one entry, or every entry of the method. */
-export interface Key<K> {
-  readonly name: string;
-  readonly at: (key: K) => string;
-  readonly all: string;
-}
-
-const GroupName: unique symbol = Symbol.for('@pantrykit/core/query/GroupName');
-
-export type Keys<Name extends string, S> = {
-  readonly [M in keyof S]: S[M] extends KeyType<infer K> ? Key<K> : never;
-} & { readonly [GroupName]: Name };
-
-/**
- * One key of a `keys` declaration. Its strings are `<group>.<member>` unless `name` is given, which
- * only a query sharing its strings with a store outside the service needs.
- */
-export const key = <K = void>(name?: string): NoInfer<KeyType<K>> => ({ name });
-
-const keyOf = <K>(name: string): Key<K> => ({
-  name,
-  at: (entry) => QueryKey.entry(name, entry),
-  all: QueryKey.all(name),
-});
-
-/** The keys of one aggregate, importable by a neighbour without its queries or the service. */
-export const keys = <const Name extends string, const S extends Record<string, KeyType<never>>>(
-  name: Name,
-  spec: S
-): Keys<Name, S> =>
-  ({
-    ...Record.map(spec, (declared, member) => keyOf(declared.name ?? `${name}.${member}`)),
-    [GroupName]: name,
-  }) as Keys<Name, S>;
 
 // Queries
 
@@ -95,8 +52,21 @@ type FetchParameters = readonly [] | readonly [unknown];
 /** One query of a group. `fetch` fixes its key and answer, so nothing else needs a type. */
 export interface QueryDefinition<A extends FetchParameters, V, E, R> {
   readonly fetch: (...key: A) => Effect.Effect<V, E, R>;
+  /**
+   * How an entry that shows a value asks again, given that value; `fetch` when absent. A feed
+   * asks again for every page it has loaded, not only the first.
+   */
+  readonly refetch?: (
+    previous: NoInfer<V>,
+    ...key: NoInfer<A>
+  ) => Effect.Effect<NoInfer<V>, NoInfer<E>, NoInfer<R>>;
   readonly staleTime?: Duration.Input;
   readonly gcTime?: Duration.Input;
+  /**
+   * Reactivity keys an entry answers to besides its own, so a mutation's `invalidates` can name
+   * every entry of a kind: every list of one project, whatever its filter.
+   */
+  readonly tags?: (...key: A) => ReadonlyArray<string>;
 }
 
 /** A query as a group's own mutations and seeds see it, and as callers see it. */
@@ -182,19 +152,6 @@ export interface GroupStreamMutationDefinition<I, P, A, E, R, Q> extends GroupMu
 
 // The group
 
-type Run = (input: unknown) => Effect.Effect<unknown, unknown, unknown>;
-type RunStream = (input: unknown) => Stream.Stream<unknown, unknown, unknown>;
-const real: Implementation = {
-  fetch: (_, fetch) => fetch as Run,
-  run: (_, run) => run as Run,
-  stream: (_, run) => run as RunStream,
-};
-
-type GroupServices = Scope.Scope | Reactivity.Reactivity;
-type AnyHandle = QueryHandle<unknown, unknown, unknown>;
-/** Finds a query of another group in the composed service; it exists once the service is. */
-type Resolve = (ref: QueryRef<never, never>) => AnyHandle | undefined;
-
 declare const MembersType: unique symbol;
 declare const ServicesType: unique symbol;
 
@@ -260,162 +217,6 @@ export interface Group<Name extends string, Q, M, R, KS> extends Buildable<Name,
   /** One of this group's queries, for another group's `.seed`. */
   readonly ref: <const N extends keyof Q & string>(name: N) => QueryRef<KeyIn<Q[N]>, ValueIn<Q[N]>>;
 }
-
-interface QuerySpec {
-  readonly member: string;
-  readonly definition: QueryDefinition<readonly [never], unknown, unknown, unknown>;
-}
-interface SeedSpec {
-  readonly from: string;
-  readonly to: string | QueryRef<never, never>;
-  readonly entries: (answer: never, key: never) => Iterable<readonly [unknown, unknown]>;
-}
-interface MutationSpec {
-  readonly member: string;
-  readonly definition: AnyGroupMutation;
-}
-interface AnyGroupMutation {
-  readonly run: (
-    input: never,
-    context: { readonly q: never }
-  ) => Effect.Effect<unknown, unknown, unknown> | Stream.Stream<unknown, unknown, unknown>;
-  readonly done?: (item: never) => Option.Option<unknown>;
-  readonly invalidates?: (input: never, q: never) => ReadonlyArray<string>;
-  readonly id?: (input: never) => string | number;
-  readonly lane?: (input: never) => string;
-  readonly retryable?: boolean;
-  readonly interruptible?: boolean;
-}
-interface GroupSpec {
-  readonly name: string;
-  /** Key strings a `keys` declaration names, by member. */
-  readonly keyNames: Record<string, string>;
-  readonly queries: ReadonlyArray<QuerySpec>;
-  readonly seeds: ReadonlyArray<SeedSpec>;
-  readonly mutations: ReadonlyArray<MutationSpec>;
-}
-
-type Writer = (value: unknown, key: unknown) => Effect.Effect<void>;
-
-// The writers exist once the handles do; a fetch only runs after that.
-const withWriters = (
-  path: string,
-  key: string,
-  definition: QuerySpec['definition'],
-  fetch: Run,
-  writers: () => ReadonlyArray<Writer>
-): QueryConfig<unknown, unknown, unknown, unknown> => ({
-  ...Struct.pick(definition, ['staleTime', 'gcTime']),
-  key,
-  name: path,
-  fetch: (input) =>
-    Effect.tap(fetch(input), (value) =>
-      Effect.forEach(writers(), (write) => write(value, input), { discard: true })
-    ),
-});
-
-/** The group's own fields of a mutation, with `q` bound; `done` only on a stream. */
-const bind = (definition: AnyGroupMutation, q: unknown) => {
-  const { run, invalidates, ...policy } = definition as unknown as {
-    readonly run: (input: unknown, context: { readonly q: unknown }) => unknown;
-    readonly invalidates?: (input: unknown, q: unknown) => ReadonlyArray<string>;
-  } & Omit<AnyGroupMutation, 'run' | 'invalidates'>;
-  return {
-    ...policy,
-    ...(invalidates === undefined
-      ? {}
-      : { invalidates: (input: unknown) => invalidates(input, q) }),
-    run: (input: unknown) => run(input, { q }),
-  };
-};
-
-const assemble = (spec: GroupSpec, implementation: Implementation, resolve: Resolve) =>
-  Effect.gen(function* () {
-    const { name } = spec;
-    const writers = new Map<string, Array<Writer>>();
-    const handles: Record<string, GroupQuery<unknown, unknown, unknown>> = {};
-    for (const { member, definition } of spec.queries) {
-      const path = `${name}.${member}`;
-      const key = spec.keyNames[member] ?? path;
-      const handle = yield* makeQuery(
-        withWriters(
-          path,
-          key,
-          definition,
-          implementation.fetch(path, definition.fetch as (input: never) => Effect.Effect<unknown>),
-          () => writers.get(member) ?? []
-        )
-      );
-      handles[member] = {
-        ...handle,
-        entry: (entry) => QueryKey.entry(key, entry),
-        all: QueryKey.all(key),
-      };
-    }
-    for (const seed of spec.seeds) {
-      const target = (): Effect.Effect<AnyHandle> =>
-        Option.match(
-          Option.fromNullishOr(Predicate.isString(seed.to) ? handles[seed.to] : resolve(seed.to)),
-          {
-            onNone: () => Effect.die(new Error(`Group ${name}: a seed writes to a missing query`)),
-            onSome: Effect.succeed,
-          }
-        );
-      writers.set(seed.from, [
-        ...(writers.get(seed.from) ?? []),
-        (value, key) =>
-          Effect.flatMap(target(), (handle) =>
-            Effect.forEach(
-              seed.entries(value as never, key as never),
-              ([entryKey, entryValue]) => handle.set(entryKey, entryValue),
-              { discard: true }
-            )
-          ),
-      ]);
-    }
-
-    // Mutations run with the services the layer was built with, laid over their caller's: the
-    // layer's win where both carry one, and the rest of the caller's (a transaction) reaches `run`.
-    const context = yield* Effect.context<never>();
-    const reactivity = yield* Reactivity.Reactivity;
-    const members: Record<string, unknown> = { ...handles };
-    for (const { member, definition } of spec.mutations) {
-      const path = `${name}.${member}`;
-      const bound = bind(definition, handles);
-      members[member] = makeMutation({
-        group: name,
-        name: member,
-        definition:
-          definition.done === undefined
-            ? {
-                ...(bound as MutationDefinition<unknown, unknown, unknown, unknown>),
-                run: implementation.run(
-                  path,
-                  bound.run as (input: never) => Effect.Effect<unknown>
-                ),
-              }
-            : {
-                ...(bound as StreamMutationDefinition<unknown, unknown, unknown, unknown, unknown>),
-                run: implementation.stream(
-                  path,
-                  bound.run as (input: never) => Stream.Stream<unknown>
-                ),
-              },
-        context: context as Context.Context<unknown>,
-        reactivity,
-      });
-    }
-    return members;
-  });
-
-const taken = (spec: GroupSpec, member: string) => {
-  if (
-    Arr.some(spec.queries, (q) => q.member === member) ||
-    Arr.some(spec.mutations, (m) => m.member === member)
-  ) {
-    throw new Error(`Group ${spec.name}: duplicate member ${member}`);
-  }
-};
 
 const fromSpec = <Name extends string, Q, M, R, KS>(spec: GroupSpec): Group<Name, Q, M, R, KS> => {
   const next = (changed: Partial<GroupSpec>) => fromSpec({ ...spec, ...changed });
@@ -504,7 +305,17 @@ export interface ApiClass<Name extends string, Groups extends Record<string, unk
   readonly make: Effect.Effect<Groups, never, R>;
   /** Query names per group, known without building the service. */
   readonly shape: Record<string, ReadonlyArray<string>>;
+  /**
+   * The service with its own Reactivity. Layers built together share one Reactivity, as Effect
+   * memoizes it, so services that invalidate each other's keys still hear one another.
+   */
   readonly layer: Layer.Layer<
+    Context.ServiceClass.Shape<Name, Groups>,
+    never,
+    Exclude<Exclude<R, Scope.Scope>, Reactivity.Reactivity>
+  >;
+  /** The service over a Reactivity the app provides, to share it with code outside the layer. */
+  readonly layerWithoutReactivity: Layer.Layer<
     Context.ServiceClass.Shape<Name, Groups>,
     never,
     Exclude<R, Scope.Scope>
@@ -515,7 +326,9 @@ export interface ApiClass<Name extends string, Groups extends Record<string, unk
    * The service built from the same definitions, with every `fetch` and `run` a call the test
    * resolves through `Test`. Cache, seeds and invalidation are the real ones.
    */
-  readonly testLayer: Layer.Layer<
+  readonly testLayer: Layer.Layer<Context.ServiceClass.Shape<Name, Groups> | TestApi<Groups>>;
+  /** `testLayer` over a Reactivity the test provides. */
+  readonly testLayerWithoutReactivity: Layer.Layer<
     Context.ServiceClass.Shape<Name, Groups> | TestApi<Groups>,
     never,
     Reactivity.Reactivity
@@ -550,9 +363,10 @@ const build = <const Name extends string, Groups extends Record<string, unknown>
   class Service extends Context.Service<Context.ServiceClass.Shape<Name, Groups>, Groups>()(name) {
     static readonly make = assembleAll(real) as Effect.Effect<Groups, never, R>;
     static readonly shape = Record.fromIterableWith(groups, (g) => [g.name, g.queries]);
-    static readonly layer = Layer.effect(this, this.make);
+    static readonly layerWithoutReactivity = Layer.effect(this, this.make);
+    static readonly layer = this.layerWithoutReactivity.pipe(Layer.provide(Reactivity.layer));
     static readonly Test = Context.Service<TestApi<Groups>>(`${name}/Test`);
-    static readonly testLayer = Layer.effectContext(
+    static readonly testLayerWithoutReactivity = Layer.effectContext(
       Effect.gen(function* () {
         const test = makeTestApi<Groups>();
         const api = yield* assembleAll(test.implementation).pipe(
@@ -561,6 +375,9 @@ const build = <const Name extends string, Groups extends Record<string, unknown>
         test.register(api);
         return Context.make(Service, api).pipe(Context.add(Service.Test, test.controller));
       })
+    );
+    static readonly testLayer = this.testLayerWithoutReactivity.pipe(
+      Layer.provide(Reactivity.layer)
     );
 
     static add<const N extends string, Methods, R2>(group: Buildable<N, Methods, R2>) {

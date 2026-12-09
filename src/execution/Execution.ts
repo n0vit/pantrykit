@@ -11,7 +11,7 @@ import {
   Struct,
   SubscriptionRef,
 } from 'effect';
-import type { Mutation } from '../query/Api.ts';
+import type { Mutation } from '../data/Api.ts';
 import {
   ExecutionManager,
   type ExecutionManagerShape,
@@ -137,15 +137,7 @@ interface AnyMutation {
   readonly descriptor: Facts<never>;
 }
 
-type AnySource<Groups> =
-  | ((api: Groups) => AnyMutation)
-  | (WorkFacts<never> & {
-      readonly work: (input: never) => Effect.Effect<unknown, unknown, unknown>;
-    })
-  | (WorkFacts<never> & {
-      readonly stream: (input: never) => Stream.Stream<unknown, unknown, unknown>;
-      readonly isProgress: (value: never) => boolean;
-    });
+type AnySource<Groups> = ((api: Groups) => AnyMutation) | AnyWork;
 
 let definitions = 0;
 
@@ -236,58 +228,89 @@ const fromStream =
       );
     });
 
+type AnyWork =
+  | (WorkFacts<never> & {
+      readonly work: (input: never) => Effect.Effect<unknown, unknown, unknown>;
+    })
+  | (WorkFacts<never> & {
+      readonly stream: (input: never) => Stream.Stream<unknown, unknown, unknown>;
+      readonly isProgress: (value: never) => boolean;
+    });
+
+/**
+ * Defines work that is not a mutation, with no `Api` behind it: an import, a search, a sync. It
+ * is one request per id under its own name, in a lane of its own. `make(api).define` takes the
+ * same sources, and a mutation besides.
+ */
+export function define<I, A, E, R, const Policy extends UsagePolicy<A, never>>(
+  source: WorkSource<I, A, E, R> & WorkFacts<I>,
+  policy: Policy
+): ExecutionOf<I, A, E, R, never, Policy>;
+export function define<
+  I,
+  V,
+  E,
+  R,
+  P extends V,
+  const Policy extends UsagePolicy<Exclude<V, P>, P>,
+>(
+  source: StreamSource<I, V, E, R, P> & WorkFacts<I>,
+  policy: Policy
+): ExecutionOf<I, Exclude<V, P>, E | ExecutionNoResult, R, P, Policy>;
+export function define(source: AnyWork, policy: UsagePolicy<never, never>): unknown {
+  const requestId = (input: never) =>
+    source.id === undefined ? source.name : `${source.name}:${source.id(input)}`;
+  const facts: Facts<never> = {
+    requestId,
+    dedupe: source.id === undefined ? 'input' : 'requestId',
+    lane: requestId,
+    interruptible: source.interruptible ?? true,
+    retryable: true,
+  };
+  const start: Start<never, unknown> =
+    'stream' in source
+      ? fromStream<never, unknown, unknown, unknown>({
+          stream: source.stream,
+          isProgress: source.isProgress as (value: unknown) => boolean,
+        })
+      : (input) => source.work(input);
+  return defineWith(source.name, () => Effect.succeed(facts), start, policy, false);
+}
+
 /**
  * Binds `define` to one `Api` service, so a mutation is picked by a selector over it and its
- * request id, lane, interruptibility and retry bound come from its descriptor.
+ * request id, lane, interruptibility and retry bound come from its descriptor. Any other source
+ * goes to the standalone `define`.
  */
 export const make = <Self, Groups>(api: Context.Service<Self, Groups>) => {
-  function define<I, A, F, P, const Policy extends UsagePolicy<A, P>>(
+  function bound<I, A, F, P, const Policy extends UsagePolicy<A, P>>(
     select: (api: Groups) => Mutation<I, A, unknown, F, P>,
     policy: Policy
   ): ExecutionOf<I, A, F, Self, P, Policy>;
-  function define<I, A, E, R, const Policy extends UsagePolicy<A, never>>(
+  function bound<I, A, E, R, const Policy extends UsagePolicy<A, never>>(
     source: WorkSource<I, A, E, R> & WorkFacts<I>,
     policy: Policy
   ): ExecutionOf<I, A, E, R, never, Policy>;
-  function define<I, V, E, R, P extends V, const Policy extends UsagePolicy<Exclude<V, P>, P>>(
+  function bound<I, V, E, R, P extends V, const Policy extends UsagePolicy<Exclude<V, P>, P>>(
     source: StreamSource<I, V, E, R, P> & WorkFacts<I>,
     policy: Policy
   ): ExecutionOf<I, Exclude<V, P>, E | ExecutionNoResult, R, P, Policy>;
-  function define(source: AnySource<Groups>, policy: UsagePolicy<never, never>): unknown {
-    if (typeof source === 'function') {
-      const mutationOf = Effect.map(api, source);
-      return defineWith(
-        'mutation',
-        () =>
-          Effect.map(mutationOf, ({ descriptor }) =>
-            Struct.pick(descriptor, ['requestId', 'dedupe', 'lane', 'interruptible', 'retryable'])
-          ),
-        (input, report, invalidated) =>
-          Effect.flatMap(mutationOf, (mutation) =>
-            mutation.reporting(input, report as never, invalidated as never)
-          ),
-        policy,
-        true
-      );
-    }
-    // Work that is not a write is one request per id under its own name, in a lane of its own.
-    const requestId = (input: never) =>
-      source.id === undefined ? source.name : `${source.name}:${source.id(input)}`;
-    const facts: Facts<never> = {
-      requestId,
-      dedupe: source.id === undefined ? 'input' : 'requestId',
-      lane: requestId,
-      interruptible: source.interruptible ?? true,
-      retryable: true,
-    };
-    const start: Start<never, unknown> =
-      'stream' in source
-        ? fromStream<never, unknown, unknown, unknown>({
-            stream: source.stream,
-            isProgress: source.isProgress as (value: unknown) => boolean,
-          })
-        : (input) => source.work(input);
-    return defineWith(source.name, () => Effect.succeed(facts), start, policy, false);
+  function bound(source: AnySource<Groups>, policy: UsagePolicy<never, never>): unknown {
+    if (typeof source !== 'function') return define(source as never, policy as never);
+    const mutationOf = Effect.map(api, source);
+    return defineWith(
+      'mutation',
+      () =>
+        Effect.map(mutationOf, ({ descriptor }) =>
+          Struct.pick(descriptor, ['requestId', 'dedupe', 'lane', 'interruptible', 'retryable'])
+        ),
+      (input, report, invalidated) =>
+        Effect.flatMap(mutationOf, (mutation) =>
+          mutation.reporting(input, report as never, invalidated as never)
+        ),
+      policy,
+      true
+    );
   }
-  return { define };
+  return { define: bound };
 };

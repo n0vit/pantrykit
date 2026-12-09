@@ -1,4 +1,4 @@
-export { type CallOf, type Implementation, makeTestApi, type TestApi } from './query/TestApi.ts';
+export { type CallOf, type Implementation, makeTestApi, type TestApi } from './data/TestApi.ts';
 export {
   type AtomObserver,
   type AtomTestContext,

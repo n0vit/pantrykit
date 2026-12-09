@@ -53,7 +53,7 @@ const setup = (write: (n: number) => Effect.Effect<number, WriteError>) => {
   const reactivity = Effect.runSync(Reactivity.make);
   const heard: Array<string> = [];
   reactivity.registerUnsafe([keys.byId.at(1)], () => heard.push(keys.byId.at(1)));
-  const layer = Notes.layer.pipe(
+  const layer = Notes.layerWithoutReactivity.pipe(
     Layer.provide(Layer.succeed(Store, { write })),
     Layer.provideMerge(Layer.succeed(Reactivity.Reactivity, reactivity))
   );

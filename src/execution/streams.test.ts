@@ -2,8 +2,8 @@ import { it } from '@effect/vitest';
 import { Cause, Data, Effect, Exit, Layer, Option, Schema, Stream } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { describe, expect } from 'vitest';
-import * as Api from '../query/Api.ts';
-import { MutationNoAnswer } from '../query/ApiMutation.ts';
+import * as Api from '../data/Api.ts';
+import { MutationNoAnswer } from '../data/Mutation.ts';
 import { makeExecutionTest, settle } from '../test/execution.ts';
 import { Pages, Windows } from '../test/surfaces.ts';
 import * as Execution from './Execution.ts';
@@ -197,6 +197,54 @@ describe('progress toasts', () => {
         expect(harness.toasts()).toContainEqual({ runId: away.runId, status: 'Pending' });
         yield* test.resolve((a) => a.job.export)(new Sheet({ url: 'a' }), 1);
         yield* test.resolve((a) => a.job.export)(new Sheet({ url: 'b' }), 2);
+      })
+    );
+    return run;
+  });
+
+  // Replacing a drawer whose save had finished in it used to bring back a "Saving" toast.
+  it.effect('a success its window showed does not toast once the window hides or closes', () => {
+    const { harness, run } = provide(
+      Effect.gen(function* () {
+        const test = yield* JobApi.Test;
+        yield* Windows.open('sheet');
+        const ref = yield* Windows.inSlot('sheet')(exporting.run(1));
+        yield* test.resolve((a) => a.job.export)(new Sheet({ url: 'a' }));
+        yield* ref.join;
+        yield* settle;
+        expect(harness.toasts()).toEqual([]);
+
+        yield* Windows.setVisible('sheet', false);
+        yield* settle;
+        expect(harness.toasts()).toEqual([]);
+
+        yield* Windows.close('sheet');
+        yield* settle;
+        expect(harness.toasts()).toEqual([]);
+      })
+    );
+    return run;
+  });
+
+  it.effect('a success that settled while its window was hidden toasts once, not again', () => {
+    const { harness, run } = provide(
+      Effect.gen(function* () {
+        const test = yield* JobApi.Test;
+        yield* Windows.open('sheet');
+        const ref = yield* Windows.inSlot('sheet')(exporting.run(1));
+        yield* Windows.setVisible('sheet', false);
+        yield* test.resolve((a) => a.job.export)(new Sheet({ url: 'a' }));
+        yield* ref.join;
+        yield* settle;
+        expect(harness.toasts()).toEqual([{ runId: ref.runId, status: 'Success' }]);
+
+        // Back on its window, the window shows it; leaving again brings no second toast.
+        yield* Windows.setVisible('sheet', true);
+        yield* settle;
+        expect(harness.toasts()).toEqual([]);
+        yield* Windows.close('sheet');
+        yield* settle;
+        expect(harness.toasts()).toEqual([]);
       })
     );
     return run;

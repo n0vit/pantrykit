@@ -16,8 +16,8 @@ import * as React from 'react';
 import type { Execution, ExecutionRef, RunOptions } from '../execution/Execution.ts';
 import type { ExecutionManager } from '../execution/ExecutionManager.ts';
 import { CurrentPlace, type Place } from '../execution/Place.ts';
-import type { QueryHandle } from '../query/QueryService.ts';
-import { keepingPrevious } from '../query/queryAtoms.ts';
+import type { QueryHandle } from '../data/QueryService.ts';
+import { keepingPrevious } from '../data/queryAtoms.ts';
 
 // Declarations
 

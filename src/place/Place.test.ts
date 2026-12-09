@@ -5,7 +5,7 @@ import { describe, expect } from 'vitest';
 import * as Execution from '../execution/Execution.ts';
 import { ExecutionManager } from '../execution/ExecutionManager.ts';
 import { CurrentPlace } from '../execution/Place.ts';
-import * as Api from '../query/Api.ts';
+import * as Api from '../data/Api.ts';
 import { makeExecutionTest, settle } from '../test/execution.ts';
 import { Pages, Windows } from '../test/surfaces.ts';
 import * as Place from './Place.ts';

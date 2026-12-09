@@ -1,7 +1,6 @@
 import {
   Cause,
   Clock,
-  Context,
   Duration,
   Effect,
   MutableHashMap,
@@ -12,11 +11,13 @@ import {
 } from 'effect';
 import { constVoid } from 'effect/Function';
 import { AsyncResult, Reactivity } from 'effect/reactivity';
-import { Cell, type CellEnv, type FetchCause, type Sink } from './QueryCell.ts';
+import { Cell, type CellEnv, type FetchCause, type Sink } from './internal/cell.ts';
+import { QueryFetchLog } from './internal/fetchLog.ts';
+import { reach } from './internal/settle.ts';
 import { QueryFocus } from './QueryFocus.ts';
 import { QueryKey } from './QueryKey.ts';
 
-export type { Trigger } from './QueryCell.ts';
+export type { Trigger } from './internal/cell.ts';
 
 /** One request the cache started. */
 export interface Fetch extends FetchCause {
@@ -25,53 +26,14 @@ export interface Fetch extends FetchCause {
   readonly key: unknown;
 }
 
-/** Hears every request a query handle built under it starts; silent outside tests. */
-export const QueryFetchLog = Context.Reference<(fetch: Fetch) => void>(
-  '@pantrykit/core/query/QueryFetchLog',
-  { defaultValue: () => constVoid }
-);
-
-interface Settling {
-  readonly watched: boolean;
-  readonly whenIdle: (f: () => void) => () => void;
-}
-
-// Set only for the synchronous length of one `invalidateAndSettle`.
-let reached: ((cell: Settling) => void) | undefined;
-const reach = (cell: Settling) => {
-  if (reached !== undefined && cell.watched) reached(cell);
-};
-
-const idle = (cell: Settling) =>
-  Effect.callback<void>((resume) => {
-    const cancel = cell.whenIdle(() => resume(Effect.void));
-    return Effect.sync(cancel);
-  });
-
 /**
- * Announces `targets` and returns a wait for the entries the announcement reached that had a
- * watcher at that moment: it ends once none of them has a request in flight, however each ends.
- * A watcher that comes later does not join it.
- *
- * The announcement happens at once, even inside `Reactivity.withBatch`, so the entries it
- * reaches are known in the same step.
+ * One invalidation, in the two phases of an atom batch: every entry turns stale and lets go of
+ * its request before any watcher hears, then each asks again or tells its watchers.
  */
-export const invalidateAndSettle = (
-  reactivity: Reactivity.Reactivity,
-  targets: ReadonlyArray<string>
-): Effect.Effect<void> => {
-  const cells = new Set<Settling>();
-  const outer = reached;
-  reached = (cell) => {
-    cells.add(cell);
-    outer?.(cell);
-  };
-  try {
-    reactivity.invalidateUnsafe(targets);
-  } finally {
-    reached = outer;
-  }
-  return Effect.forEach(cells, idle, { concurrency: 'unbounded', discard: true });
+const invalidateCells = <K, V, E>(cells: ReadonlyArray<Cell<K, V, E>>) => {
+  cells.forEach(reach);
+  const expired = cells.map((cell) => cell.expire());
+  cells.forEach((cell, i) => cell.reask(expired[i]));
 };
 
 export interface WatchOptions {
@@ -102,6 +64,15 @@ export interface QueryHandle<K, V, E> {
    * A patch that is not the whole answer is followed by `invalidate`.
    */
   readonly update: (key: K, f: (value: V) => V) => Effect.Effect<void>;
+  /** The value the entry shows, fresh or not; never asks, and `None` for an entry nobody made. */
+  readonly peek: (key: K) => Effect.Effect<Option.Option<V>>;
+  /**
+   * Holds the entry for a write that is under way, until the scope closes: a request in flight
+   * is dropped and none starts, so no server answer replaces what the write puts there with
+   * `set` or `update`. When the last hold ends the entry is stale and a watched one asks again,
+   * so the write need not name it in `invalidates`.
+   */
+  readonly hold: (key: K) => Effect.Effect<void, never, Scope.Scope>;
   /** Marks the entry stale. A watched entry asks again at once, replacing a request in flight. */
   readonly invalidate: (key: K) => Effect.Effect<void>;
   readonly invalidateAll: Effect.Effect<void>;
@@ -111,8 +82,18 @@ export interface QueryConfig<K, V, E, R> {
   /** The method's name in the fetch log; defaults to `key`. */
   readonly name?: string;
   readonly fetch: (key: K) => Effect.Effect<V, E, R>;
+  /**
+   * How an entry that shows a value asks again, given that value; `fetch` when absent. A feed
+   * asks again for every page it has loaded, not only the first.
+   */
+  readonly refetch?: (previous: V, key: K) => Effect.Effect<V, E, R>;
   readonly staleTime?: Duration.Input;
   readonly gcTime?: Duration.Input;
+  /**
+   * Reactivity keys an entry answers to besides its own: invalidating one reaches every entry
+   * whose key gives it. They are read once, when the entry is made.
+   */
+  readonly tags?: (key: K) => ReadonlyArray<string>;
 }
 
 /**
@@ -133,11 +114,45 @@ export const make = <K = void, V = unknown, E = never, R = never>(
     const gcTime = Duration.fromInputUnsafe(config.gcTime ?? '5 minutes');
     const gcMs = Duration.toMillis(gcTime);
 
+    // One registration per tag, however many entries carry it, so the tag invalidates them in
+    // one pass, as `all` does.
+    const tagged = new Map<string, { readonly cells: Set<Cell<K, V, E>>; readonly stop: () => void }>();
+    const tag = (name: string, cell: Cell<K, V, E>) => {
+      const known = tagged.get(name);
+      if (known !== undefined) {
+        known.cells.add(cell);
+        return;
+      }
+      const cells = new Set([cell]);
+      tagged.set(name, {
+        cells,
+        stop: reactivity.registerUnsafe([name], () => invalidateCells(Array.from(cells))),
+      });
+    };
+    const untag = (name: string, cell: Cell<K, V, E>) => {
+      const known = tagged.get(name);
+      if (known === undefined) return;
+      known.cells.delete(cell);
+      if (known.cells.size > 0) return;
+      tagged.delete(name);
+      known.stop();
+    };
+
+    const refetch = config.refetch;
+    const ask =
+      refetch === undefined
+        ? config.fetch
+        : (key: K) =>
+            Option.match(
+              Option.flatMap(MutableHashMap.get(cells, key), (cell) => cell.value()),
+              { onNone: () => config.fetch(key), onSome: (previous) => refetch(previous, key) }
+            );
+
     const env: CellEnv<K, V, E> = {
       request: (key, cause, done) => {
         log({ query: name, key, ...cause });
         return fork(
-          Effect.scoped(Effect.suspend(() => config.fetch(key))).pipe(
+          Effect.scoped(Effect.suspend(() => ask(key))).pipe(
             Effect.onExit((exit) => Effect.sync(() => done(exit))),
             Effect.exit
           )
@@ -146,11 +161,17 @@ export const make = <K = void, V = unknown, E = never, R = never>(
       now: () => clock.currentTimeMillisUnsafe(),
       staleMs: Duration.toMillis(Duration.fromInputUnsafe(config.staleTime ?? '30 seconds')),
       gcMs,
-      register: (cell) =>
-        reactivity.registerUnsafe([QueryKey.entry(config.key, cell.key)], () => {
-          reach(cell);
-          cell.invalidate();
-        }),
+      register: (cell) => {
+        const stop = reactivity.registerUnsafe([QueryKey.entry(config.key, cell.key)], () =>
+          invalidateCells([cell])
+        );
+        const names = config.tags?.(cell.key) ?? [];
+        for (const name of names) tag(name, cell);
+        return () => {
+          stop();
+          for (const name of names) untag(name, cell);
+        };
+      },
       report: (error) => {
         fork(Effect.logError('A query listener threw', Cause.die(error)));
       },
@@ -194,14 +215,9 @@ export const make = <K = void, V = unknown, E = never, R = never>(
 
     // One registration each for "every entry of this method" and for the user's return,
     // however many entries there are.
-    const unregister = reactivity.registerUnsafe([QueryKey.all(config.key)], () => {
-      const snapshot = Array.from(MutableHashMap.values(cells));
-      snapshot.forEach(reach);
-      const expired = snapshot.map((cell) => cell.expire());
-      snapshot.forEach((cell, i) => {
-        cell.reask(expired[i]);
-      });
-    });
+    const unregister = reactivity.registerUnsafe([QueryKey.all(config.key)], () =>
+      invalidateCells(Array.from(MutableHashMap.values(cells)))
+    );
     const unfocus = focus.subscribe(() => each((cell) => cell.revalidate()));
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
@@ -291,6 +307,24 @@ export const make = <K = void, V = unknown, E = never, R = never>(
       set: (key, value) => act(() => cellAt(key).set(value)),
       // A patch has nothing to work on in an entry that does not exist, so it creates none.
       update: (key, f) => act(() => find(key)?.update(f)),
+      peek: (key) =>
+        Effect.sync(() =>
+          open
+            ? Option.flatMap(Option.fromNullishOr(find(key)), (cell) => cell.value())
+            : Option.none()
+        ),
+      hold: (key) =>
+        Effect.asVoid(
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              if (!open) return undefined;
+              const cell = cellAt(key);
+              cell.hold();
+              return cell;
+            }),
+            (cell) => Effect.sync(() => cell?.release())
+          )
+        ),
       invalidate: (key) =>
         Effect.suspend(() => reactivity.invalidate([QueryKey.entry(config.key, key)])),
       invalidateAll: reactivity.invalidate([QueryKey.all(config.key)]),

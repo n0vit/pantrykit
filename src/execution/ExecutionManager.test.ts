@@ -3,15 +3,14 @@ import { Cause, Effect, Exit, Layer, Metric } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { describe, expect } from 'vitest';
-import * as Api from '../query/Api.ts';
 import { makeExecutionTest, settle } from '../test/execution.ts';
 import * as Execution from './Execution.ts';
 
-class NoApi extends Api.make('NoApi') {}
-const { define } = Execution.make(NoApi);
+// Work with no Api behind it.
+const { define } = Execution;
 
 const harness = () =>
-  Layer.mergeAll(NoApi.testLayer, makeExecutionTest().layer).pipe(
+  makeExecutionTest().layer.pipe(
     Layer.provideMerge(Reactivity.layer)
   );
 

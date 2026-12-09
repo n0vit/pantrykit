@@ -10,7 +10,7 @@ import { makeExecutionAtoms } from '../execution/atoms.ts';
 import * as Execution from '../execution/Execution.ts';
 import { CurrentPlace, type Place as ExecutionPlace, type Origin } from '../execution/Place.ts';
 import type { Surfaces } from '../execution/Surface.ts';
-import * as Api from '../query/Api.ts';
+import * as Api from '../data/Api.ts';
 import { nextTick } from '../test/atom.ts';
 import { makeExecutionTest } from '../test/execution.ts';
 import { Pages, Windows } from '../test/surfaces.ts';
@@ -89,9 +89,10 @@ const PageHost: React.FC<{
 const WindowHost: React.FC<{
   readonly instances: Instances;
   readonly container: string;
+  readonly hide?: 'unmount' | 'activity' | undefined;
   readonly children: React.ReactNode;
-}> = ({ instances, container, children }) => (
-  <Host instances={instances} surface={Windows.name} slot={container}>
+}> = ({ instances, container, hide = 'unmount', children }) => (
+  <Host instances={instances} surface={Windows.name} slot={container} hide={hide}>
     {children}
   </Host>
 );
@@ -413,6 +414,74 @@ describe('place hosts', () => {
     });
 
     expect(renders.get('note-2')).toBe(before);
+  });
+
+  describe('a hidden window', () => {
+    /** A counter whose value lives only in the component, and how often its effect has run. */
+    const counted = { effects: 0, cleanups: 0 };
+    const Counter: React.FC = () => {
+      const [n, setN] = React.useState(0);
+      React.useEffect(() => {
+        counted.effects += 1;
+        return () => {
+          counted.cleanups += 1;
+        };
+      }, []);
+      return (
+        <button type="button" onClick={() => setN(n + 1)}>
+          clicks {n}
+        </button>
+      );
+    };
+    const mountWindow = async (hide: 'unmount' | 'activity' = 'unmount') => {
+      counted.effects = 0;
+      counted.cleanups = 0;
+      const { registry, run, instances } = await makeRuntime(Atom.make(defaultParams));
+      const view = render(
+        <RegistryContext.Provider value={registry}>
+          <WindowHost instances={instances} container="note-1" hide={hide}>
+            <Counter />
+          </WindowHost>
+        </RegistryContext.Provider>
+      );
+      const step = (effect: Effect.Effect<void, never, Surfaces>) =>
+        act(async () => {
+          await run(effect);
+          await turns();
+        });
+      await step(Windows.open('note-1'));
+      const button = () => view.container.querySelector('button');
+      await act(async () => button()?.click());
+      expect(button()?.textContent).toBe('clicks 1');
+      return { step, button };
+    };
+
+    it('is unmounted by default, and comes back with fresh component state', async () => {
+      const { step, button } = await mountWindow();
+      await step(Windows.setVisible('note-1', false));
+      expect(button()).toBeNull();
+      expect(counted.cleanups).toBe(1);
+
+      await step(Windows.setVisible('note-1', true));
+      expect(button()?.textContent).toBe('clicks 0');
+    });
+
+    it("under hide='activity', keeps its component state and pauses its effects", async () => {
+      const { step, button } = await mountWindow('activity');
+      await step(Windows.setVisible('note-1', false));
+      expect(counted.cleanups).toBe(1);
+
+      await step(Windows.setVisible('note-1', true));
+      expect(button()?.textContent).toBe('clicks 1');
+      expect(counted.effects).toBe(2);
+    });
+
+    it("under hide='activity', is dropped once its window closes", async () => {
+      const { step, button } = await mountWindow('activity');
+      await step(Windows.setVisible('note-1', false));
+      await step(Windows.close('note-1'));
+      expect(button()).toBeNull();
+    });
   });
 
   it('a surface change made inside an atom write is placed from the atoms that have followed it', async () => {

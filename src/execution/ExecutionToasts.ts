@@ -1,7 +1,18 @@
-import { Context, Effect, Exit, Option, Scope, Stream, SubscriptionRef } from 'effect';
-import type { AsyncResult } from 'effect/reactivity';
+import {
+  type Cause,
+  Context,
+  Effect,
+  Exit,
+  Layer,
+  Option,
+  Scope,
+  Stream,
+  SubscriptionRef,
+} from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import { ExecutionManager, type RunState } from './ExecutionManager.ts';
-import { isVisible, type SurfaceEntry, Surfaces } from './Surface.ts';
+import type { Origin } from './Place.ts';
+import { isPresent, Presence } from './Presence.ts';
 import type { AnyToastSpec } from './ToastSpec.ts';
 
 /** One toast as data: what to show and what its buttons do. */
@@ -34,10 +45,95 @@ export interface ToastSinkShape {
   readonly remove: (id: string) => Effect.Effect<void>;
 }
 
+/** What every state of a toast hands its renderer. The actions are plain callbacks. */
+export interface ToastBase {
+  readonly id: string;
+  /** The definition's id, one per `define`: for logs and tests, not for the screen. */
+  readonly execution: string;
+  readonly spec: AnyToastSpec;
+  /** For the toaster's dismiss while the run is live: it comes back once the run settles. */
+  readonly hide: () => void;
+  /** For the toaster's dismiss, or its timer, once the run has settled. */
+  readonly close: () => void;
+}
+
+export interface PendingToast extends ToastBase {
+  readonly progress: Option.Option<unknown>;
+  /** Present while the run can be cancelled. */
+  readonly cancel: (() => void) | undefined;
+}
+
+export interface FailedToast extends ToastBase {
+  readonly error: Cause.Cause<unknown>;
+  /** Present while the run may run again. */
+  readonly retry: (() => void) | undefined;
+}
+
+export interface DoneToast extends ToastBase {
+  readonly value: unknown;
+}
+
+/** One toaster call per state, and how to take a toast away. Each call updates the toast by id. */
+export interface ToastStates {
+  readonly pending: (toast: PendingToast) => void;
+  readonly failure: (toast: FailedToast) => void;
+  readonly success: (toast: DoneToast) => void;
+  readonly remove: (id: string) => void;
+}
+
+/**
+ * A sink from one renderer call per state. The view's effects come as callbacks, and a dismiss
+ * that follows the coordinator's own `remove` is not taken for the user's.
+ */
+const fromStates = (states: ToastStates): ToastSinkShape => {
+  const removed = new Set<string>();
+  const callback = (id: string, effect: Effect.Effect<unknown>) => () => {
+    if (!removed.has(id)) Effect.runFork(effect);
+  };
+  return {
+    show: (view) =>
+      Effect.sync(() => {
+        removed.delete(view.id);
+        const base: ToastBase = {
+          id: view.id,
+          execution: view.execution,
+          spec: view.spec,
+          hide: callback(view.id, view.hide),
+          close: callback(view.id, view.close),
+        };
+        const { result } = view;
+        if (result.waiting || AsyncResult.isInitial(result)) {
+          states.pending({
+            ...base,
+            progress: view.progress,
+            cancel: Option.getOrUndefined(Option.map(view.cancel, (e) => callback(view.id, e))),
+          });
+        } else if (AsyncResult.isFailure(result)) {
+          states.failure({
+            ...base,
+            error: result.cause,
+            retry: Option.getOrUndefined(Option.map(view.retry, (e) => callback(view.id, e))),
+          });
+        } else {
+          states.success({ ...base, value: result.value });
+        }
+      }),
+    remove: (id) =>
+      Effect.sync(() => {
+        removed.add(id);
+        states.remove(id);
+      }),
+  };
+};
+
 /** Where the coordinator's toasts go: the screen in the app, a list in tests. */
 export class ToastSink extends Context.Service<ToastSink, ToastSinkShape>()(
   '@pantrykit/core/execution/ToastSink'
-) {}
+) {
+  /** A sink from an existing toaster: say what each state shows, and how a toast goes away. */
+  static readonly fromStates = (states: ToastStates): Layer.Layer<ToastSink> =>
+    Layer.succeed(ToastSink, fromStates(states));
+}
 
 const toastId = (runId: number) => `execution-${runId}`;
 
@@ -45,17 +141,20 @@ const toastId = (runId: number) => `execution-${runId}`;
  * Shows a toast for every run whose definition asks for one: from the start under `when:
  * 'always'`, otherwise while its place is hidden or gone. Back on its place the toast steps
  * aside, since the place shows the run itself. A run the user hid comes back only once it has
- * settled. A success that leaves the manager's state stays on screen until its toast closes on its
- * own.
+ * settled. A success is told once, in place or as a toast: hiding or closing a place that has shown
+ * it brings no toast. A success that leaves the manager's state stays on screen until its toast
+ * closes on its own.
  */
 export const coordinate = Effect.gen(function* () {
   const manager = yield* ExecutionManager;
-  const surfaces = yield* Surfaces;
+  const presence = yield* Presence;
   const sink = yield* ToastSink;
   const shown = new Map<number, RunState>();
   /** A shown toast keeps its run; closing the toast or taking it away lets go. */
   const holds = new Map<number, Scope.Closeable>();
   const closed = new Set<number>();
+  /** Successes the user has seen, in place or as a toast: hiding their place says nothing new. */
+  const answered = new Set<number>();
 
   const keep = (runId: number) =>
     Effect.gen(function* () {
@@ -88,7 +187,7 @@ export const coordinate = Effect.gen(function* () {
     }),
   });
 
-  const apply = (runs: ReadonlyArray<RunState>, screen: ReadonlyArray<SurfaceEntry>) =>
+  const apply = (runs: ReadonlyArray<RunState>, screen: ReadonlyArray<Origin>) =>
     Effect.gen(function* () {
       const present = new Set<number>();
       for (const run of runs) {
@@ -98,19 +197,26 @@ export const coordinate = Effect.gen(function* () {
         const live = run.status !== 'Settled';
         const away =
           spec.when === 'always' ||
-          !Option.exists(run.origin, (origin) => isVisible(screen, origin));
+          !Option.exists(run.origin, (origin) => isPresent(screen, origin));
         const wanted = away && !(live && run.hidden);
+        const success = !live && AsyncResult.isSuccess(run.result);
         if (wanted) {
           if (shown.get(run.runId) === run) continue;
+          if (success && answered.has(run.runId)) continue;
+          if (success) answered.add(run.runId);
           shown.set(run.runId, run);
           yield* keep(run.runId);
           yield* sink.show(viewOf(run, spec));
-        } else if (shown.delete(run.runId)) {
-          yield* letGo(run.runId);
-          yield* sink.remove(toastId(run.runId));
+        } else {
+          if (success && !away) answered.add(run.runId);
+          if (shown.delete(run.runId)) {
+            yield* letGo(run.runId);
+            yield* sink.remove(toastId(run.runId));
+          }
         }
       }
       for (const runId of closed) if (!present.has(runId)) closed.delete(runId);
+      for (const runId of answered) if (!present.has(runId)) answered.delete(runId);
       for (const [runId, last] of shown) {
         if (present.has(runId)) continue;
         shown.delete(runId);
@@ -123,6 +229,6 @@ export const coordinate = Effect.gen(function* () {
 
   return yield* Stream.zipLatest(
     SubscriptionRef.changes(manager.runs),
-    SubscriptionRef.changes(surfaces.entries)
+    presence.visible
   ).pipe(Stream.runForEach(([runs, entries]) => apply(runs, entries)));
 });

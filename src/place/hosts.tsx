@@ -1,5 +1,5 @@
 import { useAtomValue } from '@effect/atom-react';
-import { Data, Effect, Equal, HashMap, Option, Stream, SubscriptionRef } from 'effect';
+import { Data, Effect, Equal, HashMap, HashSet, Option, Stream, SubscriptionRef } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import * as React from 'react';
 import type { Place } from '../execution/Place.ts';
@@ -32,6 +32,8 @@ export interface Shown {
 export interface Instances {
   /** The instance a slot's host renders. Reading it builds nothing. */
   readonly of: (slot: HostSlot) => Atom.Atom<Option.Option<Shown>>;
+  /** Whether the slot's place is open and not hidden. */
+  readonly visible: (slot: HostSlot) => Atom.Atom<boolean>;
   /**
    * Builds each slot's instance as its place opens and drops it as it closes, so an instance is
    * made by the surface's lifecycle, never by a render. Mounted for the app's life.
@@ -57,6 +59,7 @@ export const makeInstances = <R,>(
   placement: Placement<R | AtomRegistry.AtomRegistry>
 ): Instances => {
   const shown = Atom.make(HashMap.empty<HostSlot, Shown>()).pipe(Atom.keepAlive);
+  const visible = Atom.make(HashSet.empty<HostSlot>()).pipe(Atom.keepAlive);
 
   const driver = runtime.atom(
     Effect.gen(function* () {
@@ -75,7 +78,15 @@ export const makeInstances = <R,>(
       // Only a place new to its slot is placed: hiding changes an entry, not its place.
       // A place that closed while it was placed is dropped; its successor's change is queued.
       const reconcile = Effect.gen(function* () {
-        const openings = yield* current;
+        const entries = yield* SubscriptionRef.get(surfaces.entries);
+        const openings = openingsOf(entries);
+        // Hiding is told at once: it never waits for a placement.
+        const nowVisible = HashSet.fromIterable(
+          entries
+            .filter((entry) => entry.visible)
+            .map((entry) => new HostSlot({ surface: entry.origin.surface, slot: entry.origin.slot }))
+        );
+        if (!Equal.equals(registry.get(visible), nowVisible)) registry.set(visible, nowVisible);
         const before = registry.get(shown);
         const next = yield* Effect.reduce(
           openings,
@@ -118,6 +129,7 @@ export const makeInstances = <R,>(
 
   return {
     of: Atom.family((slot: HostSlot) => Atom.map(shown, HashMap.get(slot))),
+    visible: Atom.family((slot: HostSlot) => Atom.map(visible, HashSet.has(slot))),
     driver,
   };
 };
@@ -126,20 +138,34 @@ interface HostProps {
   readonly instances: Instances;
   readonly surface: string;
   readonly slot: string;
+  /**
+   * What a hidden place's subtree does. `unmount`, the default, drops it, and the instance keeps
+   * what outlives a mount. `activity` keeps it under React's `<Activity mode="hidden">`: its DOM
+   * and component state stay and its effects pause, which costs memory for every hidden place.
+   */
+  readonly hide?: 'unmount' | 'activity';
   readonly children: React.ReactNode;
 }
 
 /**
- * Renders `children` in the instance of the slot's current opening. It reads nothing else, so a
- * change of state re-renders the components that read it, never the host; a new opening remounts
- * the subtree. Until the slot's instance is built it renders nothing, which can be one render
- * late.
+ * Renders `children` in the instance of the slot's current opening, while the place is visible.
+ * It reads nothing else, so a change of state re-renders the components that read it, never the
+ * host; a new opening remounts the subtree. Until the slot's instance is built it renders nothing,
+ * which can be one render late.
  */
-export function Host({ instances, surface, slot, children }: HostProps) {
-  return Option.match(useAtomValue(instances.of(new HostSlot({ surface, slot }))), {
+export function Host({ instances, surface, slot, hide = 'unmount', children }: HostProps) {
+  const key = new HostSlot({ surface, slot });
+  const shown = useAtomValue(instances.of(key));
+  const visible = useAtomValue(instances.visible(key));
+  return Option.match(shown, {
     onNone: () => null,
-    onSome: ({ serial, opened }) => (
-      <React.Fragment key={serial}>{opened.provide(children)}</React.Fragment>
-    ),
+    onSome: ({ serial, opened }) =>
+      hide === 'activity' ? (
+        <React.Activity key={serial} mode={visible ? 'visible' : 'hidden'}>
+          {opened.provide(children)}
+        </React.Activity>
+      ) : visible ? (
+        <React.Fragment key={serial}>{opened.provide(children)}</React.Fragment>
+      ) : null,
   });
 }

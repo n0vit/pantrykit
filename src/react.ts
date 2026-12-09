@@ -1,12 +1,10 @@
 export { type ExecutionView, makeExecutionAtoms, type RunMatch } from './execution/atoms.ts';
 export {
-  Host,
-  HostSlot,
-  type Instances,
-  makeInstances,
-  type Placement,
-  type Shown,
-} from './place/hosts.tsx';
+  type ExecutionHandle,
+  PantryProvider,
+  type PantryProviderProps,
+  useExecution,
+} from './execution/provider.tsx';
 export {
   callbacks,
   type FormsContext,

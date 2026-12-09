@@ -1,6 +1,6 @@
 import { Cause, type Context, Effect, Option, Ref, Schema, Stream } from 'effect';
 import type { Reactivity } from 'effect/reactivity';
-import { invalidateAndSettle } from './QueryService.ts';
+import { invalidateAndSettle } from './internal/settle.ts';
 
 /** The fields every mutation shares, whatever its body returns. */
 interface MutationPolicy<I> {

@@ -9,7 +9,7 @@ import {
   Record,
   Stream,
 } from 'effect';
-import type { Mutation } from './ApiMutation.ts';
+import type { Mutation } from './Mutation.ts';
 import type { Fetch, QueryHandle } from './QueryService.ts';
 
 type Run = (input: unknown) => Effect.Effect<unknown, unknown, unknown>;
