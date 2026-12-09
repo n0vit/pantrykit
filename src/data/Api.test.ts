@@ -152,6 +152,18 @@ it.effect('a seed overwrites the value an entry already holds', () => {
   }).pipe(Effect.provide(Rows.layer.pipe(Layer.provide(Reactivity.layer))));
 });
 
+it.effect('a seed leaves alone an entry that is held for a write', () => {
+  const { Rows } = seeded(() => Effect.succeed([{ id: 1, name: 'newer' }]));
+  return Effect.gen(function* () {
+    const { row } = yield* Rows;
+    yield* row.byId.read(1);
+    yield* row.byId.hold(1);
+    yield* row.byId.update(1, (known) => ({ ...known, name: 'mine' }));
+    yield* row.list.read('all');
+    expect(yield* row.byId.peek(1)).toEqual(Option.some({ id: 1, name: 'mine' }));
+  }).pipe(Effect.scoped, Effect.provide(Rows.layer.pipe(Layer.provide(Reactivity.layer))));
+});
+
 it.effect('seeds chain after one another and keep both handles typed', () => {
   const keys = Api.keys('node', {
     all: Api.key(),

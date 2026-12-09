@@ -13,6 +13,7 @@ import { constVoid } from 'effect/Function';
 import { AsyncResult, Reactivity } from 'effect/reactivity';
 import { Cell, type CellEnv, type FetchCause, type Sink } from './internal/cell.ts';
 import { QueryFetchLog } from './internal/fetchLog.ts';
+import { registerSeed } from './internal/seed.ts';
 import { reach } from './internal/settle.ts';
 import { QueryFocus } from './QueryFocus.ts';
 import { QueryKey } from './QueryKey.ts';
@@ -329,5 +330,6 @@ export const make = <K = void, V = unknown, E = never, R = never>(
         Effect.suspend(() => reactivity.invalidate([QueryKey.entry(config.key, key)])),
       invalidateAll: reactivity.invalidate([QueryKey.all(config.key)]),
     };
+    registerSeed(handle, (key, value) => act(() => cellAt(key as K).seed(value as V)));
     return handle;
   });

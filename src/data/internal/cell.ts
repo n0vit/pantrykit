@@ -158,6 +158,11 @@ export class Cell<K, V, E> {
     this.publish();
   }
 
+  /** A server answer obtained elsewhere: `set`, unless the entry is held for a write. */
+  seed(value: V): void {
+    if (this.holds === 0) this.set(value);
+  }
+
   /** `set` over the value the entry shows, even one retained through a failure. */
   update(f: (value: V) => V): void {
     const shown = AsyncResult.value(this.result);

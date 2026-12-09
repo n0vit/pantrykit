@@ -18,6 +18,7 @@ import {
 import { QueryKey } from '../QueryKey.ts';
 import { make as makeQuery, type QueryConfig, type QueryHandle } from '../QueryService.ts';
 import type { Implementation } from '../TestApi.ts';
+import { registerSeed, seedOf } from './seed.ts';
 
 type Run = (input: unknown) => Effect.Effect<unknown, unknown, unknown>;
 type RunStream = (input: unknown) => Stream.Stream<unknown, unknown, unknown>;
@@ -135,11 +136,13 @@ export const assemble = (spec: GroupSpec, implementation: Implementation, resolv
           () => writers.get(member) ?? []
         )
       );
-      handles[member] = {
+      const made: GroupQuery<unknown, unknown, unknown> = {
         ...handle,
         entry: (entry) => QueryKey.entry(key, entry),
         all: QueryKey.all(key),
       };
+      registerSeed(made, seedOf(handle));
+      handles[member] = made;
     }
     for (const seed of spec.seeds) {
       const target = (): Effect.Effect<AnyHandle> =>
@@ -156,7 +159,7 @@ export const assemble = (spec: GroupSpec, implementation: Implementation, resolv
           Effect.flatMap(target(), (handle) =>
             Effect.forEach(
               seed.entries(value as never, key as never),
-              ([entryKey, entryValue]) => handle.set(entryKey, entryValue),
+              ([entryKey, entryValue]) => seedOf(handle)(entryKey, entryValue),
               { discard: true }
             )
           ),
