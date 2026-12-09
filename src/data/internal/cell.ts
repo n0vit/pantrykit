@@ -72,6 +72,14 @@ export class Cell<K, V, E> {
   private closed = false;
   /** Writes in progress that own what the entry shows; while there is one, it asks for nothing. */
   private holds = 0;
+  /** What the entry showed before the first hold, and whether a write under one has failed. */
+  private held:
+    | {
+        readonly result: AsyncResult.AsyncResult<V, E>;
+        readonly validAt: number | undefined;
+        failed: boolean;
+      }
+    | undefined = undefined;
   private usedAt: number;
   /** Called once the entry has no request in flight. */
   private idle: Set<() => void> | undefined = undefined;
@@ -128,26 +136,37 @@ export class Cell<K, V, E> {
   /**
    * A write has begun that will decide what the entry shows. A request in flight may predate
    * it, so it is dropped, and none starts until every hold has ended: a server answer can never
-   * replace a value written under the hold.
+   * replace a value written under the hold. The first hold remembers what the entry showed.
    */
   hold(): void {
+    if (this.holds === 0) this.held = { result: this.result, validAt: this.validAt, failed: false };
     this.holds++;
     this.stop();
     this.publish();
   }
 
   /**
-   * Ends one hold. What was written under it was a guess, so once the last hold ends the entry
-   * is stale: a watched one asks at once, an unwatched one on its next read.
+   * Ends one hold; `landed` says whether its write succeeded. Once the last hold ends, a write
+   * that failed puts back what the entry showed before the first, and a value that can go stale
+   * is stale: a watched entry asks at once, an unwatched one on its next read. An entry that
+   * never goes stale has no request that would mean anything, so it keeps what it now shows.
    */
-  release(): void {
-    if (this.holds === 0) return;
+  release(landed: boolean): void {
+    const held = this.held;
+    if (held === undefined) return;
+    if (!landed) held.failed = true;
     this.holds--;
     this.touch();
     if (this.holds > 0) return;
-    this.validAt = undefined;
-    if (this.watched && this.request === undefined) this.start('invalidate', false);
-    else this.publish();
+    this.held = undefined;
+    if (held.failed) {
+      this.result = held.result;
+      this.validAt = held.validAt;
+    }
+    if (Number.isFinite(this.env.staleMs)) this.validAt = undefined;
+    if (this.watched && this.request === undefined && this.peek() === undefined) {
+      this.start('invalidate', false);
+    } else this.publish();
   }
 
   /** Fresh data; a request in flight is dropped and none replaces it. */

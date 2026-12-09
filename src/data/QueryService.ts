@@ -3,6 +3,7 @@ import {
   Clock,
   Duration,
   Effect,
+  Exit,
   MutableHashMap,
   Option,
   Queue,
@@ -70,8 +71,9 @@ export interface QueryHandle<K, V, E> {
   /**
    * Holds the entry for a write that is under way, until the scope closes: a request in flight
    * is dropped and none starts, so no server answer replaces what the write puts there with
-   * `set` or `update`. When the last hold ends the entry is stale and a watched one asks again,
-   * so the write need not name it in `invalidates`.
+   * `set` or `update`. A scope that closes on a failure puts back what the entry showed before
+   * the hold. When the last hold ends the entry is stale and a watched one asks again, so the
+   * write need not name it in `invalidates`; an entry that never goes stale keeps what it shows.
    */
   readonly hold: (key: K) => Effect.Effect<void, never, Scope.Scope>;
   /** Marks the entry stale. A watched entry asks again at once, replacing a request in flight. */
@@ -323,7 +325,7 @@ export const make = <K = void, V = unknown, E = never, R = never>(
               cell.hold();
               return cell;
             }),
-            (cell) => Effect.sync(() => cell?.release())
+            (cell, exit) => Effect.sync(() => cell?.release(Exit.isSuccess(exit)))
           )
         ),
       invalidate: (key) =>

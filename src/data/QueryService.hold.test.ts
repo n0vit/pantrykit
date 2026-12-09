@@ -2,6 +2,7 @@ import { it } from '@effect/vitest';
 import { Deferred, Effect, Exit, Fiber, Option, Scope } from 'effect';
 import { AsyncResult, Reactivity } from 'effect/reactivity';
 import { expect } from 'vitest';
+import * as Api from './Api.ts';
 import { make } from './QueryService.ts';
 
 const scoped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -156,6 +157,73 @@ it.effect('a reader of an empty held entry waits for the hold to end', () =>
       expect(calls).toEqual([]);
       yield* Scope.close(hold, Exit.void);
       expect(yield* Fiber.join(reader)).toBe(4);
+    })
+  )
+);
+
+it.effect('a hold that ends in failure puts back what the entry showed, then asks again', () =>
+  scoped(
+    Effect.gen(function* () {
+      const { calls, fetch } = server();
+      const gate = yield* Deferred.make<void>();
+      const query = yield* make({
+        key: 'n',
+        fetch: (key: string) =>
+          calls.length === 0
+            ? fetch(key)
+            : Effect.andThen(fetch(key), Deferred.await(gate)).pipe(Effect.as(9)),
+      });
+      const seen: Array<Option.Option<number>> = [];
+      yield* query.observe('a', (result) => {
+        if (!AsyncResult.isInitial(result)) seen.push(AsyncResult.value(result));
+      });
+      yield* Effect.yieldNow;
+
+      const hold = yield* Scope.make();
+      yield* Scope.provide(query.hold('a'), hold);
+      yield* query.set('a', 5);
+      yield* Scope.close(hold, Exit.fail('refused'));
+      // Back at once, before the server has answered.
+      expect(yield* query.peek('a')).toEqual(Option.some(0));
+      yield* Deferred.succeed(gate, undefined);
+      yield* Effect.yieldNow;
+      expect(calls).toEqual(['a', 'a']);
+      // The value put back arrives once, as waiting: the request has started by then.
+      expect(seen.map(Option.getOrThrow)).toEqual([0, 5, 0, 9]);
+    })
+  )
+);
+
+it.effect('an entry that never goes stale keeps a write that landed and asks for nothing', () =>
+  scoped(
+    Effect.gen(function* () {
+      const row = yield* make({ key: 'row', ...Api.cacheOnly<number, string>() });
+      yield* row.set(1, Option.some('milk'));
+      const seen: Array<Option.Option<string>> = [];
+      yield* row.observe(1, (result) => {
+        seen.push(Option.flatten(AsyncResult.value(result)));
+      });
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* row.hold(1);
+          yield* row.set(1, Option.some('oat milk'));
+        })
+      );
+      expect(yield* row.read(1)).toEqual(Option.some('oat milk'));
+
+      yield* Effect.exit(
+        Effect.scoped(
+          Effect.gen(function* () {
+            yield* row.hold(1);
+            yield* row.set(1, Option.some('soy milk'));
+            return yield* Effect.fail('refused');
+          })
+        )
+      );
+      expect(yield* row.read(1)).toEqual(Option.some('oat milk'));
+      // Never the `None` its fetch would answer, and never waiting.
+      expect(seen.map(Option.getOrNull)).toEqual(['milk', 'oat milk', 'soy milk', 'oat milk']);
     })
   )
 );
