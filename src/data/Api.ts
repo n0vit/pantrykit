@@ -121,6 +121,11 @@ interface GroupMutationPolicy<I, Q> {
   /** Reactivity keys announced whenever a call ends, whatever its outcome. */
   readonly invalidates?: (input: I, q: Q) => ReadonlyArray<string>;
   /**
+   * What the cache shows while the call runs: `q.todo.optimistic(id, f)`, or several in
+   * `Effect.all`. A call that fails takes it back; see `QueryHandle.hold`.
+   */
+  readonly optimistic?: (input: I, q: Q) => Effect.Effect<void, never, Scope.Scope>;
+  /**
    * The part of the request id after the mutation's own name: calls with equal ids while one is
    * live are one request. Without it, only a call with `Equal` input joins a live one.
    */

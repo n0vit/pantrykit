@@ -76,6 +76,11 @@ export interface QueryHandle<K, V, E> {
    * write need not name it in `invalidates`; an entry that never goes stale keeps what it shows.
    */
   readonly hold: (key: K) => Effect.Effect<void, never, Scope.Scope>;
+  /**
+   * `hold`, then `update`: the entry shows `f` of its value until the scope closes, and ends as
+   * `hold` does. An entry that shows no value is held and left empty.
+   */
+  readonly optimistic: (key: K, f: (value: V) => V) => Effect.Effect<void, never, Scope.Scope>;
   /** Marks the entry stale. A watched entry asks again at once, replacing a request in flight. */
   readonly invalidate: (key: K) => Effect.Effect<void>;
   readonly invalidateAll: Effect.Effect<void>;
@@ -328,6 +333,7 @@ export const make = <K = void, V = unknown, E = never, R = never>(
             (cell, exit) => Effect.sync(() => cell?.release(Exit.isSuccess(exit)))
           )
         ),
+      optimistic: (key, f) => Effect.andThen(handle.hold(key), handle.update(key, f)),
       invalidate: (key) =>
         Effect.suspend(() => reactivity.invalidate([QueryKey.entry(config.key, key)])),
       invalidateAll: reactivity.invalidate([QueryKey.all(config.key)]),

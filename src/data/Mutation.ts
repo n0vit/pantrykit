@@ -1,4 +1,4 @@
-import { Cause, type Context, Effect, Option, Ref, Schema, Stream } from 'effect';
+import { Cause, type Context, Effect, Option, Ref, Schema, type Scope, Stream } from 'effect';
 import type { Reactivity } from 'effect/reactivity';
 import { invalidateAndSettle } from './internal/settle.ts';
 
@@ -9,6 +9,11 @@ interface MutationPolicy<I> {
    * write may still have landed, and a refetch costs less than a stale cache.
    */
   readonly invalidates?: (input: I) => ReadonlyArray<string>;
+  /**
+   * What the cache shows while the call runs, written before `run` starts in the call's own
+   * scope: a query's `optimistic`, or several. A call that fails takes it back.
+   */
+  readonly optimistic?: (input: I) => Effect.Effect<void, never, Scope.Scope>;
   /**
    * The part of the request id after the mutation's own name: calls with equal ids while one is
    * live are one request. Without it, only a call with `Equal` input joins a live one.
@@ -142,12 +147,21 @@ export const makeMutation = <I, A, E, R>({
         );
   // A scope of its own per call: what the body acquires is released when the call ends, not
   // when the Api layer closes.
-  const bodyOf = (input: I, report: Report): Effect.Effect<A, E, R> =>
-    Effect.scoped(
-      isStream(definition)
-        ? (streamBody(definition, input, report) as Effect.Effect<A, E, R>)
-        : Effect.suspend(() => definition.run(input))
+  const optimistic = definition.optimistic;
+  const bodyOf = (input: I, report: Report): Effect.Effect<A, E, R> => {
+    const body = isStream(definition)
+      ? (streamBody(definition, input, report) as Effect.Effect<A, E, R>)
+      : Effect.suspend(() => definition.run(input));
+    // The scope closes with the body's exit, which is how a hold learns whether its write landed.
+    return Effect.scoped(
+      optimistic === undefined
+        ? body
+        : Effect.andThen(
+            Effect.suspend(() => optimistic(input)),
+            body
+          )
     );
+  };
 
   const execute = (input: I, report: Report, invalidated: Invalidated | undefined) =>
     Effect.ensuring(bodyOf(input, report), invalidate(input, invalidated));

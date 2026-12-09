@@ -53,6 +53,7 @@ export interface AnyGroupMutation {
   ) => Effect.Effect<unknown, unknown, unknown> | Stream.Stream<unknown, unknown, unknown>;
   readonly done?: (item: never) => Option.Option<unknown>;
   readonly invalidates?: (input: never, q: never) => ReadonlyArray<string>;
+  readonly optimistic?: (input: never, q: never) => Effect.Effect<void, never, Scope.Scope>;
   readonly id?: (input: never) => string | number;
   readonly lane?: (input: never) => string;
   readonly retryable?: boolean;
@@ -100,12 +101,19 @@ const withWriters = (
 
 /** The group's own fields of a mutation, with `q` bound; `done` only on a stream. */
 const bind = (definition: AnyGroupMutation, q: unknown) => {
-  const { run, invalidates, ...policy } = definition as unknown as {
+  const { run, invalidates, optimistic, ...policy } = definition as unknown as {
     readonly run: (input: unknown, context: { readonly q: unknown }) => unknown;
     readonly invalidates?: (input: unknown, q: unknown) => ReadonlyArray<string>;
-  } & Omit<AnyGroupMutation, 'run' | 'invalidates'>;
+    readonly optimistic?: (
+      input: unknown,
+      q: unknown
+    ) => Effect.Effect<void, never, Scope.Scope>;
+  } & Omit<AnyGroupMutation, 'run' | 'invalidates' | 'optimistic'>;
   return {
     ...policy,
+    ...(optimistic === undefined
+      ? {}
+      : { optimistic: (input: unknown) => optimistic(input, q) }),
     ...(invalidates === undefined
       ? {}
       : { invalidates: (input: unknown) => invalidates(input, q) }),

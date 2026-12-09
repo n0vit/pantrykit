@@ -442,3 +442,31 @@ it.effect('a query asks again through its refetch, typed by the answer of fetch'
     expect(yield* api.feed.pages.refresh('a')).toEqual([1, 2]);
   }).pipe(Effect.provide(Feed.layer));
 });
+
+it.effect('an optimistic write shows while the call runs, and goes back when it is refused', () => {
+  const todos = Api.group('todos')
+    .query('byId', Api.cacheOnly<number, string>())
+    .mutation('rename', {
+      run: (_: { id: number; name: string }): Effect.Effect<void, 'refused'> => Effect.void,
+      optimistic: ({ id, name }, q) => q.byId.optimistic(id, () => Option.some(name)),
+    });
+  class Todos extends Api.make('OptimisticTest').add(todos) {}
+  return Effect.gen(function* () {
+    const api = yield* Todos;
+    const test = yield* Todos.Test;
+    const shown = Effect.map(api.todos.byId.peek(1), Option.flatten);
+    yield* api.todos.byId.set(1, Option.some('milk'));
+
+    const refused = yield* Effect.forkChild(Effect.exit(api.todos.rename({ id: 1, name: 'oat' })));
+    yield* test.expect((a) => a.todos.rename)();
+    expect(yield* shown).toEqual(Option.some('oat'));
+    yield* test.fail((a) => a.todos.rename)('refused');
+    yield* Fiber.join(refused);
+    expect(yield* shown).toEqual(Option.some('milk'));
+
+    const landed = yield* Effect.forkChild(api.todos.rename({ id: 1, name: 'oat' }));
+    yield* test.resolve((a) => a.todos.rename)(undefined);
+    yield* Fiber.join(landed);
+    expect(yield* shown).toEqual(Option.some('oat'));
+  }).pipe(Effect.provide(Todos.testLayer));
+});
