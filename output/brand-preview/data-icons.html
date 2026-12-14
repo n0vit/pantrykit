@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pantry Data — варианты знака</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:var(--foreground,#173f34);font:14px/1.45 var(--font-sans,system-ui)}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+article{background:#e9f1e9;color:#173f34;padding:16px;border-radius:var(--radius,14px)}
+h2{margin:0;font-size:14px}
+.hero{display:grid;place-items:center;height:124px}
+.hero svg{display:block;width:100px;height:100px}
+.samples{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.lockup{display:flex;align-items:center;gap:6px;font-weight:700}
+.lockup svg{width:32px;height:32px}
+.small svg{display:block;width:16px;height:16px}
+@media(max-width:410px){.grid{grid-template-columns:1fr}}
+</style>
+<div class="grid"></div>
+<script>
+const shelf = (y, face = "#245B4A", edge = "#173F34") =>
+  `<g transform="translate(0 ${y})" stroke-linejoin="round" stroke-width="4">
+    <path d="M15 0 48-10 81 0v5L48 15 15 5Z" fill="${edge}" stroke="${edge}"/>
+    <path d="M15 0 48-10 81 0 48 10Z" fill="${face}" stroke="${face}"/>
+  </g>`
+const posts = '<path d="M22 29v40m52-40v40" stroke="#245B4A" stroke-width="5"/>'
+const arrow = (d) => `<path d="${d}" fill="none" stroke="#A45F2C" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`
+const variants = [
+  ["Текущий знак",
+    '<path d="M20 39v23m56-23v23" stroke="#245B4A" stroke-width="5"/>' +
+    shelf(59) + '<path d="m13 35 35-11 35 11-35 12z" fill="#245B4A" stroke="#245B4A" stroke-width="5" stroke-linejoin="round"/>' +
+    arrow("M37 16h20m-5-5 5 5-5 5m7 64H39m5-5-5 5 5 5")],
+  ["01 / Движение внутри",
+    posts + shelf(70) + shelf(23) + arrow("M35 49h26m-5-5 5 5-5 5")],
+  ["02 / Лоток с данными",
+    posts + shelf(70) + shelf(23) +
+    '<path d="M31 44h34v10l-17 7-17-7z" fill="#B7773D" stroke="#B7773D" stroke-width="3" stroke-linejoin="round"/><path d="M31 44l17-5 17 5-17 6z" fill="#F0B477" stroke="#F0B477" stroke-width="3" stroke-linejoin="round"/>'],
+  ["03 / Сдвинутая полка",
+    '<path d="M18 27v40m43-40v40" stroke="#245B4A" stroke-width="5"/>' +
+    '<g transform="translate(-8 0)">' + shelf(67) + shelf(24) + '</g>' +
+    '<g transform="translate(13 0)">' + shelf(47,"#F0B477","#B7773D") + '</g>'],
+]
+const icon = (shape) => `<svg viewBox="0 0 96 96" aria-hidden="true">${shape}</svg>`
+document.querySelector(".grid").innerHTML = variants.map(([label, shape]) =>
+  `<article><h2>${label}</h2><div class="hero">${icon(shape)}</div>
+  <div class="samples"><div class="lockup">${icon(shape)} Pantry Data</div>
+  <div class="small" aria-label="16 пикселей">${icon(shape)}</div></div></article>`
+).join("")
+</script>
+</html>
