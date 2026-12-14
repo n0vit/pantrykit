@@ -1,0 +1,129 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import SurfaceMap from '../../components/explain/SurfaceMap.astro';
+import TodoSoFar from '../../components/explain/TodoSoFar.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { placesBefore, placesDef, placesView } from '../../samples/sections.ts';
+
+const place: ReadonlyArray<Group> = [
+  {
+    label: 'Options',
+    items: [
+      { name: 'params', sig: 'params: Schema.Schema<Params>', text: 'What the place opens with, as an Effect Schema. A URL or the code that opens the drawer passes these.', example: 'params: Schema.Struct({ id: Schema.Number })' },
+      { name: 'props', sig: 'props: ReadonlyArray<keyof Params>', text: 'The params that name an instance. Other params are its state: changing them keeps the instance.', example: "props: ['id']  // todo 7 and todo 9 are two instances" },
+    ],
+  },
+  {
+    label: 'Members',
+    items: [
+      { name: 'open', sig: 'open(place, params, url: Option<Atom>)', text: 'The instance in a place, made on first ask. With a URL atom the state lives in the URL; with None, in the instance.', example: 'TodoDrawer.open(place, { id: 7 }, Option.none())' },
+      { name: 'key', sig: 'key(params): string', text: 'Equal for params that differ only in state. Another key is another instance.', example: "TodoDrawer.key({ id: 7 })" },
+      { name: 'use', sig: 'use(): PlaceInstance', text: 'The instance the nearest host renders in: its props, state and parts.', example: 'const { props } = TodoDrawer.use()' },
+      { name: 'useState', sig: 'useState(selector): A', text: 'The place state, or a piece of it. Re-renders only when that piece changes.', example: "// a page opened with { id, tab }, props ['id']\nconst tab = TodoPage.useState(\n  (s) => s.tab,\n)" },
+    ],
+  },
+];
+
+const part: ReadonlyArray<Group> = [
+  {
+    label: 'Declare',
+    items: [
+      { name: 'state', sig: 'state: (props) => PS', text: 'The part’s own state, made once per instance. It lives as long as the place, not the component.', example: "state: () => ({ draft: '' })" },
+      { name: 'queries', sig: 'queries: (query) => ({ name: query(select, key) })', text: 'The queries the part reads, at keys taken from props and state. Subscribed while the part is active.', example: 'todo: query((api) => api.todo.byId, ({ props }) => props.id)' },
+      { name: 'executions', sig: 'executions: { name: Execution }', text: 'The runs the part may start. Each carries this place as its origin, so toasts know where it came from.', example: 'executions: { save: saving }' },
+      { name: 'active', sig: 'active: (context) => boolean', text: 'When the queries are subscribed, read from the place state. A hidden tab stops asking and keeps its last answer.', example: "// on a page with a tab param\nactive: ({ state }) => state.tab === 'Details'" },
+    ],
+  },
+  {
+    label: 'Use',
+    items: [
+      { name: 'useResult', sig: 'editor.useResult(name): AsyncResult<V, E>', text: 'The current answer of one of the part’s queries.', example: "const result = editor.useResult('todo')" },
+      { name: 'use', sig: 'editor.use(): PartInstance', text: 'The part of the current instance: state atom, results, run, active, refresh.', example: 'const { state, run } = editor.use()' },
+      { name: 'run', sig: 'run.save(input): Effect<ExecutionRef>', text: 'Starts a run in this place. callbacks(run) turns them into plain functions for event handlers.', example: 'const { save } = callbacks(run)\nsave(todo)' },
+      { name: 'refresh', sig: 'refresh: Effect<void>', text: 'Asks every subscribed query of the part again.', example: 'Effect.runFork(editor.use().refresh)' },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — Places: pages and drawers that own their state"
+  description="A place holds the state, queries and runs of a page or a drawer, so components only render."
+>
+  <DataNav current="places" />
+
+  <section class="section" style="padding-block:24px 0">
+    <div class="wrap"><TodoSoFar on="places" /></div>
+  </section>
+
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">Step 3 of 4 · Places</span>
+        <h1>The editor owns its draft, <em>not its component</em>.</h1>
+        <p class="lede">
+          A place is a page or a drawer. Its parts declare what they read, what they keep and what they
+          may run, using <code>TodosApi</code> and <code>saving</code> from the steps before. The
+          component then reads one part and renders.
+        </p>
+      </div>
+      <Snippet code={placesDef} label="todo-drawer.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">The picture</span>
+        <h2>Places, instances and parts.</h2>
+        <p>An app screen, with the pieces this page is about highlighted. Surfaces, the dimmer labels, are the next step.</p>
+      </div>
+      <SurfaceMap focus="places" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Smaller components</span>
+        <h2>Four hooks become one part.</h2>
+        <p>Both editors do the same job. On the left, the component wires the query, the draft and the save itself. On the right, the part did that once.</p>
+      </div>
+      <div class="grid two">
+        <Snippet code={placesBefore} lang="tsx" label="Editor.tsx — plain hooks" />
+        <Snippet code={placesView} lang="tsx" label="Editor.tsx — with a part" />
+      </div>
+      <ul class="points" style="margin-top:24px">
+        <li><strong>The draft survives.</strong> It lives in the instance, so closing the drawer or switching a tab keeps it. useState would lose it on unmount.</li>
+        <li><strong>The save knows its drawer.</strong> A run started from the part carries the place as its origin: closed mid-save, it turns into a toast.</li>
+        <li><strong>No keys in the view.</strong> The part already knows which todo it shows, from the place’s props.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Pick a branch</span>
+        <h2>A place and its parts.</h2>
+      </div>
+      <ApiTree id="place" root="places.place('todo', options)" caption="TodoDrawer" groups={place} />
+      <div style="margin-top:24px">
+        <ApiTree id="part" root="places.part(TodoDrawer, 'editor', options)" caption="editor" groups={part} />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card sage">
+        <span class="eyebrow">Next · step 4 of 4</span>
+        <h3>Surfaces: open the editor in a drawer</h3>
+        <p>The same place, opened in a side drawer. Close it mid-save and the result comes back as a toast.</p>
+        <a class="more" href="/data/surfaces/">Go to Surfaces →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>

@@ -1,0 +1,35 @@
+---
+title: Pantry Data
+description: Cached reads, audited mutations and tracked runs, owned by Effect services.
+---
+
+import CacheDemo from '../../../../components/demo/CacheDemo.tsx';
+
+Pantry Data keeps the whole data cycle of a React app in Effect services: reading, caching,
+seeding, writing, invalidating and tracking the runs that do it. Components subscribe to that
+model and render it.
+
+It is built on `effect/reactivity`, the same atoms Effect Atom uses. What it adds is the layer
+above them: queries and mutations grouped by aggregate, lifetimes you don't manage by hand, and
+runs that outlive the component that started them.
+
+## Try it
+
+The demo below runs a real `NotesApi` against a pretend server with 500 ms of latency.
+
+<div class="demo-frame not-content">
+  <CacheDemo client:visible />
+</div>
+
+## The three entry points
+
+| Import | What it holds | Needs |
+| --- | --- | --- |
+| `@pantrykit/core` | `Api`, `QueryService`, `Execution`, `ExecutionManager`, places | `effect` |
+| `@pantrykit/core/react` | Hosts that render places and their parts | `react`, `@effect/atom-react` |
+| `@pantrykit/core/test` | Test layers and helpers for runs and toasts | `vitest` |
+
+## Next
+
+- [Quick start](/data/docs/quick-start/): a service with one query and one mutation.
+- [Testing](/data/docs/testing/): drive every request from a test.

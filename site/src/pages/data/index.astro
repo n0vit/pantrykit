@@ -1,0 +1,165 @@
+---
+import BothWaysDemo from '../../components/demo/BothWaysDemo.tsx';
+import CacheDemo from '../../components/demo/CacheDemo.tsx';
+import BothSides from '../../components/compare/BothSides.astro';
+import DataNav from '../../components/DataNav.astro';
+import Install from '../../components/Install.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { inEffect, inReact, service } from '../../samples/data.ts';
+
+const layers = [
+  ['API service', 'Api.make · group · keys', 'One Effect service per domain: its queries, its mutations and the keys they share.', '/data/api/', 'API'],
+  ['Cache entries', 'read · watch · invalidate', 'One entry per key, shared by every caller. Stale after staleTime, dropped gcTime after its last watcher.', '/data/api/', 'API'],
+  ['Executions', 'define · run · toast', 'Writes and long work run in a manager, not in a component, so they finish after an unmount.', '/data/executions/', 'Executions'],
+  ['Places', 'place · part · use()', 'A page or a drawer declares its state, queries and runs. Components read them through hooks.', '/data/places/', 'Places'],
+  ['Surfaces', 'defineSurface · Host', 'Where places open: the router page, a drawer. A save knows whether the UI that started it is still on screen.', '/data/surfaces/', 'Surfaces'],
+];
+
+const rows = [
+  ['Where logic lives', 'Query functions and hooks', 'Atoms, next to the components that read them', 'Effect services: groups of queries and mutations'],
+  ['Typed errors and dependencies', 'Errors are thrown; dependencies come from closures', 'Yes, from Effect', 'Yes, from Effect'],
+  ['A query per key', 'Array keys', 'An Atom.family wrapper', 'Declared once with Api.keys'],
+  ['Invalidation', 'queryClient.invalidateQueries', 'Reactivity keys on each atom', 'Each mutation declares the keys it changes'],
+  ['A write after unmount', 'Kept in the mutation cache', 'Lives with its atom, often turned into a promise', 'Owned by the execution manager'],
+  ['Run tracking, toasts, unload guard', 'Build your own', 'Build your own', 'Built in'],
+  ['Testing', 'A QueryClient per test, mocked fetches', 'A registry per test', 'A test layer: resolve each call, read what was fetched'],
+  ['Frameworks', 'React, Vue, Solid, Svelte, Angular', 'React, Vue, Solid', 'React hooks; any other UI through Effect streams'],
+  ['Maturity', 'Years in production, large ecosystem', 'Part of Effect', 'New, pre-1.0'],
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — cached reads and tracked writes in Effect services"
+  description="Pantry Data keeps fetching, caching, invalidation and writes in typed Effect services, and lets React render the result."
+>
+  <DataNav current="overview" />
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow"><img src="/brand/pantry-data-mark.svg" alt="" width="18" height="18" style="vertical-align:-4px;margin-right:6px" />Pantry Data</span>
+        <h1>The full data cycle, <em>in one service</em>.</h1>
+        <p class="lede">
+          Pantry Data is PantryKit's data layer. You declare how a note is read, cached, saved and
+          invalidated in one Effect service. React components and Effect code both read from it, and
+          the cache is shared by everything that asks.
+        </p>
+        <div class="actions">
+          <a class="button" href="/data/docs/quick-start/">Quick start</a>
+          <Install />
+        </div>
+      </div>
+      <Snippet code={service} label="notes.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0" id="how">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">How it works</span>
+        <h2>Five layers, each one optional.</h2>
+        <p>Start with the API service alone and read it from Effect or from atoms. Add executions when writes need to outlive a screen, and places and surfaces when pages and drawers should own their state.</p>
+      </div>
+      <ol class="layers">
+        {layers.map(([title, code, what, href, tab], i) => (
+          <li>
+            <a href={href}>
+              <span class="n">{String(i + 1).padStart(2, '0')}</span>
+              <b>{title}<small>{code}</small></b>
+              <span class="what">{what}</span>
+              <span class="go">{tab} →</span>
+            </a>
+          </li>
+        ))}
+        <li class="together">
+          <a href="/data/together/">
+            <span class="n">✦</span>
+            <b>All together<small>a todo app</small></b>
+            <span class="what">Every layer in one small app that runs in your browser, with the code beside it.</span>
+            <span class="go">Open →</span>
+          </a>
+        </li>
+      </ol>
+      <p class="how-test">Each service also has a test layer: the real cache, with every request waiting for your test to resolve it. <a href="/data/docs/testing/">Testing →</a></p>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Try it</span>
+        <h2>The cache, step by step.</h2>
+        <p>This demo runs the service from the top of the page against a pretend server with 500&nbsp;ms of latency. Read a note twice, read it twice at once, then save it.</p>
+      </div>
+      <div class="demo-frame"><CacheDemo client:visible /></div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0" id="two-ways">
+    <div class="wrap wide">
+      <div class="section-head">
+        <span class="eyebrow">Two ways in</span>
+        <h2>One service, two ways in.</h2>
+        <p>Declare the service once. React components read it through atoms; Effect code reads it as streams and effects, so a web component, a worker or a test uses the same cache.</p>
+      </div>
+      <div class="grid two ways">
+        <div class="way">
+          <h3>In a React component</h3>
+          <ul class="points">
+            <li><strong>One stable atom per key.</strong> <code>note.byId.get(id)</code> is made for you: no <code>Atom.family</code> of your own.</li>
+            <li><strong>The cache lives in the service.</strong> Atoms only show what the entry says, so staleness and lifetime are not set per atom.</li>
+            <li><strong>A save belongs to the execution manager.</strong> Unmount the button and the save still finishes, with its pending state readable anywhere.</li>
+          </ul>
+          <Snippet code={inReact} lang="tsx" label="NoteCard.tsx" />
+        </div>
+        <div class="way">
+          <h3>In Effect, and in a web component</h3>
+          <ul class="points">
+            <li><strong><code>watch</code> is a Stream.</strong> Any UI that can run a fiber can render it: web components, Lit, plain DOM.</li>
+            <li><strong>Leaving is interrupting.</strong> Interrupt the fiber and the entry loses a watcher; the cache drops it after <code>gcTime</code>.</li>
+            <li><strong>One cache for both.</strong> Give the atom runtime and the <code>ManagedRuntime</code> the same <code>Layer.MemoMap</code> and they share one service.</li>
+          </ul>
+          <Snippet code={inEffect} label="note-card.ts" />
+        </div>
+      </div>
+      <div class="demo-frame" style="margin-top:24px"><BothWaysDemo client:only="react" /></div>
+      <div class="section-head" style="margin-top:56px">
+        <h3 style="font-size:var(--pk-step-2)">The same with atoms alone</h3>
+        <p>Reaching one todo from a component and from an Effect job, side by side.</p>
+      </div>
+      <BothSides />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0" id="compare">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Compare</span>
+        <h2>Pick the tool that fits.</h2>
+        <p>Pantry Data is not for every app. Here is how it differs from the two tools you are most likely weighing it against.</p>
+      </div>
+      <div class="table-scroll">
+        <table class="compare">
+          <thead><tr><th scope="col"></th><th scope="col">TanStack Query</th><th scope="col">Effect Atom</th><th scope="col" class="ours">Pantry Data</th></tr></thead>
+          <tbody>
+            {rows.map(([label, tq, atom, ours]) => (
+              <tr><th scope="row">{label}</th><td>{tq}</td><td>{atom}</td><td class="ours">{ours}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div class="grid three pick">
+        <article class="card"><h3>TanStack Query</h3><p>Your app does not use Effect, or you need a framework other than React.</p></article>
+        <article class="card"><h3>Effect Atom</h3><p>Small pages, fine-grained state, and the best rendering performance.</p></article>
+        <article class="card sage"><h3>Pantry Data</h3><p>Business logic in Effect services, and a full cycle from read to tracked write that you want to test.</p></article>
+      </div>
+    </div>
+  </section>
+</Marketing>
+
+<style>
+  .ways { align-items: start; }
+  .way { display: grid; gap: 16px; min-width: 0; }
+  .way h3 { font-size: var(--pk-step-2); }
+  .way .points { margin: 0; }
+</style>

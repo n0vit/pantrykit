@@ -1,0 +1,155 @@
+---
+/**
+ * The brand's divider as a little pantry shelf: the board slides in when it scrolls into view,
+ * then a few jars drop onto it. Static under reduced motion.
+ */
+interface Props {
+  readonly tone?: 'forest' | 'apricot';
+}
+const { tone = 'forest' } = Astro.props;
+---
+<div class:list={['pk-shelf', tone]} data-shelf aria-hidden="true">
+  <div class="items">
+    <span class="jar"><i class="lid"></i><i class="label"></i></span>
+    <span class="box"><i class="label"></i></span>
+    <span class="bottle"><i class="neck"></i></span>
+    <span class="jar small"><i class="lid"></i></span>
+  </div>
+  <div class="board"></div>
+</div>
+
+<script>
+  import { animate, hover, inView, stagger } from 'motion';
+
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  for (const shelf of document.querySelectorAll<HTMLElement>('[data-shelf]')) {
+    const board = shelf.querySelector<HTMLElement>('.board')!;
+    const items = shelf.querySelectorAll<HTMLElement>('.items > span');
+    if (reduce) {
+      shelf.setAttribute('data-shown', '');
+      continue;
+    }
+    // Plays once, when most of the shelf is on screen and clear of the bottom edge.
+    const stop = inView(
+      shelf,
+      () => {
+        stop();
+        shelf.setAttribute('data-shown', '');
+        animate(board, { scaleX: [0, 1] }, { duration: 0.9, ease: [0.2, 0.8, 0.2, 1] });
+        animate(
+          items,
+          { y: [-90, 0], opacity: [0, 1] },
+          { type: 'spring', bounce: 0.5, duration: 0.9, delay: stagger(0.13, { startDelay: 0.5 }) }
+        );
+      },
+      { amount: 0.9, margin: '0px 0px -12% 0px' }
+    );
+    for (const item of items) {
+      hover(item, () => {
+        animate(item, { rotate: [0, -8, 5, -2, 0] }, { duration: 0.6, ease: 'easeInOut' });
+      });
+    }
+  }
+</script>
+
+<style>
+  .pk-shelf {
+    --board: var(--pk-forest);
+    --edge: var(--pk-forest-deep);
+    position: relative;
+    padding-top: 46px;
+  }
+  .pk-shelf.apricot {
+    --board: var(--pk-apricot);
+    --edge: var(--pk-apricot-deep);
+  }
+  .board {
+    height: 14px;
+    border-radius: 4px;
+    background: linear-gradient(var(--board) 0 62%, var(--edge) 62%);
+    transform-origin: left center;
+    transform: scaleX(0);
+  }
+
+  .items {
+    position: absolute;
+    right: clamp(8px, 6%, 72px);
+    bottom: 14px;
+    display: flex;
+    align-items: flex-end;
+    gap: 10px;
+  }
+  .items > span {
+    position: relative;
+    display: block;
+    opacity: 0;
+    transform-origin: bottom center;
+  }
+  /* The jars: cream glass with a forest lid, an apricot box, a tall sage bottle. */
+  .jar {
+    width: 24px;
+    height: 28px;
+    border-radius: 6px 6px 5px 5px;
+    background: var(--pk-cream);
+    box-shadow: inset 0 0 0 2px var(--pk-forest-deep);
+  }
+  .jar.small {
+    width: 18px;
+    height: 20px;
+  }
+  .jar .lid {
+    position: absolute;
+    left: -2px;
+    right: -2px;
+    top: -6px;
+    height: 7px;
+    border-radius: 3px;
+    background: var(--pk-forest);
+  }
+  .jar .label,
+  .box .label {
+    position: absolute;
+    left: 5px;
+    right: 5px;
+    top: 11px;
+    height: 7px;
+    border-radius: 2px;
+    background: var(--pk-apricot);
+  }
+  .box {
+    width: 30px;
+    height: 22px;
+    border-radius: 4px;
+    background: var(--pk-apricot);
+    box-shadow: inset 0 -4px 0 var(--pk-apricot-deep);
+  }
+  .box .label {
+    top: 6px;
+    background: var(--pk-cream);
+  }
+  .bottle {
+    width: 16px;
+    height: 34px;
+    border-radius: 6px 6px 4px 4px;
+    background: var(--pk-sage);
+    box-shadow: inset 0 0 0 2px var(--pk-forest);
+  }
+  .bottle .neck {
+    position: absolute;
+    left: 4px;
+    right: 4px;
+    top: -7px;
+    height: 8px;
+    border-radius: 2px 2px 0 0;
+    background: var(--pk-forest);
+  }
+
+  /* Without motion the shelf is simply there. */
+  [data-shown] .board { transform: none; }
+  [data-shown] .items > span { opacity: 1; }
+  @media (prefers-reduced-motion: reduce) {
+    .board { transform: none; }
+    .items > span { opacity: 1; }
+  }
+</style>

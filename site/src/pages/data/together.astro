@@ -1,0 +1,144 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import Shelf from '../../components/Shelf.astro';
+import TodoDemo from '../../components/demo/together/TodoDemo.tsx';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { api, executions, places, surfaces, view } from '../../samples/together.ts';
+
+const steps = [
+  {
+    eyebrow: 'Api',
+    title: 'One service owns the data.',
+    text: 'The list and each todo are queries. The list answer seeds every todo, so opening one asks for nothing. A save names the keys it changes.',
+    code: api,
+    label: 'api.ts',
+    lang: 'ts',
+  },
+  {
+    eyebrow: 'Places',
+    title: 'The page and the drawer own their state.',
+    text: 'The filter is the page’s state. The draft is the drawer’s. Each part says which queries it follows and which runs it may start.',
+    code: places,
+    label: 'places.ts',
+    lang: 'ts',
+  },
+  {
+    eyebrow: 'Surfaces',
+    title: 'Surfaces say where places open.',
+    text: 'Pages and Drawer each show one place at a time: opening another todo replaces the one in the drawer. Opening a slot builds its instance; closing it drops the instance.',
+    code: surfaces,
+    label: 'surfaces.ts',
+    lang: 'ts',
+  },
+  {
+    eyebrow: 'Executions',
+    title: 'Runs belong to the manager.',
+    text: 'A save started in the drawer is the manager’s, not the drawer’s. Close the drawer and the save goes on, with a toast in its place.',
+    code: executions,
+    label: 'runtime.ts',
+    lang: 'ts',
+  },
+  {
+    eyebrow: 'View',
+    title: 'Components only render.',
+    text: 'The editor reads its part: the query result, the draft and the latest run. It holds no request and no lifetime of its own.',
+    code: view,
+    label: 'Editor.tsx',
+    lang: 'tsx',
+  },
+] as const;
+---
+<Marketing
+  section="data"
+  title="All together — a small Pantry Data app"
+  description="A todo list that uses the API, places, surfaces and the execution manager together, running in your browser."
+>
+  <DataNav current="together" />
+
+  <section class="hero">
+    <div class="wrap">
+      <span class="eyebrow">All together</span>
+      <h1>Everything, in <em>one small app</em>.</h1>
+      <p class="lede">
+        A todo list with the editor in a side drawer. It runs the real library against a pretend server with
+        600&nbsp;ms of latency. Open a todo, change it, save, then close the drawer before the save ends.
+      </p>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="demo-frame"><TodoDemo client:only="react" /></div>
+      <ul class="points together-try">
+        <li><strong>One request for the list.</strong> Opening a todo reads the seeded entry, with no request.</li>
+        <li><strong>Close the drawer while it saves.</strong> The save goes on and a toast takes its place.</li>
+        <li><strong>Keep it open.</strong> The result shows in the drawer, and no toast appears.</li>
+        <li><strong>Reopen the same todo.</strong> The draft is still there; opening another todo replaces it.</li>
+      </ul>
+    </div>
+  </section>
+
+  <div class="wrap"><Shelf tone="apricot" /></div>
+
+  <section class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">How it fits</span>
+        <h2>Five pieces, each in its own place.</h2>
+        <p>This is the code the demo above runs, trimmed for reading.</p>
+      </div>
+      <ol class="together-steps">
+        {steps.map((step) => (
+          <li>
+            <div>
+              <span class="eyebrow">{step.eyebrow}</span>
+              <h3>{step.title}</h3>
+              <p>{step.text}</p>
+            </div>
+            <Snippet code={step.code} lang={step.lang} label={step.label} />
+          </li>
+        ))}
+      </ol>
+    </div>
+  </section>
+</Marketing>
+
+<style>
+  .together-try {
+    margin-top: 20px;
+  }
+  .together-steps {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: clamp(40px, 6vw, 72px);
+    counter-reset: step;
+  }
+  .together-steps > li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
+    gap: clamp(20px, 4vw, 48px);
+    align-items: start;
+  }
+  @media (max-width: 880px) {
+    .together-steps > li {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .together-steps h3 {
+    font-size: var(--pk-step-2);
+  }
+  .together-steps h3::before {
+    content: counter(step, decimal-leading-zero) ' ';
+    color: var(--pk-apricot-deep);
+    font: 600 0.9rem/1 var(--pk-font-mono);
+    vertical-align: 0.4em;
+  }
+  .together-steps p {
+    margin-top: 12px;
+    color: var(--pk-text-muted);
+  }
+</style>

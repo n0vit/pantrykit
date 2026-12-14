@@ -1,0 +1,153 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import SurfaceMap from '../../components/explain/SurfaceMap.astro';
+import TodoSoFar from '../../components/explain/TodoSoFar.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { surfacesDef, surfacesHost } from '../../samples/sections.ts';
+
+const surface: ReadonlyArray<Group> = [
+  {
+    label: 'Define',
+    items: [
+      { name: 'exclusive', sig: "defineSurface(name, { exclusive?: boolean })", text: 'Exclusive: one place at a time, as a router page or a drawer. Without it, many slots at once: several dialogs or tabs.', example: "const Drawer = defineSurface('drawer', { exclusive: true })" },
+    ],
+  },
+  {
+    label: 'Lifecycle',
+    items: [
+      { name: 'open', sig: 'open(slot, key?): Effect<void, never, Surfaces>', text: 'Opens the slot as a new instance. On an exclusive surface it replaces the one on screen; the new one shows before the old one closes.', example: "Drawer.open('todo-7', '7')" },
+      { name: 'setVisible', sig: 'setVisible(slot, visible): Effect<void, never, Surfaces>', text: 'Hidden, state kept: close the drawer and the draft is still there when it reopens. While hidden, a save it started shows as a toast.', example: "Drawer.setVisible('todo-7', false)  // closed, draft kept" },
+      { name: 'close', sig: 'close(slot): Effect<void, never, Surfaces>', text: 'Drops the slot. The instance closes once nobody else holds it, a toast for example.', example: "Drawer.close('todo-7')" },
+    ],
+  },
+  {
+    label: 'From outside',
+    items: [
+      { name: 'inSlot', sig: 'inSlot(slot)(effect)', text: 'Runs an effect as if the slot’s place started it. A slot that is not open is a place that is gone.', example: "Drawer.inSlot('todo-7')(saving.run(todo))" },
+      { name: 'origin', sig: 'origin(slot, key?): Origin', text: 'The only way app code names a place on this surface.', example: "Drawer.origin('todo-7', '7')" },
+    ],
+  },
+];
+
+const hosts: ReadonlyArray<Group> = [
+  {
+    label: 'Build',
+    items: [
+      { name: 'placement', sig: '(slot, place) => Effect<Option<Opened>>', text: 'Your function: which instance a slot shows, or None. Usually Place.open with the drawer’s params.', example: 'TodoDrawer.open(\n  place,\n  { id: Number(place.origin.key) },\n  Option.none(),\n)' },
+      { name: 'driver', sig: 'instances.driver: Atom', text: 'Builds an instance as its place opens and drops it as it closes, never from a render. Mount it once.', example: 'useAtomValue(instances.driver)' },
+    ],
+  },
+  {
+    label: 'Render',
+    items: [
+      { name: '<Host>', sig: '<Host instances surface slot hide?>{children}</Host>', text: 'Renders children inside the slot’s current instance while it is visible. A new opening remounts them; a state change does not re-render the host. hide="activity" keeps a hidden subtree mounted under React’s <Activity>.', example: '<Host\n  instances={instances}\n  surface={Drawer.name}\n  slot="todo-7"\n>\n  <Editor />\n</Host>' },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — Surfaces: pages, drawers and their hosts"
+  description="Surfaces open, hide and close places; hosts render them; runs know whether their place is on screen."
+>
+  <DataNav current="surfaces" />
+
+  <section class="section" style="padding-block:24px 0">
+    <div class="wrap"><TodoSoFar on="surfaces" /></div>
+  </section>
+
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">Step 4 of 4 · Surfaces · experimental</span>
+        <h1>Open the editor <em>in a drawer</em>.</h1>
+        <p class="lede">
+          A save knows whether the UI that started it is still on screen. Open todo 7 in the drawer
+          and press Save. Close the drawer before the server answers, and the result arrives as a
+          toast. Keep it open, and the result shows in the drawer, with no toast.
+        </p>
+        <p class="lede">
+          React hides components; surfaces tell the rest of the code what is visible. For a
+          component that saves and unmounts, <code>Presence.mounted</code> is enough: no surfaces
+          needed. Reach for them when a place lives longer than its component, or opens from Effect
+          code: windows, tabs, a drawer opened from anywhere.
+        </p>
+        <p class="lede">
+          Opening, hiding and closing are Effect calls, imported from
+          <code>@pantrykit/core/surfaces</code>. The API there may still change between minor
+          versions.
+        </p>
+      </div>
+      <Snippet code={surfacesDef} label="surfaces.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">The picture</span>
+        <h2>A page and a drawer are two surfaces.</h2>
+        <p>The router page is replaced on navigation. The drawer holds one todo at a time; closed mid-save, it hands the result to a toast and keeps its draft for when it reopens.</p>
+      </div>
+      <SurfaceMap focus="surfaces" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap grid three">
+      <article class="card peach">
+        <h3>Drawer closed mid-save</h3>
+        <p>The save goes on; the manager owns it. Its place is no longer on screen, so the result arrives as a toast, with retry on failure.</p>
+      </article>
+      <article class="card sage">
+        <h3>Drawer still open</h3>
+        <p>The result shows inline, in the drawer that asked for it. No toast: the user is already looking at the answer.</p>
+      </article>
+      <article class="card">
+        <h3>Pages work the same</h3>
+        <p>Navigate to another page mid-save and the page that started it is gone: a toast. Stay on it, and it shows the result itself.</p>
+      </article>
+    </div>
+    <div class="wrap" style="margin-top:16px">
+      <p class="lede" style="font-size:var(--pk-step-0)">Both surfaces are exclusive: one page, one drawer. Opening another todo replaces the one in the drawer, and the new instance shows before the old one closes.</p>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap grid two">
+      <div>
+        <span class="eyebrow">Hosts</span>
+        <h2 style="font-size:var(--pk-step-3)">React renders what is open.</h2>
+        <p class="lede">The surfaces decide what is open; the driver builds each instance; a host renders the <code>Editor</code> from the last step inside it. The editor is the same component in a drawer and on a page.</p>
+        <p>A hidden place is unmounted: what must outlive it lives in the instance. Pass <code>hide="activity"</code> to keep its DOM and component state under React’s <code>&lt;Activity&gt;</code> instead, with its effects paused.</p>
+      </div>
+      <Snippet code={surfacesHost} lang="tsx" label="shell.tsx" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Pick a branch</span>
+        <h2>A surface and its hosts.</h2>
+      </div>
+      <ApiTree id="surface" root="defineSurface('drawer', { exclusive: true })" caption="Drawer" groups={surface} />
+      <div style="margin-top:24px">
+        <ApiTree id="hosts" root="makeInstances(runtime, placement)" caption="instances" groups={hosts} />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card peach">
+        <span class="eyebrow">Next</span>
+        <h3>All together: click through the todo app</h3>
+        <p>Everything from the four steps in one small app: the list, the editor in a drawer, and saves that turn into toasts once the drawer closes.</p>
+        <a class="more" href="/data/together/">Go to All together →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>

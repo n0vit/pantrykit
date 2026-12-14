@@ -1,0 +1,192 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { apiEffect, apiReact, apiTodos } from '../../samples/sections.ts';
+
+const group: ReadonlyArray<Group> = [
+  {
+    label: 'Reads',
+    items: [
+      { name: '.query', sig: ".query(name, { fetch, staleTime?, gcTime? })", text: 'One cached read. fetch fixes the key and the answer type.', example: "todos.query('byId', {\n  fetch: (id: number) => client.get(id),\n})" },
+      { name: 'staleTime', sig: "staleTime: Duration.Input  // default '30 seconds'", text: 'How long an answer counts as fresh. A fresh read asks for nothing.', example: "staleTime: '1 minute'" },
+      { name: 'gcTime', sig: "gcTime: Duration.Input  // default '5 minutes'", text: 'How long an entry nobody shows stays in memory. You never set a TTL per atom.', example: "gcTime: '10 minutes'" },
+    ],
+  },
+  {
+    label: 'Lists and rows',
+    items: [
+      { name: '.seed', sig: '.seed({ from, to, entries })', text: 'Writes each row of one answer into another query, so opening a row asks for nothing.', example: "todos.seed({\n  from: 'list',\n  to: 'byId',\n  entries: (rows) =>\n    rows.map((t) => [t.id, t] as const),\n})" },
+      { name: 'Api.cacheOnly', sig: 'Api.cacheOnly<K, V>()', text: 'A by-id query with no endpoint: filled by a seed or a set, None for an id nobody filled.', example: "tags.query('byId', Api.cacheOnly<string, Tag>())" },
+    ],
+  },
+  {
+    label: 'Writes',
+    items: [
+      { name: '.mutation', sig: '.mutation(name, { run, id?, invalidates?, lane? })', text: 'One write. Call it like a function: api.todo.save(todo).', example: "todos.mutation('save', {\n  run: (todo: Todo) => client.save(todo),\n})" },
+      { name: 'invalidates', sig: 'invalidates: (input, queries) => ReadonlyArray<string>', text: 'The keys the write changes, announced when the call ends. Watched entries ask again at once; the rest on their next read.', example: 'invalidates: (todo) => [keys.byId.at(todo.id), keys.list.all]' },
+      { name: 'id', sig: 'id: (input) => string | number', text: 'Two calls with the same id while one is live are one request: no double saves.', example: 'id: (todo) => todo.id' },
+      { name: 'lane', sig: 'lane: (input) => string', text: 'Calls on one lane run in order. The default lane is the mutation name. Any string works; the entry key of the thing you write is a natural one.', example: 'lane: (todo) => keys.byId.at(todo.id)' },
+    ],
+  },
+  {
+    label: 'The service',
+    items: [
+      { name: 'Api.make', sig: 'class TodosApi extends Api.make(name).add(group) {}', text: 'Composes groups into one Effect service, provided like any other layer.', example: 'const api = yield* TodosApi' },
+      { name: '.layer', sig: 'TodosApi.layer  // needs the fetch services', text: 'The real service with its cache and its own Reactivity, shared with every layer built with it.', example: 'TodosApi.layer.pipe(Layer.provide(TodoClientLive))' },
+      { name: '.layerWithoutReactivity', sig: 'TodosApi.layerWithoutReactivity  // + Reactivity', text: 'The same service over a Reactivity you provide, to share it with code outside the layer.', example: 'TodosApi.layerWithoutReactivity.pipe(\n  Layer.provide(Reactivity.layer),\n)' },
+      { name: '.testLayer', sig: 'TodosApi.testLayer, TodosApi.Test', text: 'The same cache, but every fetch and run waits for the test to resolve it.', example: 'yield* test.resolve((a) => a.todo.byId)(milk, 7)' },
+    ],
+  },
+];
+
+const handle: ReadonlyArray<Group> = [
+  {
+    label: 'Read',
+    items: [
+      { name: 'read', sig: 'read(key): Effect<V, E>', text: 'The cached value while fresh; otherwise the one request for this key, shared by every caller.', example: 'const todo = yield* api.todo.byId.read(7)' },
+      { name: 'refresh', sig: 'refresh(key): Effect<V, E>', text: 'An answer asked no earlier than this call. A request in flight is replaced.', example: 'yield* api.todo.list.refresh("open")' },
+    ],
+  },
+  {
+    label: 'Follow',
+    items: [
+      { name: 'watch', sig: 'watch(key): Stream<AsyncResult<V, E>>', text: 'The current state, then every change. While watched, an invalidated entry asks again at once.', example: 'api.todo.byId.watch(7).pipe(Stream.runForEach(render))' },
+      { name: 'observe', sig: 'observe(key, listener): Effect<void, never, Scope>', text: 'watch without a stream, for as long as the scope lives.', example: 'yield* api.todo.byId.observe(7, (result) => show(result))' },
+    ],
+  },
+  {
+    label: 'Write the cache',
+    items: [
+      { name: 'set', sig: 'set(key, value): Effect<void>', text: 'Stores the value as fresh and drops a request in flight.', example: 'yield* api.todo.byId.set(7, todo)' },
+      { name: 'update', sig: 'update(key, f): Effect<void>', text: 'set from the value shown. Does nothing when there is none.', example: 'yield* api.todo.byId.update(7, (t) => ({ ...t, done: true }))' },
+    ],
+  },
+  {
+    label: 'Make stale',
+    items: [
+      { name: 'invalidate', sig: 'invalidate(key): Effect<void>', text: 'Marks the entry stale. A watched entry asks again at once.', example: 'yield* api.todo.byId.invalidate(7)' },
+      { name: 'invalidateAll', sig: 'invalidateAll: Effect<void>', text: 'invalidate for every entry of the query.', example: 'yield* api.todo.list.invalidateAll' },
+    ],
+  },
+];
+
+const atoms: ReadonlyArray<Group> = [
+  {
+    label: 'Atoms',
+    items: [
+      { name: 'get', sig: 'get(key): Atom<AsyncResult<V, E>>', text: 'One stable atom per key, for rows that each read their own entry. No Atom.family of your own.', example: 'useAtomValue(todo.byId.get(7))' },
+      { name: 'view', sig: 'view(keyAtom, { keepPreviousData?, revalidateOnFocus? })', text: 'Follows a key atom: a new key moves the view to another entry.', example: "const visible = todo.list.view(filterAtom, {\n  keepPreviousData: true,\n})" },
+      { name: 'viewOption', sig: 'viewOption(keyAtom: Atom<Option<K>>)', text: 'As view, but None asks for nothing and reads as a settled None.', example: 'todo.byId.viewOption(selectedIdAtom)' },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — API: queries, mutations and keys"
+  description="Declare reads, writes and their keys once, in a typed Effect service."
+>
+  <DataNav current="api" />
+
+  <section class="hero">
+    <div class="wrap">
+      <span class="eyebrow">Step 1 of 4 · API</span>
+      <h1>Declare each read and write <em>once</em>.</h1>
+      <p class="lede">
+        We build one small todo app across these pages. It starts here: a group lists how todos are
+        read and written. Each query is cached per key; each mutation names the keys it changes.
+      </p>
+      <p class="lede" style="font-size:var(--pk-step-0)">The next pages reuse this file as it is: Executions runs its writes, Places shows them, Surfaces opens them in a drawer.</p>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap api-file">
+      <Snippet code={apiTodos} label="todos.ts" />
+      <div class="api-points">
+        <article class="card sage">
+          <h3>Keys, not arrays</h3>
+          <p>A key is declared once with its type. <code>keys.byId.at(7)</code> is the only way to name an entry, so a typo is a type error.</p>
+        </article>
+        <article class="card">
+          <h3>No family wrappers</h3>
+          <p>One query covers every key. Its cache lives in the service, not in an atom you keep alive.</p>
+        </article>
+        <article class="card peach">
+          <h3>Writes know what they change</h3>
+          <p>A mutation lists the keys it invalidates. Nobody has to remember which screens to refresh.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">What a group can hold</span>
+        <h2>Pick a branch.</h2>
+        <p>Every option of the builder, with the line from <code>todos.ts</code> that uses it.</p>
+      </div>
+      <ApiTree id="group" root="Api.group(keys)" caption="todos.ts" groups={group} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Two ways in</span>
+        <h2>The same cache in Effect and in React.</h2>
+        <p>Effect code calls the handles. React reads the same entries through atoms made from the service.</p>
+      </div>
+      <div class="grid two">
+        <Snippet code={apiEffect} label="In Effect" />
+        <Snippet code={apiReact} lang="tsx" label="In React" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">A query handle</span>
+        <h2>Everything <code>api.todo.byId</code> can do.</h2>
+      </div>
+      <ApiTree id="handle" root="api.todo.byId" caption="in Effect" groups={handle} />
+      <div style="margin-top:24px">
+        <ApiTree id="atoms" root="queryAtoms(runtime, TodosApi).todo.byId" caption="in React" groups={atoms} />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card sage">
+        <span class="eyebrow">Next · step 2 of 4</span>
+        <h3>Executions: run the save, and keep it running</h3>
+        <p>The mutations above become runs the manager owns: one hook in React, a toast when the drawer that started it is closed.</p>
+        <a class="more" href="/data/executions/">Go to Executions →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>
+
+<style>
+  .hero .lede {
+    max-width: 62ch;
+  }
+  .api-file {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: clamp(20px, 3vw, 32px);
+    align-items: start;
+  }
+  .api-points {
+    display: grid;
+    gap: 16px;
+  }
+  @media (max-width: 960px) {
+    .api-file { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

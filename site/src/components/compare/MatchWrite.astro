@@ -1,0 +1,135 @@
+---
+/**
+ * Scene 3 the long way: the pieces a team builds on Effect Atom to get what one
+ * useExecution(saving) gives. The list counts in when it scrolls into view.
+ */
+import Notes from '../Notes.astro';
+import Snippet from '../Snippet.astro';
+import { writeMatch, writeMatchNotes } from '../home/code.ts';
+
+---
+<div class="match" data-match>
+  <header class="match-head">
+    <h4>To close the gap with atoms alone</h4>
+    <p class="match-score"><b data-count>{writeMatchNotes.length}</b> pieces you build and keep in step <span>vs</span> <b>1</b> hook</p>
+  </header>
+  <div class="match-grid">
+    <Snippet code={writeMatch} lang="tsx" label="save-watcher.tsx — the long way" />
+    <div class="match-side">
+      <Notes items={writeMatchNotes} />
+      <div class="match-ours">
+        <span class="pk-num ok">✓</span>
+        <div>
+          <b>Atoms + PantryKit</b>
+          <p><code>const save = useExecution(saving)</code>. The manager owns the run, joins a save already running, keeps lanes, shows the toast once the component is gone, keeps the input for retry, guards unload and forgets the run once nobody shows it.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  import { animate, inView, stagger } from 'motion';
+
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  for (const root of document.querySelectorAll<HTMLElement>('[data-match]')) {
+    const items = root.querySelectorAll<HTMLElement>('.pk-notes li');
+    const ours = root.querySelector<HTMLElement>('.match-ours')!;
+    const count = root.querySelector<HTMLElement>('[data-count]')!;
+    if (reduce) continue;
+    root.classList.add('pending');
+    const stop = inView(
+      root.querySelector('.match-side')!,
+      () => {
+        stop();
+        root.classList.remove('pending');
+        animate(items, { opacity: [0, 1], x: [-14, 0] }, { duration: 0.4, delay: stagger(0.12) });
+        const total = items.length;
+        animate(0, total, {
+          duration: 0.12 * total + 0.3,
+          ease: 'linear',
+          onUpdate: (v) => (count.textContent = String(Math.round(v))),
+        });
+        animate(ours, { opacity: [0, 1], scale: [0.96, 1] }, { type: 'spring', bounce: 0.4, delay: 0.12 * total + 0.2 });
+      },
+      { amount: 0.4 }
+    );
+  }
+</script>
+
+<style>
+  .match {
+    margin-top: 20px;
+    border-radius: var(--pk-radius-l);
+    padding: clamp(16px, 3vw, 28px);
+    background: var(--pk-surface);
+    box-shadow: inset 0 0 0 1px var(--pk-line);
+  }
+  .match-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 24px;
+    margin-bottom: 18px;
+  }
+  h4 {
+    margin: 0;
+    font: 700 var(--pk-step-1) / 1.2 var(--pk-font-display);
+    letter-spacing: -0.02em;
+  }
+  .match-score {
+    font-size: var(--pk-step--1);
+    color: var(--pk-text-muted);
+  }
+  .match-score b {
+    font: 700 1.4rem/1 var(--pk-font-display);
+    color: var(--pk-apricot-deep);
+  }
+  .match-score b:last-child {
+    color: var(--pk-accent);
+  }
+  .match-score span {
+    margin: 0 4px;
+  }
+  .match-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+  }
+  @media (max-width: 960px) {
+    .match-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  .match-ours {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+  }
+  .pk-num.ok {
+    background: var(--pk-accent);
+    color: var(--pk-accent-text);
+  }
+  .match-ours b {
+    font-size: var(--pk-step--1);
+  }
+  .match-ours p {
+    margin-top: 2px;
+    font-size: var(--pk-step--1);
+    color: var(--pk-text-muted);
+  }
+  .match-ours {
+    margin-top: 18px;
+    padding: 14px;
+    border-radius: var(--pk-radius);
+    background: var(--pk-surface-sage);
+  }
+  .match-ours code {
+    color: var(--pk-text);
+  }
+  .pending .pk-notes li,
+  .pending .match-ours {
+    opacity: 0;
+  }
+</style>

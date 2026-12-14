@@ -1,0 +1,65 @@
+---
+title: Quick start
+description: Declare a group of queries and mutations and read from it.
+---
+
+## Install
+
+```bash
+npm i @pantrykit/core effect
+```
+
+`effect` 4 is a peer dependency. Add `react` and `@effect/atom-react` for the React entry point.
+
+## Declare the keys
+
+Keys name the entries of one aggregate. A neighbour that needs to invalidate notes imports the
+keys alone, without the queries or the service.
+
+```ts
+import { Api } from '@pantrykit/core';
+
+export const noteKeys = Api.keys('note', { byId: Api.key<number>() });
+```
+
+## Add queries and mutations
+
+`fetch` fixes the key and the answer type, so nothing else needs a type. A mutation names the
+keys it changes in `invalidates`; `id` makes two saves of the same note one request while one is
+running.
+
+```ts
+import { Effect } from 'effect';
+
+const notes = Api.group(noteKeys)
+  .query('byId', {
+    fetch: (id: number) => Effect.flatMap(NotesClient, (c) => c.get(id)),
+    staleTime: '1 minute',
+  })
+  .mutation('save', {
+    id: (note) => note.id,
+    invalidates: (note) => [noteKeys.byId.at(note.id)],
+    run: (note: Note) => Effect.flatMap(NotesClient, (c) => c.save(note)),
+  });
+
+export class NotesApi extends Api.make('Notes').add(notes) {}
+```
+
+## Provide and read
+
+`NotesApi.layer` needs only your clients: it brings its own `Reactivity`, shared with every other layer built with it. Use `NotesApi.layerWithoutReactivity` to provide one yourself. Nothing is requested until a query is read.
+
+```ts
+import { Layer } from 'effect';
+
+const NotesLive = NotesApi.layer.pipe(Layer.provide(NotesClientLive));
+
+const program = Effect.gen(function* () {
+  const api = yield* NotesApi;
+  const note = yield* api.note.byId.read(7); // asks the server
+  yield* api.note.byId.read(7); // fresh for a minute: answered from the cache
+  yield* api.note.save({ ...note, text: 'Buy oat milk' }); // marks note 7 stale
+});
+```
+
+Each query also has `refresh`, `watch`, `set`, `update` and `invalidate`.

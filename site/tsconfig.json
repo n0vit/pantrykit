@@ -1,0 +1,18 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "include": [".astro/types.d.ts", "**/*"],
+  "exclude": ["dist"],
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@pantrykit/core": ["../src/index.ts"],
+      "@pantrykit/core/data": ["../src/data/index.ts"],
+      "@pantrykit/core/react": ["../src/react.ts"],
+      "@pantrykit/core/test": ["../src/test.ts"],
+      "@pantrykit/core/surfaces": ["../src/surfaces.ts"],
+      "@pantrykit/core/toast": ["../src/execution/ToastSpec.ts"]
+    }
+  }
+}

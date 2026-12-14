@@ -1,0 +1,42 @@
+---
+title: Testing
+description: Swap a service for its test layer and drive each request from the test.
+---
+
+Every service built with `Api.make` has a `testLayer`. The cache, seeds and invalidation in it
+are the real ones. Only the calls to `fetch` and `run` wait, until the test resolves or fails
+them through `NotesApi.Test`.
+
+```ts
+import { it } from '@effect/vitest';
+import { Effect, Fiber, Layer } from 'effect';
+import { Reactivity } from 'effect/reactivity';
+import { expect } from 'vitest';
+
+const milk = { id: 7, text: 'Buy oat milk' };
+
+it.effect('a fresh note is read once', () =>
+  Effect.gen(function* () {
+    const api = yield* NotesApi;
+    const test = yield* NotesApi.Test;
+
+    const reading = yield* Effect.forkChild(api.note.byId.read(7));
+    yield* test.resolve((a) => a.note.byId)(milk, 7);
+    expect(yield* Fiber.join(reading)).toEqual(milk);
+
+    expect(yield* api.note.byId.read(7)).toEqual(milk);
+    expect(yield* test.fetches).toHaveLength(1);
+  }).pipe(Effect.provide(NotesApi.testLayer))
+);
+```
+
+| Method | What it does |
+| --- | --- |
+| `expect(select)(input?)` | Waits for a call and returns its input. |
+| `resolve(select)(value, input?)` | Answers the oldest pending call, or the one with that input. |
+| `fail(select)(error, input?)` | Fails it. |
+| `emit(select)(item, input?)` | Sends one progress item of a stream mutation. |
+| `fetches` | Every request the cache started, and what started it. |
+
+For runs and toasts, `makeExecutionTest()` from `@pantrykit/core/test` records each toast the
+coordinator shows, and `settle` lets the manager catch up with what the test just did.

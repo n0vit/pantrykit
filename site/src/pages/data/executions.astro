@@ -1,0 +1,298 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import TodoSoFar from '../../components/explain/TodoSoFar.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import Notes from '../../components/Notes.astro';
+import Lanes from '../../components/explain/Lanes.astro';
+import LanesDemo from '../../components/demo/LanesDemo.tsx';
+import { execDefine, execEffect, execLayer, execReact, toastSonner, toastWire } from '../../samples/sections.ts';
+
+const define: ReadonlyArray<Group> = [
+  {
+    label: 'Source',
+    items: [
+      { name: 'a mutation', sig: '(api) => api.todo.save', text: 'A mutation of the Api: only through Execution.make(Api).define. Its request id, lane and retry come from the mutation.', example: 'const { define } = Execution.make(TodosApi)\n\ndefine((api) => api.todo.save, { toast: false })' },
+      { name: '{ name, work }', sig: '{ name, work: (input) => Effect }', text: 'Any effect that is not a mutation: an import, a search, a sync. It needs no Api: Execution.define takes it on its own, with only the manager in the app layer.', example: "Execution.define(\n  { name: 'search', work: (text: string) => search(text) },\n  { toast: false },\n)" },
+      { name: '{ name, stream }', sig: '{ name, stream: (input) => Stream, isProgress }', text: 'A stream of progress items that ends on the answer.', example: "define({\n  name: 'export',\n  stream: exportCsv,\n  isProgress: (v): v is number =>\n    typeof v === 'number',\n}, …)" },
+    ],
+  },
+  {
+    label: 'Work and stream options',
+    items: [
+      { name: 'id', sig: 'id?: (input) => string', text: 'Same as a mutation’s id: the request id becomes name:id, and a second run with that id while one is live joins it. Work has no lane option: each request id is its own lane. See “Join or queue” below.', example: "define({\n  name: 'import',\n  id: (file: File) => file.name,  // 'import:todos.csv'\n  work: (file: File) => importCsv(file),\n}, …)" },
+      { name: 'interruptible', sig: 'interruptible?: boolean', text: 'Can a running run be cut off? A mutation says no by default, on the mutation; work says yes, in define. When it cannot, cancel() only drops it while queued, and whenGone: interrupt is refused.', example: "// on the mutation: a write that may stop halfway\n.mutation('reindex', { interruptible: true, run })\n\n// on work: an upload that must not\ndefine({ name: 'upload', interruptible: false, work: upload }, …)" },
+    ],
+  },
+  {
+    label: 'Policy',
+    items: [
+      { name: 'toast', sig: 'toast: ToastSpec | false', text: 'Shown while the place that started the run is hidden or gone. when: "always" shows it from the start.', example: "toast: { pendingContent: 'Saving todo' }" },
+      { name: 'whenGone', sig: "whenGone?: 'continue' | 'interrupt'", text: 'What a queued or running run does when the component that started it unmounts with its place (a page, a drawer). Defaults to continue.', example: "whenGone: 'interrupt'  // a search nobody waits for" },
+      { name: 'blocksUnload', sig: 'blocksUnload?: boolean', text: 'Warns before the tab closes while the run is live. True by default for a mutation.', example: 'blocksUnload: false' },
+      { name: 'afterRefetch', sig: 'afterRefetch?: Duration.Input', text: 'A landed write waits, at most this long, for the watched entries it invalidated to refetch.', example: "afterRefetch: '2 seconds'" },
+    ],
+  },
+];
+
+const toastNotes = [
+  ['One call per state', 'pending, failure and success each call your toaster with the same id, so one toast changes in place as the run moves on.'],
+  ['The buttons are callbacks', 'cancel and retry are there only while they apply. Hand hide to the dismiss of a running toast and close to the dismiss or timer of a settled one.'],
+  ['Your fields, typed', 'Declare what a spec carries once, on @pantrykit/core/toast. Every define is checked against it.'],
+  ['remove is not a close', 'The coordinator takes a toast away when its place is back on screen. fromStates ignores the dismiss that follows, so the run stays kept.'],
+] as const;
+
+const laneSample = `
+// A lane is any string; the todo's own key names it well.
+const lane = (todo: Todo) => keys.byId.at(todo.id)
+
+todos
+  .mutation('save', {
+    id: (todo) => todo.id,   // 'todo.save:7'
+    lane,                    // the key of todo 7
+    run: (todo: Todo) => client.save(todo),
+  })
+  .mutation('toggle', {
+    id: (todo) => todo.id,
+    lane,                    // same lane: waits for the save
+    run: (todo: Todo) => client.toggle(todo),
+  })
+`;
+
+const laneNotes = [
+  ['id: one run per todo', 'Save todo 7 twice while the first save runs: the second click joins it. One request reaches the server.'],
+  ['lane: who waits for whom', 'Runs on one lane go one at a time, in order. Without lane, each mutation has its own: all saves queue, and a save and a toggle of one todo race.'],
+  ['define reuses both', 'define((api) => api.todo.save) takes the id and lane from the mutation. Work defined with { name, work } takes its id in define, and each id is its own lane.'],
+] as const;
+
+const hook: ReadonlyArray<Group> = [
+  {
+    label: 'Start',
+    items: [
+      { name: 'run', sig: 'run(input, options?): void', text: 'Starts a run and returns at once. The run belongs to the manager, not the component.', example: 'save.run(todo)' },
+    ],
+  },
+  {
+    label: 'Show',
+    items: [
+      { name: 'result', sig: 'result: AsyncResult<A, E>', text: 'The latest run: waiting while queued or running, settled after; Initial when none.', example: 'disabled={save.result.waiting}' },
+    ],
+  },
+  {
+    label: 'Act on it',
+    items: [
+      { name: 'cancel', sig: 'cancel(): void', text: 'Stops a queued run, or a running one that may be interrupted. A running write keeps going.', example: '<button onClick={save.cancel}>Stop</button>' },
+      { name: 'retry', sig: 'retry(): void', text: 'Runs a failed run again with the same input.', example: 'AsyncResult.isFailure(save.result) && (\n  <button onClick={save.retry}>Retry</button>\n)' },
+    ],
+  },
+];
+
+const ref: ReadonlyArray<Group> = [
+  {
+    label: 'ExecutionRef',
+    items: [
+      { name: 'join', sig: 'join: Effect<A, E>', text: 'Waits for the answer. Interrupting the wait leaves the run alone.', example: 'const saved = yield* ref.join' },
+      { name: 'progress', sig: 'progress: Stream<P>', text: 'Every progress item from the latest one on.', example: 'ref.progress.pipe(Stream.runForEach(showPercent))' },
+      { name: 'cancel', sig: 'cancel: Effect<boolean>', text: 'false for a running write that cannot be interrupted, or a settled run.', example: 'const stopped = yield* ref.cancel' },
+      { name: 'retry', sig: 'retry: Effect<Option<ExecutionRef>>', text: 'Runs a failed run again with the same input; None when it may not.', example: 'const again = yield* ref.retry' },
+      { name: 'requestId', sig: 'runId: number, requestId: string', text: 'Equal request ids while one is live join that run: a double click saves once.', example: "ref.requestId  // 'save:7'" },
+    ],
+  },
+];
+
+const app: ReadonlyArray<Group> = [
+  {
+    label: 'Layers',
+    items: [
+      { name: 'ExecutionManager.layer', sig: 'ExecutionManager.layer', text: 'Owns every run: queues them per lane, dedupes by request id, keeps a result while something shows it.' },
+      { name: 'UnloadGuardLive', sig: 'UnloadGuardLive', text: 'One beforeunload listener while any blocking run is live. Without it, nothing warns; that is what tests want.' },
+    ],
+  },
+  {
+    label: 'Toasts',
+    items: [
+      { name: 'ToastSink', sig: 'ToastSink: { show(view), remove(id) }', text: 'Your toaster, behind two methods: show(view) and remove(id). ToastSink.fromStates builds it from one call per state; a Sonner example is below.' },
+      { name: 'coordinate', sig: 'coordinate: Effect<void>  // runs for the app’s life', text: 'Decides which runs show as toasts, from the runs and what is on screen. Fork it for the app’s life.' },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — Executions: tracked runs and toasts"
+  description="Runs owned by a manager, not a component: queued per lane, deduped, retried, shown in place or as a toast."
+>
+  <DataNav current="executions" />
+
+  <section class="section" style="padding-block:24px 0">
+    <div class="wrap"><TodoSoFar on="executions" /></div>
+  </section>
+
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">Step 2 of 4 · Executions</span>
+        <h1>A save that <em>outlives</em> its button.</h1>
+        <p class="lede">
+          The <code>save</code> and <code>toggle</code> mutations from <code>todos.ts</code> become
+          executions: runs the manager owns. Close the drawer mid-save and it still finishes; the user
+          sees a toast, with retry on failure.
+        </p>
+      </div>
+      <Snippet code={execDefine} label="executions.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap grid three">
+      <article class="card sage">
+        <h3>No promise tricks</h3>
+        <p>With atoms, a write lives as long as the atom that runs it, so apps turn it into a promise. Here the manager owns it from the start.</p>
+      </article>
+      <article class="card">
+        <h3>Lanes and dedupe</h3>
+        <p>Two saves of one todo run one after another. A double click joins the run already live.</p>
+      </article>
+      <article class="card peach">
+        <h3>In place, or a toast</h3>
+        <p>While the place that started a run is on screen, it shows the run. Hidden or gone, a toast does.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">In React</span>
+        <h2>One provider, one hook.</h2>
+        <p>Give the app its runtime once. Any component then starts a run and shows it with <code>useExecution</code>.</p>
+      </div>
+      <div class="grid two">
+        <Snippet code={execReact} lang="tsx" label="SaveButton.tsx" />
+        <div>
+          <ApiTree id="hook" root="useExecution(saving)" caption="returns" groups={hook} />
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap grid two" style="align-items:center">
+      <div>
+        <span class="eyebrow">In Effect</span>
+        <h2 style="font-size:var(--pk-step-3)">run() hands back a ref.</h2>
+        <p class="lede">The ref is the manager’s. Wait on it, read its progress, cancel or retry it.</p>
+      </div>
+      <Snippet code={execEffect} label="Effect" />
+    </div>
+    <div class="wrap" style="margin-top:24px">
+      <ApiTree id="ref" root="yield* saving.run(todo)" caption="ExecutionRef" groups={ref} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Define</span>
+        <h2>What a run is made of.</h2>
+        <p>A run is a mutation of your Api, or any effect or stream. <code>Execution.define</code> takes work on its own, so the manager works without an Api at all. <code>Execution.make(TodosApi).define</code> adds the Api’s mutations on top.</p>
+      </div>
+      <ApiTree id="define" root="define(source, policy)" caption="Execution.define, or Execution.make(TodosApi).define" groups={define} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Join or queue</span>
+        <h2>The id joins. The lane queues.</h2>
+        <p>Both live on the mutation. The <code>id</code> turns a repeat click into the same run. The <code>lane</code> says which writes wait for each other.</p>
+      </div>
+      <div class="join-grid">
+        <Snippet code={laneSample} label="todos.ts" />
+        <Notes items={laneNotes} />
+      </div>
+      <Lanes />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap grid two">
+      <div>
+        <span class="eyebrow">The app layer</span>
+        <h2 style="font-size:var(--pk-step-3)">Wired once.</h2>
+        <p class="lede">The manager, your toaster and the coordinator that connects them. The runtime in <code>SaveButton.tsx</code> is built from this layer.</p>
+        <div style="margin-top:20px"><ApiTree id="app" root="AppLayer" caption="what it holds" groups={app} /></div>
+      </div>
+      <Snippet code={execLayer} label="app-layer.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap toaster">
+      <div>
+        <span class="eyebrow">Toasts</span>
+        <h2 style="font-size:var(--pk-step-3)">Bring your own toaster.</h2>
+        <p class="lede">PantryKit draws no toasts: there is no toaster component yet. <code>coordinate</code> decides when a run needs one, and <code>ToastSink</code> hands it to whatever toaster the app already has. <code>ToastSink.fromStates</code> turns an existing toaster into that sink: say what each state shows. Here it is <a href="https://sonner.emilkowal.ski/">Sonner</a>.</p>
+        <div style="margin-top:20px">
+          <Notes items={toastNotes} />
+        </div>
+        <div style="margin-top:20px"><Snippet code={toastWire} lang="tsx" label="wiring" /></div>
+      </div>
+      <Snippet code={toastSonner} label="sonner-toasts.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Try it</span>
+        <h2>Lanes and toasts, live.</h2>
+        <p>Two todos, a server that takes 1.6 s, and Sonner wired through <code>ToastSink.fromStates</code>. Save one todo twice, save both, then save and toggle the same one. Switch the lane setting and do it again.</p>
+      </div>
+      <div class="demo-frame"><LanesDemo client:only="react" /></div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card sage">
+        <span class="eyebrow">Next · step 3 of 4</span>
+        <h3>Places: the editor that owns its draft</h3>
+        <p>A place declares the query, the draft and the save once, so the component only renders.</p>
+        <a class="more" href="/data/places/">Go to Places →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>
+
+<style>
+  .join-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: clamp(20px, 3vw, 32px);
+    align-items: start;
+  }
+  @media (max-width: 1000px) {
+    .join-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  .toaster {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: clamp(24px, 4vw, 48px);
+    align-items: start;
+  }
+  @media (max-width: 1000px) {
+    .join-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: clamp(20px, 3vw, 32px);
+    align-items: start;
+  }
+  @media (max-width: 1000px) {
+    .join-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+  .toaster { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>
