@@ -1,6 +1,8 @@
 # Surfaces: an optional layer
 
-Status (2026-12-08): steps 1–4 and 6 done. `Presence`, `Presence.mounted`, `Surfaces.presence`, the `./surfaces` subpath, `useExecution` giving a run its component as origin, `<Host hide>` (hidden places unmount; `activity` keeps them under `<Activity>`), and a success is told once, so hiding or closing a place that showed it brings no toast. Step 5 is partly done: the Surfaces page copy is rewritten, but the together demo stays on surfaces. A drawer without surfaces needs a way to open a place's instance from React, which this proposal does not design: see "Open question".
+Status: superseded by `places.md` (2026-12-15). Kept for history.
+
+Earlier status (2026-12-08): steps 1–4 and 6 done. `Presence`, `Presence.mounted`, `Surfaces.presence`, the `./surfaces` subpath, `useExecution` giving a run its component as origin, `<Host hide>` (hidden places unmount; `activity` keeps them under `<Activity>`), and a success is told once, so hiding or closing a place that showed it brings no toast. Step 5 is partly done: the Surfaces page copy is rewritten, but the together demo stays on surfaces. A drawer without surfaces needs a way to open a place's instance from React, which this proposal does not design: see "Open question".
 
 ## TL;DR
 

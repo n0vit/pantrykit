@@ -1,66 +1,57 @@
 import { it } from '@effect/vitest';
-import { Effect, Layer, Option, Stream } from 'effect';
-import { Reactivity } from 'effect/reactivity';
+import { Deferred, Effect } from 'effect';
 import { describe, expect } from 'vitest';
 import * as Api from '../data/Api.ts';
-import { makeExecutionTest, settle } from '../test/execution.ts';
-import * as Execution from './Execution.ts';
-import { UnloadGuard, UnloadGuardLive } from './UnloadGuard.ts';
+import { settle } from '../test/execution.ts';
+import { guardUnload, UnloadGuard, UnloadGuardLive } from './UnloadGuard.ts';
 
-const noteKeys = Api.keys('note', {});
-const note = Api.group(noteKeys).mutation('save', {
-  id: (input) => input,
-  run: (_: number): Stream.Stream<string> => Stream.empty,
-  done: (item) => Option.some(item),
-});
-class NoteApi extends Api.make('NoteApi').add(note) {}
-const { define } = Execution.make(NoteApi);
+interface Meta {
+  readonly blocksUnload?: boolean;
+}
 
-const saving = define((api) => api.note.save, { toast: false });
-const savingQuietly = define((api) => api.note.save, { toast: false, blocksUnload: false });
+// Each test's write waits on its own gate.
+let gate = Deferred.makeUnsafe<void>();
+const notes = Api.group('note').mutation('save', (_: number) => Deferred.await(gate));
+class NoteApi extends Api.make('UnloadGuardTest').meta<Meta>().add(notes) {}
 
-/** Runs `effect` with a guard that counts open holds. */
-const withHolds = <A, E, R>(effect: (holds: () => number) => Effect.Effect<A, E, R>) => {
+/** Runs `effect` with a guard that counts open holds, and the subscriber forked on the Api. */
+const withHolds = <A, E>(effect: (holds: () => number) => Effect.Effect<A, E, NoteApi>) => {
   let open = 0;
   const guard = { hold: () => void open++, release: () => void open-- };
-  return effect(() => open).pipe(
-    Effect.scoped,
-    Effect.provide(
-      Layer.mergeAll(NoteApi.testLayer, makeExecutionTest().layer).pipe(
-        Layer.provideMerge(Reactivity.layer)
-      )
-    ),
-    Effect.provideService(UnloadGuard, guard)
-  );
+  gate = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const api = yield* NoteApi;
+    yield* Effect.forkScoped(guardUnload(api.runs, (run) => run.meta.blocksUnload !== false));
+    yield* settle;
+    return yield* effect(() => open);
+  }).pipe(Effect.scoped, Effect.provide(NoteApi.layer), Effect.provideService(UnloadGuard, guard));
 };
 
 describe('leaving with a write in flight', () => {
-  it.effect('a write holds the guard until it settles', () =>
+  it.effect('a run holds the guard until it settles', () =>
     withHolds((holds) =>
       Effect.gen(function* () {
-        const test = yield* NoteApi.Test;
-        const ref = yield* saving.run(1);
+        const api = yield* NoteApi;
+        const run = yield* api.note.save.start(1);
         yield* settle;
         expect(holds()).toBe(1);
-
-        yield* test.resolve((a) => a.note.save)('saved');
-        yield* ref.join;
+        yield* Deferred.succeed(gate, undefined);
+        yield* run.join;
         yield* settle;
         expect(holds()).toBe(0);
       })
     )
   );
 
-  it.effect('a write that asks not to block leaves the guard alone', () =>
+  it.effect('a run the subscriber does not count leaves the guard alone', () =>
     withHolds((holds) =>
       Effect.gen(function* () {
-        const test = yield* NoteApi.Test;
-        const ref = yield* savingQuietly.run(1);
+        const api = yield* NoteApi;
+        const run = yield* api.note.save.start(1, { blocksUnload: false });
         yield* settle;
         expect(holds()).toBe(0);
-
-        yield* test.resolve((a) => a.note.save)('saved');
-        yield* ref.join;
+        yield* Deferred.succeed(gate, undefined);
+        yield* run.join;
         expect(holds()).toBe(0);
       })
     )

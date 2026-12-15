@@ -12,15 +12,14 @@ import {
   Scope,
   Stream,
 } from 'effect';
-import { AsyncResult, Reactivity } from 'effect/reactivity';
+import { AsyncResult } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { expect, vi } from 'vitest';
 import { QueryFocus, QueryFocusLive } from './QueryFocus.ts';
-import { QueryKey } from './QueryKey.ts';
 import { make } from './QueryService.ts';
 
 const scoped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.provide(Reactivity.layer), Effect.scoped);
+  effect.pipe(Effect.scoped);
 const settle = Effect.forEach(Array.from({ length: 30 }), () => Effect.yieldNow, { discard: true });
 const collect = <V, E>(stream: Stream.Stream<AsyncResult.AsyncResult<V, E>>) =>
   Effect.gen(function* () {
@@ -42,7 +41,7 @@ it.effect('keys are matched by structure, and values a serializer would merge st
     Effect.gen(function* () {
       let calls = 0;
       const service = yield* make({
-        key: 'pages',
+        name: 'pages',
         fetch: (_: unknown) => Effect.sync(() => ++calls),
       });
       const page = () => new Page({ q: Option.some('milk'), offset: 0 });
@@ -55,8 +54,8 @@ it.effect('keys are matched by structure, and values a serializer would merge st
       expect(yield* service.read(new Set(['a']))).toBe(5);
       expect(yield* service.read({ id: 1n })).toBe(6);
       expect(yield* service.read({ id: 2n })).toBe(7);
-      // A command addresses the entry with a key it built itself.
-      yield* Reactivity.invalidate([QueryKey.entry('pages', page())]);
+      // An invalidation addresses the entry with a key it built itself.
+      yield* service.invalidate(page());
       expect(yield* service.read(page())).toBe(8);
       expect(yield* service.read({ q: Option.none(), offset: 0 })).toBe(3);
     })
@@ -68,7 +67,7 @@ it.effect('update patches a cached value without a request and ignores an empty 
     Effect.gen(function* () {
       let calls = 0;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (id: string) => Effect.sync(() => `${id}:${++calls}`),
       });
       yield* service.update('cold', (value) => `${value}!`);
@@ -91,7 +90,7 @@ it.effect('a patch reaches the value an entry still shows after a failed request
     Effect.gen(function* () {
       let fail = false;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (_: string) => (fail ? Effect.fail('offline' as const) : Effect.succeed('v1')),
       });
       const { seen, fiber } = yield* collect(service.watch('a'));
@@ -114,7 +113,7 @@ it.effect('a patch is a write: it drops the request in flight and leaves the ent
       const gate = yield* Deferred.make<string>();
       let calls = 0;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         staleTime: '1 second',
         fetch: (_: string) =>
           Effect.suspend(() => (++calls === 1 ? Effect.succeed('v1') : Deferred.await(gate))),
@@ -144,7 +143,7 @@ it.effect('an equal answer keeps the cached reference and bookkeeping never reac
       const gate = yield* Deferred.make<void>();
       let calls = 0;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (_: string) =>
           Effect.suspend(() =>
             ++calls === 1
@@ -181,7 +180,7 @@ it.effect('invalidation interrupts the request in flight and restarts it once', 
       let calls = 0;
       let interrupted = 0;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (_: string) =>
           Effect.suspend(() =>
             ++calls === 1
@@ -193,8 +192,7 @@ it.effect('invalidation interrupts the request in flight and restarts it once', 
       });
       const { seen, fiber } = yield* collect(service.watch('a'));
       yield* Deferred.await(began);
-      // A command names the entry as `{ method: [key] }`.
-      yield* Reactivity.invalidate({ dish: ['a'] });
+      yield* service.invalidate('a');
       yield* settle;
       yield* Deferred.succeed(gate, 'old');
       yield* settle;
@@ -218,7 +216,7 @@ it.effect('refresh asks again even when a request is already in flight', () =>
       let calls = 0;
       let interrupted = 0;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (_: string) =>
           Effect.suspend(() =>
             Deferred.await(gates[calls++]!).pipe(
@@ -253,7 +251,7 @@ it.effect.each([
       const gates = yield* Effect.forEach(answers, () => Deferred.make<string>());
       let calls = 0;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (_: string) => Effect.suspend(() => Deferred.await(gates[calls++]!)),
       });
       const watcher = watched ? yield* collect(service.watch('a')) : undefined;
@@ -290,7 +288,7 @@ it.effect('a request outlives its watchers, and its answer is there for whoever 
       let calls = 0;
       let interrupted = 0;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (_: string) =>
           Effect.suspend(() => {
             calls++;
@@ -323,7 +321,7 @@ it.effect('observe hands over the current state at once, then every change until
     Effect.gen(function* () {
       let calls = 0;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (id: string) => Effect.sync(() => `${id}:${++calls}`),
       });
       yield* service.read('a');
@@ -352,7 +350,7 @@ it.effect('observe hands over the current state at once, then every change until
 it.effect('a listener that writes back does not make the others hear a state twice', () =>
   scoped(
     Effect.gen(function* () {
-      const service = yield* make({ key: 'dish', fetch: (id: string) => Effect.succeed(id) });
+      const service = yield* make({ name: 'dish', fetch: (id: string) => Effect.succeed(id) });
       yield* service.read('a');
       const later: string[] = [];
       yield* service.observe('a', (result) => {
@@ -372,7 +370,7 @@ it.effect('a listener that throws is reported and cannot break the entry for any
   return scoped(
     Effect.gen(function* () {
       const gate = yield* Deferred.make<string>();
-      const service = yield* make({ key: 'dish', fetch: (_: string) => Deferred.await(gate) });
+      const service = yield* make({ name: 'dish', fetch: (_: string) => Deferred.await(gate) });
       const heard: string[] = [];
       yield* service.observe('a', () => {
         throw new Error('broken listener');
@@ -399,7 +397,7 @@ it.effect('focus revalidates only stale entries whose watchers asked for it', ()
     const handlers = new Set<() => void>();
     const calls: string[] = [];
     const service = yield* make({
-      key: 'dish',
+      name: 'dish',
       staleTime: '1 second',
       fetch: (id: string) => Effect.sync(() => calls.push(id)),
     }).pipe(
@@ -415,7 +413,7 @@ it.effect('focus revalidates only stale entries whose watchers asked for it', ()
     });
     const watching = yield* Effect.forkChild(Stream.runDrain(service.watch('watched')));
     const opted = yield* Effect.forkChild(
-      Stream.runDrain(service.watch('opted-out', { revalidateOnFocus: false }))
+      Stream.runDrain(service.watch('opted-out', { refreshOnFocus: false }))
     );
     yield* settle;
     yield* service.read('unwatched');
@@ -426,14 +424,14 @@ it.effect('focus revalidates only stale entries whose watchers asked for it', ()
     yield* focus;
     expect(calls).toEqual(['watched', 'opted-out', 'unwatched', 'watched']);
     yield* Fiber.interruptAll([watching, opted]);
-  }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+  }).pipe(Effect.scoped)
 );
 
 it.effect('a method stops listening for focus when its owner closes, watchers or not', () =>
   Effect.gen(function* () {
     const handlers = new Set<() => void>();
     const owner = yield* Scope.make();
-    const service = yield* make({ key: 'dish', fetch: (id: string) => Effect.succeed(id) }).pipe(
+    const service = yield* make({ name: 'dish', fetch: (id: string) => Effect.succeed(id) }).pipe(
       Effect.provideService(QueryFocus, {
         subscribe: (handler) => {
           handlers.add(handler);
@@ -445,7 +443,7 @@ it.effect('a method stops listening for focus when its owner closes, watchers or
     yield* service.observe('watched', () => {});
     yield* Scope.close(owner, Exit.void);
     expect(handlers.size).toBe(0);
-  }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+  }).pipe(Effect.scoped)
 );
 
 it.effect('an answer equal to the value kept through a failure brings that value back', () =>
@@ -453,7 +451,7 @@ it.effect('an answer equal to the value kept through a failure brings that value
     Effect.gen(function* () {
       let fail = false;
       const service = yield* make({
-        key: 'dish',
+        name: 'dish',
         fetch: (_: string) =>
           fail ? Effect.fail('offline' as const) : Effect.succeed({ id: 'a', tags: ['x'] }),
       });
@@ -516,7 +514,7 @@ it.effect('a read with one pagination key and a read with an equal one share a r
     Effect.gen(function* () {
       let calls = 0;
       const service = yield* make({
-        key: 'plans',
+        name: 'plans',
         fetch: (_: PlanPage) => Effect.sync(() => ++calls),
       });
       expect(yield* service.read(planPage())).toBe(1);

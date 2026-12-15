@@ -1,13 +1,13 @@
 import { it } from '@effect/vitest';
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Scope, Stream } from 'effect';
-import { AsyncResult, Reactivity } from 'effect/reactivity';
+import { AsyncResult } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { expect } from 'vitest';
 import { QueryFocus } from './QueryFocus.ts';
 import { make } from './QueryService.ts';
 
 const scoped = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(Effect.provide(Reactivity.layer), Effect.scoped);
+  effect.pipe(Effect.scoped);
 const head = <V, E>(s: Stream.Stream<AsyncResult.AsyncResult<V, E>>) =>
   Effect.map(Stream.runHead(s), Option.getOrThrow);
 
@@ -16,7 +16,7 @@ it.effect('a fetch that throws synchronously becomes a failure and leaves nothin
     Effect.gen(function* () {
       let boom = false;
       const service = yield* make({
-        key: 'sync-throw',
+        name: 'sync-throw',
         staleTime: '1 hour',
         fetch: (_: string) => {
           if (boom) throw new Error('sync boom');
@@ -36,7 +36,7 @@ it.effect('a watcher of a cold key whose fetch throws synchronously does not sta
   scoped(
     Effect.gen(function* () {
       const service = yield* make({
-        key: 'sync-throw-cold',
+        name: 'sync-throw-cold',
         fetch: (_: string): Effect.Effect<string> => {
           throw new Error('sync boom');
         },
@@ -65,7 +65,7 @@ it.effect(
         const started2 = yield* Deferred.make<void>();
         const gate = yield* Deferred.make<string>();
         const service = yield* make({
-          key: 'slow-finalizer',
+          name: 'slow-finalizer',
           staleTime: '1 hour',
           fetch: (_: string) =>
             Effect.suspend(() => {
@@ -113,7 +113,7 @@ it.effect('focus and a new watcher join a request in flight, however old it is',
       const handlers = new Set<() => void>();
       let calls = 0;
       const service = yield* make({
-        key: 'slow',
+        name: 'slow',
         staleTime: 0,
         fetch: (_: string) =>
           Effect.suspend(() => {
@@ -160,7 +160,7 @@ it.effect('a fetch that interrupts itself fails its readers instead of interrupt
   scoped(
     Effect.gen(function* () {
       const service = yield* make({
-        key: 'self-interrupt',
+        name: 'self-interrupt',
         fetch: (_: string) => Effect.interrupt,
       });
       const shown = yield* head(service.watch('a').pipe(Stream.filter((r) => !r.waiting)));
@@ -177,7 +177,7 @@ it.effect('a read after a failed refresh asks again, though the kept value is st
     Effect.gen(function* () {
       let calls = 0;
       const service = yield* make({
-        key: 'after-failure',
+        name: 'after-failure',
         staleTime: '1 hour',
         fetch: (_: string) =>
           Effect.suspend(() => (++calls === 2 ? Effect.fail('down') : Effect.succeed(calls))),
@@ -200,7 +200,7 @@ it.effect('a failure stays shown while the entry asks again, until an answer rep
       const gate = yield* Deferred.make<string>();
       let calls = 0;
       const service = yield* make({
-        key: 'asking-again',
+        name: 'asking-again',
         fetch: (_: string) =>
           Effect.suspend(() => (++calls === 1 ? Effect.fail('down') : Deferred.await(gate))),
       });

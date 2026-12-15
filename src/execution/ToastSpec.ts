@@ -7,17 +7,10 @@
 export interface ToastPresentation<A, P> {}
 
 /**
- * A run's toast: the app's presentation, and when to show it. The error text is not here: the
- * coordinator turns every failure into text with `describe`. Cancel and Hide are not either: a
- * running toast always offers Hide, and Cancel while the run can be cancelled.
+ * A run's toast: the app's presentation. The error text is not here: the renderer turns a failure
+ * into text. Cancel and Hide are not either: a live toast always offers Hide, and Cancel.
  */
-export type ToastSpec<A, P = never> = ToastPresentation<A, P> & {
-  /**
-   * `'away'`, the default: a toast only while the run's origin is not on screen. `'always'`: a
-   * toast from the start, for work whose origin does not show it.
-   */
-  readonly when?: 'away' | 'always';
-};
+export type ToastSpec<A, P = never> = ToastPresentation<A, P>;
 
-/** What any spec is assignable to; the manager carries specs without reading them. */
+/** What any spec is assignable to; the subscriber carries specs without reading them. */
 export type AnyToastSpec = ToastSpec<never, never>;

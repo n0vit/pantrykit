@@ -1,4 +1,3 @@
-export { type CallOf, type Implementation, makeTestApi, type TestApi } from './data/TestApi.ts';
 export {
   type AtomObserver,
   type AtomTestContext,
@@ -7,4 +6,4 @@ export {
   nextTick,
   successValue,
 } from './test/atom.ts';
-export { makeExecutionTest, type RecordedToast, settle } from './test/execution.ts';
+export { makeToastTest, type RecordedToast, settle } from './test/execution.ts';

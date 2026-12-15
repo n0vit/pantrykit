@@ -1,6 +1,6 @@
 import { it } from '@effect/vitest';
-import { Effect, Exit, Fiber, Layer, Metric, Option, Schema, Stream } from 'effect';
-import { AsyncResult, Reactivity } from 'effect/reactivity';
+import { Effect, Exit, Fiber, Metric, Option, Schema, Stream } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { expect } from 'vitest';
 import { QueryFocus } from './QueryFocus.ts';
@@ -55,27 +55,6 @@ const liveFibers = () => {
   return { metrics, live: () => live };
 };
 
-/** Counts the invalidation handlers registered and not yet removed. */
-const countingReactivity = () => {
-  let live = 0;
-  const layer = Layer.effect(Reactivity.Reactivity)(
-    Effect.map(Reactivity.make, (reactivity) => ({
-      ...reactivity,
-      registerUnsafe: (keys, handler) => {
-        live += 1;
-        const remove = reactivity.registerUnsafe(keys, handler);
-        let removed = false;
-        return () => {
-          if (!removed) live -= 1;
-          removed = true;
-          remove();
-        };
-      },
-    }))
-  );
-  return { layer, live: () => live };
-};
-
 interface Watcher {
   readonly key: Key;
   readonly seen: Array<AsyncResult.AsyncResult<number, never>>;
@@ -98,7 +77,6 @@ const isNonDecreasing = (versions: ReadonlyArray<number>) =>
 
 const run = (commands: ReadonlyArray<typeof Command.Type>) => {
   const fibers = liveFibers();
-  const registrations = countingReactivity();
   const focusHandlers = new Set<() => void>();
   return Effect.gen(function* () {
     const server: Record<Key, number> = { a: 1, b: 1 };
@@ -106,7 +84,7 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
     const inFlight: Record<Key, number> = { a: 0, b: 0 };
     let requests = 0;
     const service = yield* make({
-      key: 'fuzz',
+      name: 'fuzz',
       staleTime: '200 millis',
       gcTime: '1 second',
       fetch: (key: Key) =>
@@ -121,7 +99,7 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
     });
     yield* TestClock.adjust(QUIESCE);
     yield* settle;
-    const baseline = { fibers: fibers.live(), registrations: registrations.live() };
+    const baseline = { fibers: fibers.live() };
 
     const watchers: Array<Watcher> = [];
     const asked: Array<Asked> = [];
@@ -226,12 +204,9 @@ const run = (commands: ReadonlyArray<typeof Command.Type>) => {
     yield* TestClock.adjust(QUIESCE);
     yield* settle;
     expect(fibers.live(), 'nothing is left running once everyone has left').toBe(baseline.fibers);
-    expect(registrations.live(), 'no entry stays registered once it is collected').toBe(
-      baseline.registrations
-    );
+    expect(service.cells(), 'no entry outlives its gcTime once everyone has left').toEqual([]);
   }).pipe(
     Effect.scoped,
-    Effect.provide(registrations.layer),
     Effect.provideService(QueryFocus, {
       subscribe: (handler) => {
         focusHandlers.add(handler);

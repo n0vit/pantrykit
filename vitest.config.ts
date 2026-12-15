@@ -10,5 +10,12 @@ export default defineConfig({
     pool: 'threads',
     isolate: false,
     include: ['src/**/*.test.{ts,tsx}'],
+    exclude: [
+      // Checked by tsc only: these files hold types and declarations, nothing to run.
+      'src/**/*.types.test.ts',
+      // Places and Surfaces wait for their own rewrite; see tsconfig.json.
+      'src/place/**',
+      'src/execution/provider.test.tsx',
+    ],
   },
 });

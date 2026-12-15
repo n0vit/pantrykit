@@ -1,6 +1,6 @@
 import { it } from '@effect/vitest';
 import { Cause, Effect, Option } from 'effect';
-import { AsyncResult } from 'effect/reactivity';
+import type { AnyRun, AnyRunState } from '../data/Runs.ts';
 import { describe, expect } from 'vitest';
 import { ToastSink, type ToastStates, type ToastView } from './ExecutionToasts.ts';
 import type { AnyToastSpec } from './ToastSpec.ts';
@@ -33,18 +33,22 @@ const recorder = () => {
   return { calls, last, states };
 };
 
+const run = {
+  id: 1,
+  retryOf: Option.none(),
+  mutation: { group: 'todo', name: 'save' },
+} as unknown as AnyRun<unknown>;
+
 const viewOf = (
-  result: AsyncResult.AsyncResult<unknown, unknown>,
+  state: AnyRunState,
   actions: Array<string>,
   more: Partial<ToastView> = {}
 ): ToastView => ({
-  id: 'execution-1',
-  runId: 1,
-  execution: 'todo.save',
-  result,
-  progress: Option.none(),
+  id: 'run-1',
+  run,
+  state,
   spec: {} as AnyToastSpec,
-  cancel: Option.some(Effect.sync(() => (actions.push('cancel'), true))),
+  cancel: Option.some(Effect.sync(() => void actions.push('cancel'))),
   retry: Option.some(Effect.sync(() => actions.push('retry'))),
   hide: Effect.sync(() => void actions.push('hide')),
   close: Effect.sync(() => void actions.push('close')),
@@ -58,21 +62,24 @@ describe('ToastSink.fromStates', () => {
     return Effect.gen(function* () {
       const sink = yield* ToastSink;
 
-      yield* sink.show(viewOf(AsyncResult.initial(true), actions));
+      yield* sink.show(viewOf({ _tag: 'Running', progress: Option.none() }, actions));
       last.cancel?.();
       last.hide?.();
-      yield* sink.show(viewOf(AsyncResult.failure(Cause.fail('refused')), actions));
+      yield* sink.show(viewOf({ _tag: 'Failed', cause: Cause.fail('refused') }, actions));
       last.retry?.();
       yield* sink.show(
-        viewOf(AsyncResult.success(7), actions, { cancel: Option.none(), retry: Option.none() })
+        viewOf({ _tag: 'Succeeded', value: 7 }, actions, {
+          cancel: Option.none(),
+          retry: Option.none(),
+        })
       );
       last.close?.();
       yield* Effect.yieldNow;
 
       expect(calls).toEqual([
-        'pending execution-1 +cancel',
-        'failure execution-1 refused +retry',
-        'success execution-1 7',
+        'pending run-1 +cancel',
+        'failure run-1 refused +retry',
+        'success run-1 7',
       ]);
       expect(actions).toEqual(['cancel', 'hide', 'retry', 'close']);
     }).pipe(Effect.provide(ToastSink.fromStates(states)));
@@ -80,20 +87,20 @@ describe('ToastSink.fromStates', () => {
 
   // Guards against a toaster that fires its dismiss callback on a programmatic dismiss: that
   // dismiss is the coordinator's, and taking it for the user's close would forget the run.
-  it.effect("a dismiss after the coordinator's remove is not the user's close", () => {
+  it.effect("a dismiss after the subscriber's remove is not the user's close", () => {
     const { calls, last, states } = recorder();
     const actions: Array<string> = [];
     return Effect.gen(function* () {
       const sink = yield* ToastSink;
-      yield* sink.show(viewOf(AsyncResult.success(1), actions));
-      yield* sink.remove('execution-1');
+      yield* sink.show(viewOf({ _tag: 'Succeeded', value: 1 }, actions));
+      yield* sink.remove('run-1');
       last.close?.();
       yield* Effect.yieldNow;
       expect(actions).toEqual([]);
-      expect(calls).toEqual(['success execution-1 1', 'remove execution-1']);
+      expect(calls).toEqual(['success run-1 1', 'remove run-1']);
 
       // Shown again, its callbacks are live again.
-      yield* sink.show(viewOf(AsyncResult.success(1), actions));
+      yield* sink.show(viewOf({ _tag: 'Succeeded', value: 1 }, actions));
       last.close?.();
       yield* Effect.yieldNow;
       expect(actions).toEqual(['close']);

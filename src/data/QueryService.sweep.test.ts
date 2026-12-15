@@ -1,5 +1,5 @@
 import { Clock, Effect, References, Scope } from 'effect';
-import { AsyncResult, Reactivity } from 'effect/reactivity';
+import { AsyncResult } from 'effect/reactivity';
 import { expect, it } from 'vitest';
 import { make } from './QueryService.ts';
 
@@ -39,8 +39,7 @@ const sweepAtNextYield = () => {
 
 const build = (clock: Clock.Clock, fetch: (key: string) => Effect.Effect<number>) =>
   Effect.runSync(
-    make({ key: 'sweep', staleTime: '1 hour', gcTime: 0, fetch }).pipe(
-      Effect.provide(Reactivity.layer),
+    make({ name: 'sweep', staleTime: '1 hour', gcTime: 0, fetch }).pipe(
       Effect.provideService(Clock.Clock, clock),
       Scope.provide(Scope.makeUnsafe())
     )

@@ -1,9 +1,8 @@
 import { it } from '@effect/vitest';
 import { Deferred, Effect, Exit, Fiber, Option, Scheduler, Scope, Stream } from 'effect';
 import { constVoid } from 'effect/Function';
-import { Reactivity } from 'effect/reactivity';
 import { expect } from 'vitest';
-import { make, type QueryHandle } from './QueryService.ts';
+import { make, type Store } from './QueryService.ts';
 
 it.effect('set wins at every scheduler boundary during request start and completion', () =>
   Effect.gen(function* () {
@@ -13,7 +12,7 @@ it.effect('set wins at every scheduler boundary during request start and complet
           const gate = yield* Deferred.make<string>();
           const began = yield* Deferred.make<void>();
           const service = yield* make({
-            key: 'race',
+            name: 'race',
             staleTime: '1 hour',
             fetch: (_: string) =>
               Effect.andThen(Deferred.succeed(began, undefined), Deferred.await(gate)),
@@ -35,7 +34,6 @@ it.effect('set wins at every scheduler boundary during request start and complet
     }
   }).pipe(
     Effect.provideService(Scheduler.MaxOpsBeforeYield, 4),
-    Effect.provide(Reactivity.layer),
     Effect.scoped
   )
 );
@@ -46,7 +44,7 @@ it.effect('an invalidation with nobody watching drops the request in flight and 
     const began = yield* Deferred.make<void>();
     let calls = 0;
     const service = yield* make({
-      key: 'idle',
+      name: 'idle',
       fetch: (_: string) =>
         Effect.suspend(() =>
           ++calls === 1
@@ -63,13 +61,13 @@ it.effect('an invalidation with nobody watching drops the request in flight and 
     expect(calls).toBe(1);
     expect(yield* service.read('a')).toBe('new');
     expect(calls).toBe(2);
-  }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+  }).pipe(Effect.scoped)
 );
 
 it.effect('request context belongs to the service owner rather than the first reader', () =>
   Effect.gen(function* () {
     const service = yield* make({
-      key: 'context',
+      name: 'context',
       fetch: (_: string) => Scheduler.MaxOpsBeforeYield,
     }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 100));
     expect(
@@ -78,7 +76,7 @@ it.effect('request context belongs to the service owner rather than the first re
     expect(
       yield* service.refresh('a').pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, 8))
     ).toBe(100);
-  }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+  }).pipe(Effect.scoped)
 );
 
 it.effect('an interrupted refresh preserves invalidation at every start boundary', () =>
@@ -90,7 +88,7 @@ it.effect('an interrupted refresh preserves invalidation at every start boundary
           let calls = 0;
           let pending = false;
           const service = yield* make({
-            key: 'cancel-invalidate',
+            name: 'cancel-invalidate',
             staleTime: '1 hour',
             fetch: (_: string) =>
               Effect.suspend(() => {
@@ -112,7 +110,7 @@ it.effect('an interrupted refresh preserves invalidation at every start boundary
         }).pipe(Effect.provideService(Scheduler.MaxOpsBeforeYield, ops), Effect.scoped);
       }
     }
-  }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+  }).pipe(Effect.scoped)
 );
 
 it.effect('an interrupted refresh does not leave a forced fetch for the next reader', () =>
@@ -121,7 +119,7 @@ it.effect('an interrupted refresh does not leave a forced fetch for the next rea
       yield* Effect.gen(function* () {
         let calls = 0;
         const service = yield* make({
-          key: 'cancel-force',
+          name: 'cancel-force',
           staleTime: '1 hour',
           fetch: (_: string) => Effect.sync(() => ++calls),
         });
@@ -136,7 +134,6 @@ it.effect('an interrupted refresh does not leave a forced fetch for the next rea
     }
   }).pipe(
     Effect.provideService(Scheduler.MaxOpsBeforeYield, 4),
-    Effect.provide(Reactivity.layer),
     Effect.scoped
   )
 );
@@ -148,8 +145,8 @@ it.effect(
       let calls = 0;
       const interrupted: number[] = [];
       const readers: Array<Fiber.Fiber<unknown, unknown>> = [];
-      const service: QueryHandle<string, never, never> = yield* make({
-        key: 'reentry',
+      const service: Store<string, never, never> = yield* make({
+        name: 'reentry',
         fetch: (_: string) =>
           Effect.suspend(() => {
             const call = ++calls;
@@ -179,7 +176,7 @@ it.effect(
       expect(interrupted.toSorted()).toEqual(
         Array.from({ length: calls }, (_, index) => index + 1)
       );
-    }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+    }).pipe(Effect.scoped)
 );
 
 it.effect('an owner that closes in the middle of an invalidation asks for nothing more', () =>
@@ -188,7 +185,7 @@ it.effect('an owner that closes in the middle of an invalidation asks for nothin
     const calls: string[] = [];
     let closing = false;
     const service = yield* make({
-      key: 'closing',
+      name: 'closing',
       fetch: (id: string) => Effect.sync(() => calls.push(id)),
     }).pipe(Effect.provideService(Scope.Scope, owner));
     yield* service.observe('a', (result) => {
@@ -200,7 +197,7 @@ it.effect('an owner that closes in the middle of an invalidation asks for nothin
     // the invalidation reaches it.
     yield* Effect.exit(service.invalidateAll);
     expect(calls).toEqual(['a', 'b']);
-  }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+  }).pipe(Effect.scoped)
 );
 
 it.effect('a request whose run is replaced while it starts is interrupted, even at shutdown', () =>
@@ -210,7 +207,7 @@ it.effect('a request whose run is replaced while it starts is interrupted, even 
     const owner = yield* Scope.make();
     const service = yield* Scope.provide(
       make({
-        key: 'orphan',
+        name: 'orphan',
         // Completing the deferred resumes the writer below on this stack, before the entry has
         // recorded this request's fiber.
         fetch: (_: string) =>
@@ -239,14 +236,14 @@ it.effect('a request whose run is replaced while it starts is interrupted, even 
     for (let i = 0; i < 20; i++) yield* Effect.yieldNow;
     // The write dropped the run, so nobody can take its answer; it should not still be running.
     expect(interrupted).toBe(1);
-  }).pipe(Effect.provide(Reactivity.layer))
+  })
 );
 
 it.effect('a reader started during an invalidateAll pass never gets a pre-invalidation value', () =>
   Effect.gen(function* () {
     let calls = 0;
     const service = yield* make({
-      key: 'fan',
+      name: 'fan',
       staleTime: '1 hour',
       fetch: (key: string) => Effect.sync(() => `${key}:${++calls}`),
     });
@@ -260,14 +257,14 @@ it.effect('a reader started during an invalidateAll pass never gets a pre-invali
     const seen = yield* Fiber.join(sibling!);
     // `b` was invalidated by the same call that made `a` wait.
     expect(seen).not.toBe('b:2');
-  }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+  }).pipe(Effect.scoped)
 );
 
 it.effect('a write made during an invalidateAll pass is kept and asks for nothing', () =>
   Effect.gen(function* () {
     const asked: Array<string> = [];
     const service = yield* make({
-      key: 'fan-write',
+      name: 'fan-write',
       staleTime: '1 hour',
       fetch: (key: string) =>
         Effect.sync(() => {
@@ -290,5 +287,5 @@ it.effect('a write made during an invalidateAll pass is kept and asks for nothin
     // The write came after the invalidation, so it is the newest thing `b` knows.
     expect(yield* service.read('b')).toBe('saved');
     expect(asked).toEqual(['a']);
-  }).pipe(Effect.provide(Reactivity.layer), Effect.scoped)
+  }).pipe(Effect.scoped)
 );

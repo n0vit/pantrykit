@@ -1,6 +1,8 @@
 # Opening a place without surfaces
 
-Status: proposal (2026-12-08). It answers the open question in `surfaces-optional.md`, which is the last part of its step 5.
+Status: superseded by `places.md` (2026-12-15). Kept for history.
+
+Earlier status: proposal (2026-12-08). It answers the open question in `surfaces-optional.md`, which is the last part of its step 5.
 
 ## Problem
 

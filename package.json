@@ -2,7 +2,7 @@
   "name": "@pantrykit/core",
   "version": "0.0.0",
   "private": true,
-  "description": "Effect-first query service, execution manager and place model for React apps",
+  "description": "Effect-first data layer (cached queries, live streams, tracked mutations) for React apps",
   "type": "module",
   "license": "MIT",
   "sideEffects": false,
@@ -22,10 +22,6 @@
     "./react": {
       "types": "./dist/react.d.ts",
       "import": "./dist/react.js"
-    },
-    "./surfaces": {
-      "types": "./dist/surfaces.d.ts",
-      "import": "./dist/surfaces.js"
     },
     "./toast": {
       "types": "./dist/execution/ToastSpec.d.ts",
