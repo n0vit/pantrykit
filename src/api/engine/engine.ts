@@ -1,0 +1,611 @@
+/**
+ * The cache. An entry is one operation at one key. Three rules decide everything:
+ *
+ * 1. An answer is accepted only if nothing touched its entry after it was asked for (`asOf`), and
+ *    never while an optimistic write is running over the entry.
+ * 2. An entry remembers which version (`epoch`) of every entry it was made from. When one of those
+ *    changes or goes stale, so does it.
+ * 3. A pass marks everything it reaches before anything asks again or any listener hears of it.
+ *
+ * Every transition is synchronous and runs inside `batch`; Effects only carry the requests.
+ */
+import {
+  Clock, Context, Deferred, Effect, Equal, Exit, Fiber, FiberSet, Option, type Scope, Stream,
+} from 'effect';
+import { AsyncResult } from 'effect/reactivity';
+import { Batcher } from './batch.ts';
+import {
+  activeClosing, capReaders, type Done, EMPTY_ARRAY, EMPTY_MAP, Entry, type Flight, isMadeFrom,
+  type Listener, madeFrom, mergeReads, type Result, settleFlight, SUPERSEDED, waitsFor, type Write,
+} from './entry.ts';
+import {
+  type Address, type AnyOp, type Edit, type EngineEvent, type Hooks, makeSpanCache, type Plugin,
+  type SeedWrite, type SourceOp,
+} from './model.ts';
+import { PluginRegistry } from './plugins.ts';
+import { CacheIndex } from './store.ts';
+import { Sweeper } from './sweep.ts';
+
+export { Entry, type Result, type Write } from './entry.ts';
+
+/** The request whose function is running in this fiber, so what it reads becomes what it was made from. */
+const Reading = Context.Reference<Flight | undefined>('@pantrykit/core/api/Reading', {
+  defaultValue: () => undefined,
+});
+
+export interface Engine {
+  readonly read: (op: SourceOp, key: unknown) => Effect.Effect<any, any>;
+  readonly readIn: (op: SourceOp, key: unknown, context: Context.Context<never>, again: boolean) => Effect.Effect<any, any>;
+  readonly refresh: (op: SourceOp, key: unknown) => Effect.Effect<any, any>;
+  readonly peek: (op: SourceOp, key: unknown) => Option.Option<any>;
+  readonly set: (op: SourceOp, key: unknown, value: unknown) => void;
+  readonly update: (op: SourceOp, key: unknown, f: (value: any) => unknown) => void;
+  readonly subscribe: (op: SourceOp, key: unknown, listener: Listener) => { readonly result: Result; readonly leave: () => void };
+  readonly invalidate: (targets: ReadonlyArray<Address>) => ReadonlyArray<Entry>;
+  readonly settled: (entries: ReadonlyArray<Entry>, within: ReadonlyArray<Write>) => Effect.Effect<void>;
+  readonly beginWrite: (edits: ReadonlyArray<Edit>) => Write;
+  readonly sendWrite: (write: Write) => void;
+  readonly endWrite: (
+    write: Write,
+    outcome: { readonly landed: boolean; readonly seeds: ReadonlyArray<SeedWrite>; readonly targets: ReadonlyArray<Address> }
+  ) => ReadonlyArray<Entry>;
+  readonly hooksOf: (op: AnyOp) => ReadonlyArray<Hooks<any>>;
+  readonly mutationHooksOf: (op: AnyOp) => ReadonlyArray<Hooks<any>>;
+  readonly isOpen: () => boolean;
+  readonly entries: () => ReadonlyArray<Entry>;
+  readonly onClose: (f: () => void) => () => void;
+  readonly fork: <A, E>(effect: Effect.Effect<A, E, any>, caller?: Context.Context<never>) => Fiber.Fiber<A, E>;
+  readonly label: string;
+}
+
+export interface EngineOptions {
+  readonly label: string;
+  readonly plugins: ReadonlyArray<Plugin<any, any, any>> | undefined;
+  readonly canRevoke?: (target: Address) => boolean;
+  readonly functionOf: <F>(op: { readonly id: number }, declared: F) => F;
+  readonly provide: (context: Context.Context<never>, engine: Engine) => Context.Context<never>;
+}
+
+export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const now = () => clock.currentTimeMillisUnsafe();
+    const services = yield* Effect.context<never>();
+    const fibers = yield* FiberSet.make<any, any>();
+    const run = yield* FiberSet.runtime(fibers)<any>();
+    const fork: Engine['fork'] = (effect, caller = Context.empty()) =>
+      run(Effect.provideContext(effect, Context.merge(caller, context)));
+
+    const index = new CacheIndex();
+    const closers = new Set<() => void>();
+    const flights = new Set<Flight>();
+    const sent = new Set<Write>();
+    const spanOf = makeSpanCache(options.label);
+    const canRevoke = options.canRevoke ?? (() => options.plugins !== undefined);
+    let staling: Set<Entry> | undefined;
+    let open = true;
+    let moment = 0;
+
+    const batcher = new Batcher({
+      isOpen: () => open,
+      now,
+      onAsk: (entry) => ask(entry),
+      onError: (error) => fork(Effect.logError('A listener or plugin threw', error)),
+    });
+    const { batch, defer, guard } = batcher;
+
+    const oldestInFlight = (): number => {
+      let oldest = Infinity;
+      for (const flight of flights) if (flight.asked < oldest) oldest = flight.asked;
+      for (const write of sent) if (write.sent !== undefined && write.sent < oldest) oldest = write.sent;
+      return oldest;
+    };
+    const arrived = <A>(from: Set<A>, what: A) => {
+      from.delete(what);
+      if (flights.size + sent.size === 0) index.clearRecent();
+      else if (index.hasRecent()) index.pruneRecent(oldestInFlight());
+    };
+    const onEditError = (error: unknown, entry: Entry) =>
+      fork(Effect.logError(`An optimistic edit of ${entry.op.label} threw`, error));
+    const emit = (event: EngineEvent) => plugins.emit(event, defer);
+
+    // ---- entries & dependency graph ------------------------------------------------------------
+
+    const entryAt = (op: SourceOp, key: unknown): Entry =>
+      index.getOrCreate(op, key, now, (entry) => {
+        for (const hooks of plugins.hooks(op).created) guard(() => hooks.created!(entry));
+        sweeper.track(entry);
+      });
+    const refold = (entry: Entry) => {
+      batcher.markChanged(entry);
+      if (entry.refoldShown(onEditError)) expireReaders(entry);
+    };
+    const write = (entry: Entry, value: unknown, asOf: number) => {
+      const changedShown = entry.commit(value, asOf, now(), onEditError);
+      batcher.markChanged(entry);
+      if (changedShown) expireReaders(entry);
+    };
+    const unlink = (source: Entry, reader: Entry) => {
+      if (reader.reads.has(source) || reader.flight?.reads.has(source)) return;
+      source.readers.delete(reader);
+      sweeper.track(source);
+    };
+    const link = (entry: Entry, reads: ReadonlyMap<Entry, number>) => {
+      const previous = entry.reads;
+      entry.reads = reads;
+      if (previous.size > 0) for (const source of previous.keys()) unlink(source, entry);
+    };
+    const supersede = (entry: Entry) => {
+      const flight = entry.flight;
+      if (flight === undefined) return;
+      entry.flight = undefined;
+      arrived(flights, flight);
+      if (entry.op.kind === 'live' && flight.fiber !== undefined) (entry.closing ??= []).push(flight.fiber);
+      if (flight.reads.size > 0) for (const source of flight.reads.keys()) unlink(source, entry);
+      batcher.markChanged(entry);
+      defer(() => {
+        settleFlight(flight, Exit.succeed(SUPERSEDED));
+        flight.fiber?.interruptUnsafe();
+      });
+    };
+    const expire = (entry: Entry, reached: Set<Entry> = new Set()) => {
+      if (reached.has(entry)) return reached;
+      reached.add(entry);
+      staling?.add(entry);
+      entry.asOf = entry.learned = entry.expired = ++moment;
+      entry.epoch++;
+      entry.freshUntil = -Infinity;
+      supersede(entry);
+      if (entry.op.kind === 'seeded') {
+        entry.base = Option.none();
+        entry.edits = [];
+        entry.shown = Option.none();
+      }
+      batcher.markChanged(entry);
+      batcher.ask(entry);
+      expireReaders(entry, reached);
+      return reached;
+    };
+    const expireReaders = (entry: Entry, reached: Set<Entry> = new Set()) => {
+      if (entry.readers.size === 0) return;
+      const readers = entry.readers.size === 1 ? entry.readers : Array.from(entry.readers);
+      for (const reader of readers) {
+        const flightEpoch = reader.flight?.reads.get(entry);
+        if (flightEpoch !== undefined && flightEpoch !== entry.epoch) {
+          expire(reader, reached);
+          continue;
+        }
+        const readEpoch = reader.reads.get(entry);
+        if (readEpoch !== undefined && readEpoch !== entry.epoch && !reached.has(reader)) {
+          if (reader.flight === undefined) expire(reader, reached);
+          else {
+            reached.add(reader);
+            staling?.add(reader);
+            reader.epoch++;
+            reader.freshUntil = -Infinity;
+            expireReaders(reader, reached);
+          }
+        }
+      }
+    };
+
+    // ---- requests ------------------------------------------------------------------------------
+
+    const ask = (entry: Entry): Flight => {
+      const { op, key } = entry;
+      const flight: Flight = {
+        asked: ++moment, done: Deferred.makeUnsafe(), reads: new Map(), waitsFor: new Set(), entry, waiters: 0,
+      };
+      entry.flight = flight;
+      if (op.kind !== 'live') flights.add(flight);
+      batcher.markChanged(entry);
+      emit({ _tag: 'Asked', entry });
+      const fetch = Effect.suspend(() => {
+        const call = options.functionOf(op, op.fetch);
+        if (op.kind === 'live') {
+          return Stream.runForEach(call(key) as Stream.Stream<unknown, unknown>, (value) =>
+            Effect.sync(() =>
+              batch(() => {
+                if (entry.flight !== flight) return;
+                write(entry, value, flight.asked);
+                if (entry.listeners.size > 0) {
+                  entry.forceNotify = true;
+                  batcher.markChanged(entry);
+                }
+              })
+            )
+          );
+        }
+        return op.refetch !== undefined && call === op.fetch && Option.isSome(entry.base)
+          ? op.refetch(entry.base.value, key)
+          : (call(key) as Effect.Effect<unknown, unknown>);
+      });
+      let work: Effect.Effect<unknown, unknown, any> = fetch;
+      if (op.kind === 'live') {
+        const prev = activeClosing(entry)?.slice();
+        if (prev !== undefined) {
+          work = Effect.andThen(
+            Effect.andThen(Effect.forEach(prev, Fiber.await, { discard: true }), Effect.sync(() => void activeClosing(entry))),
+            fetch
+          );
+        }
+      } else if (op.kind === 'query') {
+        const qHooks = plugins.hooks(op).query;
+        if (qHooks.length > 0) {
+          work = Effect.suspend(() =>
+            qHooks.reduceRight<Effect.Effect<unknown, unknown, any>>(
+              (inner, hooks) => hooks.query!({ op, key }, inner),
+              fetch as Effect.Effect<unknown, unknown>
+            )
+          );
+        }
+      }
+      const [spanName, spanOpts] = spanOf(op);
+      const fiber = fork(
+        work.pipe(
+          Effect.provideService(Reading, op.kind === 'live' ? undefined : flight),
+          Effect.withSpan(spanName, spanOpts),
+          Effect.onExit((exit) => Effect.sync(() => batch(() => finish(flight, exit)))),
+          Effect.exit
+        )
+      );
+      flight.fiber = fiber;
+      if (entry.flight !== flight && fiber.pollUnsafe() === undefined) fiber.interruptUnsafe();
+      return flight;
+    };
+
+    const finish = (flight: Flight, given: Exit.Exit<unknown, unknown>) => {
+      const { entry } = flight;
+      if (entry.flight !== flight) return;
+      let exit = given;
+      let outdated = false;
+      for (const [source, epoch] of flight.reads) {
+        if (source.epoch !== epoch) {
+          outdated = true;
+          break;
+        }
+      }
+      const accepted = Exit.isSuccess(exit) && !outdated && !entry.writing && flight.asked > entry.asOf;
+      let seeds: ReadonlyArray<SeedWrite> = EMPTY_ARRAY;
+      if (accepted && entry.op.seeds !== undefined && entry.op.kind !== 'live') {
+        try {
+          seeds = entry.op.seeds((exit as Exit.Success<unknown>).value, entry.key);
+        } catch (error) {
+          exit = Exit.die(error);
+        }
+      }
+      entry.flight = undefined;
+      if (entry.closing !== undefined) activeClosing(entry);
+      entry.idleSince = now();
+      batcher.markChanged(entry);
+      if (entry.op.kind === 'live') {
+        if (Exit.isFailure(exit)) entry.failure = Option.some(exit.cause);
+      } else if (Exit.isFailure(exit)) {
+        entry.failure = Option.some(exit.cause);
+        entry.freshUntil = -Infinity;
+        if (flight.reads.size > 0) link(entry, mergeReads(entry.reads, flight.reads));
+        capReaders(entry);
+      } else if (accepted) {
+        write(entry, exit.value, flight.asked);
+        link(entry, flight.reads);
+        for (const source of flight.reads.keys()) if (source.freshUntil < entry.freshUntil) entry.freshUntil = source.freshUntil;
+        capReaders(entry);
+        for (const { op, key, value } of seeds) {
+          const target = entryAt(op, key);
+          if (!target.writing && flight.asked > target.asOf) fill(target, value, flight.asked);
+        }
+      } else {
+        for (const source of flight.reads.keys()) unlink(source, entry);
+        entry.freshUntil = -Infinity;
+        batcher.ask(entry);
+      }
+      arrived(flights, flight);
+      emit({ _tag: 'Answered', entry, exit, accepted });
+      const answer = Exit.succeed<Done>({ _tag: 'Answer', exit, epoch: entry.epoch, accepted });
+      defer(() => settleFlight(flight, answer));
+      sweeper.track(entry);
+    };
+
+    const fill = (entry: Entry, value: unknown, asOf: number) => {
+      if (entry.flight !== undefined && entry.flight.asked < asOf) supersede(entry);
+      write(entry, value, asOf);
+      link(entry, EMPTY_MAP);
+      emit({ _tag: 'Written', entry });
+    };
+    const abandon = (entry: Entry) => {
+      const unwanted = () => entry.flight !== undefined && entry.flight.waiters === 0 && !entry.watched;
+      if (!open || !unwanted()) return;
+      fork(
+        Effect.andThen(Effect.yieldNow, Effect.sync(() => batch(() => {
+          if (!unwanted()) return;
+          supersede(entry);
+          sweeper.track(entry);
+        })))
+      );
+    };
+    const join = (flight: Flight, reader: Flight | undefined) =>
+      Effect.acquireUseRelease(
+        Effect.sync(() => {
+          flight.waiters++;
+          reader?.waitsFor.add(flight);
+        }),
+        () => Deferred.await(flight.done),
+        () => Effect.sync(() => {
+          flight.waiters--;
+          reader?.waitsFor.delete(flight);
+          abandon(flight.entry);
+        })
+      );
+    const cycle = (reader: Entry, op: SourceOp) =>
+      Effect.die(new Error(`Query cycle: ${reader.op.label} and ${op.label} are made from each other`));
+    const handleDone = (
+      op: SourceOp, key: unknown, ctx: Context.Context<never>, again: boolean,
+      entry: Entry, reader: Flight | undefined, done: Done
+    ): Effect.Effect<unknown, unknown> => {
+      if (done._tag === 'Superseded') return readIn(op, key, ctx, false);
+      if (Exit.isSuccess(done.exit) && !done.accepted && !(again && reader === undefined)) return readIn(op, key, ctx, false);
+      if (reader !== undefined && isMadeFrom(entry, reader.entry)) return cycle(reader.entry, op);
+      madeFrom(reader, entry, done.epoch);
+      return done.exit;
+    };
+    const readIn = (op: SourceOp, key: unknown, ctx: Context.Context<never>, again: boolean): Effect.Effect<unknown, unknown> => {
+      if (!open) return Effect.interrupt;
+      const entry = entryAt(op, key);
+      const within = Context.get(ctx, Reading);
+      const reader = within?.entry.flight === within ? within : undefined;
+      if (again && reader !== undefined && entry.flight && waitsFor(entry.flight, reader)) return cycle(reader.entry, op);
+      if (!again && Option.isSome(entry.shown)) {
+        const t = now();
+        if (entry.freshAt(t) || entry.writing) {
+          entry.idleSince = t;
+          if (reader !== undefined && isMadeFrom(entry, reader.entry)) return cycle(reader.entry, op);
+          madeFrom(reader, entry, entry.epoch);
+          return Effect.succeed(entry.shown.value);
+        }
+      }
+      const flight = batch(() => {
+        if (again) supersede(entry);
+        return entry.flight ?? ask(entry);
+      });
+      if (reader !== undefined && waitsFor(flight, reader)) return cycle(reader.entry, op);
+      if (flight.settled !== undefined) {
+        return Exit.isSuccess(flight.settled) ? handleDone(op, key, ctx, again, entry, reader, flight.settled.value) : flight.settled;
+      }
+      return Effect.flatMap(join(flight, reader), (done) => handleDone(op, key, ctx, again, entry, reader, done));
+    };
+    const refresh = (op: SourceOp, key: unknown) =>
+      op.kind === 'live'
+        ? Effect.sync(() => {
+            if (!open) return;
+            batch(() => {
+              const entry = entryAt(op, key);
+              if (!entry.watched) return;
+              supersede(entry);
+              ask(entry);
+            });
+          })
+        : Effect.contextWith((ctx: Context.Context<never>) => readIn(op, key, ctx, true));
+
+    // ---- the engine ----------------------------------------------------------------------------
+
+    const put = (entry: Entry, value: unknown) =>
+      batch(() => {
+        supersede(entry);
+        write(entry, value, ++moment);
+        link(entry, EMPTY_MAP);
+        emit({ _tag: 'Written', entry });
+        sweeper.track(entry);
+      });
+    const invalidate = (targets: ReadonlyArray<Address>, keep?: ReadonlySet<Entry>) => {
+      if (!open || targets.length === 0) return EMPTY_ARRAY;
+      return batch(() => {
+        const reached = new Set<Entry>();
+        for (const target of targets) {
+          index.forEachReached(target, (entry) => {
+            if (keep === undefined || !keep.has(entry)) expire(entry, reached);
+          });
+        }
+        if (index.hasRecent()) index.pruneRecent(oldestInFlight());
+        const activeCount = flights.size + sent.size;
+        const at = ++moment;
+        for (const target of targets) {
+          index.remember(target, at, activeCount);
+          if (canRevoke(target)) index.revoke(target);
+        }
+        const entries = Array.from(reached);
+        emit({ _tag: 'Invalidated', targets, entries });
+        return entries;
+      });
+    };
+
+    const sweeper = new Sweeper({
+      clock,
+      now,
+      isOpen: () => open,
+      fork: (effect) => void fork(effect),
+      onDrop: (entry) =>
+        batch(() => {
+          sweeper.untrack(entry);
+          index.remember({ id: entry.op.id, label: entry.op.label, key: Option.some(entry.key) }, entry.asOf, flights.size + sent.size);
+          index.remove(entry);
+          link(entry, EMPTY_MAP);
+          emit({ _tag: 'Swept', entry });
+        }),
+    });
+
+    const engine: Engine = {
+      label: options.label,
+      read: (op, key) => Effect.contextWith((ctx: Context.Context<never>) => readIn(op, key, ctx, false)),
+      readIn,
+      refresh,
+      peek: (op, key) => index.find(op, key)?.shown ?? Option.none(),
+      set: (op, key, value) => {
+        if (!open) return;
+        const entry = entryAt(op, key);
+        if (entry.writing && op.kind === 'query') entry.asOf = entry.learned = ++moment;
+        else put(entry, value);
+      },
+      update: (op, key, f) => {
+        if (!open) return;
+        const entry = index.find(op, key);
+        if (entry !== undefined && Option.isSome(entry.base)) put(entry, f(entry.base.value));
+      },
+      subscribe: (op, key, listener) => {
+        if (!open) return { result: AsyncResult.initial(), leave: () => {} };
+        const entry = entryAt(op, key);
+        const wasUnwatched = !entry.watched;
+        const mine: Listener = (result) => listener(result);
+        batch(() => {
+          entry.listeners.add(mine);
+          if (entry.listeners.size > 1) return;
+          sweeper.untrack(entry);
+          const watchedHooks = plugins.hooks(op).watched;
+          if (watchedHooks.length > 0) {
+            entry.watching = watchedHooks.map((hooks) => fork(Effect.suspend(() => hooks.watched!(entry))));
+          }
+          if (!entry.flight && !entry.writing && !entry.freshAt(now())) batcher.ask(entry);
+        });
+        const result = entry.result;
+        if (wasUnwatched) entry.heard = result;
+        return {
+          result,
+          leave: () =>
+            batch(() => {
+              if (!entry.listeners.delete(mine) || entry.watched) return;
+              if (entry.watching.length > 0) {
+                for (const fiber of entry.watching) fiber.interruptUnsafe();
+                entry.watching = EMPTY_ARRAY;
+              }
+              entry.idleSince = now();
+              abandon(entry);
+              sweeper.track(entry);
+            }),
+        };
+      },
+      invalidate,
+      settled: (entries, within) => batcher.waitSettled(entries, within),
+      beginWrite: (edits) => {
+        const write: Write = { state: 'running', entries: undefined, sent: undefined };
+        if (edits.length === 0) return write;
+        batch(() => {
+          for (const { op, key, change } of edits) {
+            index.forEachReached({ id: op.id, label: op.label, key }, (entry) => {
+              if (Option.isNone(entry.shown)) return;
+              entry.asOf = ++moment;
+              entry.edits.push({ write, change });
+              (write.entries ??= new Set()).add(entry);
+              refold(entry);
+              emit({ _tag: 'Written', entry });
+            });
+          }
+        });
+        return write;
+      },
+      sendWrite: (write) => {
+        if (write.entries !== undefined) for (const entry of write.entries) entry.learned = ++moment;
+        write.sent = ++moment;
+        sent.add(write);
+      },
+      endWrite: (write_, { landed, seeds, targets }) =>
+        batch(() => {
+          write_.state = landed ? 'landed' : 'failed';
+          if (!open) {
+            arrived(sent, write_);
+            return EMPTY_ARRAY;
+          }
+          const at = ++moment;
+          if (!landed && write_.entries !== undefined) {
+            for (const entry of write_.entries) entry.edits = entry.edits.filter((edit) => edit.write !== write_);
+          }
+          const stale = new Set<Entry>();
+          staling = stale;
+          try {
+            let filled: Set<Entry> | undefined;
+            if (landed && seeds.length > 0) {
+              for (const seed of seeds) {
+                const entry = entryAt(seed.op, seed.key);
+                const overlapped =
+                  entry.learned > (write_.sent ?? 0) ||
+                  entry.edits.some(({ write }) => write !== write_ && write.sent !== undefined);
+                if (entry.op.kind === 'seeded' && entry.expired > (write_.sent ?? 0)) continue;
+                if (overlapped && entry.op.kind !== 'seeded') expire(entry);
+                else if (!overlapped || write_.entries === undefined || !write_.entries.has(entry)) {
+                  fill(entry, seed.value, at);
+                  if (entry.op.kind === 'seeded') (filled ??= new Set()).add(entry);
+                }
+              }
+            }
+            if (write_.entries !== undefined) {
+              for (const entry of write_.entries) {
+                const beforeBase = entry.base;
+                if (!entry.writing && entry.op.kind === 'seeded') {
+                  entry.base = entry.applyEdits(onEditError);
+                  entry.edits = [];
+                }
+                refold(entry);
+                if (entry.base !== beforeBase && Option.isSome(entry.base) && !Equal.equals(beforeBase, entry.base)) {
+                  emit({ _tag: 'Written', entry });
+                }
+                if (!entry.writing && entry.op.kind !== 'seeded' && entry.asOf < at) expire(entry);
+                sweeper.track(entry);
+              }
+            }
+            invalidate(targets, filled);
+            return stale.size === 0 ? EMPTY_ARRAY : Array.from(stale);
+          } finally {
+            staling = undefined;
+            arrived(sent, write_);
+          }
+        }),
+      hooksOf: (op) => plugins.hooks(op).all,
+      mutationHooksOf: (op) => plugins.hooks(op).mutation,
+      isOpen: () => open,
+      onClose: (f) => {
+        if (open) closers.add(f);
+        else f();
+        return () => void closers.delete(f);
+      },
+      entries: () => index.entries(),
+      fork,
+    };
+
+    const context = Context.add(options.provide(services, engine), Reading, undefined) as Context.Context<any>;
+    const plugins = new PluginRegistry({
+      plugins: options.plugins,
+      services,
+      index,
+      isOpen: () => open,
+      batch,
+      invalidate: (targets) => void engine.invalidate(targets),
+      refresh: (entry) => Effect.ignore(refresh(entry.op, entry.key)),
+      askEntry: (entry) => batcher.ask(entry),
+      onRestore: refold,
+      fork: (effect) => void fork(effect),
+      onClose: (f) => void engine.onClose(f),
+      guard,
+    });
+
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        batch(() => {
+          open = false;
+          for (const entry of index.entries()) {
+            const { flight } = entry;
+            entry.flight = undefined;
+            entry.closing = undefined;
+            entry.base = entry.shown = entry.failure = Option.none();
+            batcher.markChanged(entry);
+            if (flight) defer(() => void settleFlight(flight, Exit.interrupt()));
+          }
+          index.clear();
+          sweeper.clear();
+          flights.clear();
+          sent.clear();
+        });
+        const toClose = Array.from(closers);
+        closers.clear();
+        for (const f of toClose) guard(f);
+      })
+    );
+    return engine;
+  });

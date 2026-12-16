@@ -15,6 +15,18 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./api": {
+      "types": "./dist/api/index.d.ts",
+      "import": "./dist/api/index.js"
+    },
+    "./api/plugins": {
+      "types": "./dist/api/plugins/index.d.ts",
+      "import": "./dist/api/plugins/index.js"
+    },
+    "./api/react": {
+      "types": "./dist/api/react.d.ts",
+      "import": "./dist/api/react.js"
+    },
     "./react": {
       "types": "./dist/react.d.ts",
       "import": "./dist/react.js"
