@@ -106,6 +106,8 @@ render(
 | A value the write's answer already has | `seeds` |
 | The same thing around many operations | a plugin |
 
+`Data.live` is intentionally not `queryStream`: unlike `Data.mutationStream` (which shares `mutation`'s contract), a live subscription has no `.read()`, `staleTime`, tags or invalidation — it pushes events while watched and uses `.reopen()` to reconnect.
+
 ## A plugin
 
 ```ts
