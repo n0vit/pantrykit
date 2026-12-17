@@ -74,6 +74,15 @@ export const addServings = Data.mutation('addServings', {
 });
 ```
 
+## Serial lanes (queues)
+
+Every mutation call creates its own `Run`. By default calls run concurrently, or you can route them through a strict FIFO lane with `serial`:
+
+- **Value key (`string | number | tuple`)**: creates a private queue scoped to that single mutation (for example `serial: () => 'import'` or `(t) => t.id`).
+- **Tag key (`Todo.at(id)` or bare `Api.tag`)**: creates a shared queue across every mutation returning that tag, so `saveTodo` and `toggleTodo` for todo #7 serialize while todo #9 runs in parallel.
+
+Queued runs apply their optimistic edits immediately, wait until the preceding write finishes settling `seeds` and `invalidates`, automatically bypass deadlock on nested writes inside the same fiber, and roll back only the failed write's own edit if an attempt fails. Default and per-call `meta` on mutations is consumed by [Plugins](/data/docs/plugins/#run-metadata).
+
 ## Keeping declarations honest
 
 In your test suite, assert `Api.drift(Data, modules)` returns `[]`. It catches:

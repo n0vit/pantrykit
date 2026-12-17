@@ -13,6 +13,7 @@ const declarations: ReadonlyArray<Group> = [
         name: 'Api.service',
         sig: "class Data extends Api.service<Data, R>()('Name', {\n  staleTime, gcTime, meta?, plugins?\n}) {}",
         text: 'Creates the typed service owning one cache, run journal and service policy. Any Effect requirement in R (such as your API client or PersistStore) flows into Data.layer.',
+        link: { label: 'How plugins read meta →', href: '/data/plugins/#run-meta' },
         example: `export class Data extends Api.service<Data, TodosClient>()('Todos', {
   staleTime: '30 seconds',
   gcTime: '5 minutes',
@@ -106,6 +107,7 @@ yield* todoEvents.reopen()`,
         name: 'Data.mutation',
         sig: 'Data.mutation(label, {\n  run, invalidates, optimistic?, seeds?, serial?, awaitRefetch?, meta?, use?\n})',
         text: 'A write returning an Effect. invalidates is required on every write (return [] when nothing changed) and receives both input and Option<answer> so failures can still invalidate.',
+        link: { label: 'How plugins read meta →', href: '/data/plugins/#run-meta' },
         example: `export const saveTodo = Data.mutation('saveTodo', {
   run: (t: TodoRow) => http.todos.save({ params: { id: t.id }, payload: t }),
   serial: (t) => Todo.at(t.id),
@@ -270,6 +272,7 @@ yield* Data.invalidate([TodoList], { awaitRefetch: true })`,
         name: 'call / start / active',
         sig: 'saveTodo(input): Effect<A, E, S>\nsaveTodo.start(input, meta?): Effect<Run<I, A, E, P, Meta>, never, S>\nsaveTodo.active: Effect<Subscribable<ReadonlyArray<Run>>, never, S>',
         text: 'Calling saveTodo(input) runs inside the caller’s fiber and cancels with it; saveTodo.start(input, meta?) detaches onto the service so the write survives unmount and returns a Run handle. saveTodo.active observes every queued or running call of this mutation.',
+        link: { label: 'How plugins read meta →', href: '/data/plugins/#run-meta' },
         example: `// Runs in the caller's fiber (interrupts if caller cancels):
 const saved = yield* saveTodo(nextTodo)
 
@@ -308,6 +311,7 @@ const hooks: ReadonlyArray<Group> = [
         name: 'useMutation',
         sig: 'useMutation(op, { cancelOnUnmount?, showsRun? }?): {\n  start: (input, meta?) => Promise<Exit<A, E | RE>>\n  run?: Run; state?: RunState; pending: boolean\n}',
         text: 'Starts runs that outlive component unmount by default (set cancelOnUnmount: true for dialogs/searches); start never rejects and resolves with Effect Exit. Setting showsRun: true tells Plugins.notices that UI renders status inline and promotes it to a toast if unmounted mid-flight.',
+        link: { label: 'How Plugins.notices reads meta →', href: '/data/plugins/#run-meta' },
         example: `function SaveButton({ todo }: { todo: TodoRow }) {
   const save = useMutation(saveTodo, { showsRun: true })
   const run = useEffectRunner()

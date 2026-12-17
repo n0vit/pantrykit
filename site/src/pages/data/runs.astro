@@ -33,6 +33,7 @@ console.log(\`\${run.mutation.label} (#\${run.id}, chain #\${chainId})\`)`,
         name: 'input / meta',
         sig: 'run.input: I\nrun.meta: Meta',
         text: 'The input passed to the mutation and the merged metadata object (service defaults + declaration meta + per-start overrides) read by UI and plugins.',
+        link: { label: 'How plugins read run.meta →', href: '/data/plugins/#run-meta' },
         example: `const run = yield* saveTodo.start(todo, {
   toast: { doing: 'Saving todo…', done: 'Saved' },
 })
@@ -162,7 +163,21 @@ runs.dismiss(run)`,
       <div class="section-head">
         <span class="eyebrow">Ordering</span>
         <h2>Keep writes on the same row in order.</h2>
-        <p>Return any typed value or <code>Api.tag</code> from <code>serial</code>. Calls with equal lane values serialize; different lanes run concurrently.</p>
+        <p>Every call creates its own run — Pantry Data never drops clicks behind the scenes. Instead, <code>serial</code> picks which FIFO queue each run joins.</p>
+      </div>
+      <div class="grid three" style="margin-bottom:24px">
+        <article class="card">
+          <h3>No <code>serial</code> (default)</h3>
+          <p><strong>Concurrent.</strong> Every call starts immediately with no queue — best for independent fire-and-forget writes.</p>
+        </article>
+        <article class="card">
+          <h3>Value key (<code>string | number | tuple</code>)</h3>
+          <p><strong>Private FIFO queue</strong> scoped to that one mutation. Use <code>() =&gt; 'import'</code> for one-at-a-time, or <code>(t) =&gt; t.id</code> to order repeats of the same mutation without blocking others.</p>
+        </article>
+        <article class="card sage">
+          <h3>Tag key (<code>Todo.at(id)</code> or <code>Api.tag</code>)</h3>
+          <p><strong>Shared FIFO queue</strong> across every mutation returning that tag. <code>saveTodo</code>, <code>toggleTodo</code> and <code>deleteTodo</code> on todo #7 line up in one queue while todo #9 runs in parallel.</p>
+        </article>
       </div>
       <div class="join-grid">
         <Snippet code={laneSample} label="todos.ts" />
@@ -177,7 +192,7 @@ runs.dismiss(run)`,
       <div>
         <span class="eyebrow">Notices &amp; unload</span>
         <h2 style="font-size:var(--pk-step-3)">Toasts without magic.</h2>
-        <p class="lede"><code>Plugins.notices</code> and <code>Plugins.guardUnload</code> sit completely outside the cache: they just follow <code>Data.runs</code>. Wire <code>notices.list</code> into any UI library such as <a href="https://sonner.emilkowal.ski/">Sonner</a>.</p>
+        <p class="lede"><code>Plugins.notices</code> and <code>Plugins.guardUnload</code> sit completely outside the cache: they just follow <code>Data.runs</code> and read <code>run.meta</code> (<a href="/data/plugins/#run-meta">see Plugins</a>). Wire <code>notices.list</code> into any UI library such as <a href="https://sonner.emilkowal.ski/">Sonner</a>.</p>
         <div style="margin-top:20px"><Notes items={toastNotes} /></div>
         <div style="margin-top:20px"><ApiTree id="svc-runs" root="yield* Data.runs" caption="service journal" groups={serviceRuns} /></div>
       </div>
@@ -193,7 +208,7 @@ runs.dismiss(run)`,
       <div class="section-head">
         <span class="eyebrow">Try it</span>
         <h2>Serial lanes and notices, live.</h2>
-        <p>Two todos, a 1.6 s server, and Sonner driven by <code>Plugins.notices</code>. Queue saves across both todos, then switch <code>serial</code> to a shared per-todo tag.</p>
+        <p>Two todos (#7 and #9), a 1.6 s server, and Sonner driven by <code>Plugins.notices</code>. Click <em>save</em> and <em>toggle</em> on todo 7 using plain <code>todo.id</code> (two separate queues that race), then switch to <code>Todo.at(todo.id)</code> so todo 7 queues in order while todo 9 still runs concurrently.</p>
       </div>
       <div class="demo-frame"><LanesDemo client:only="react" /></div>
     </div>

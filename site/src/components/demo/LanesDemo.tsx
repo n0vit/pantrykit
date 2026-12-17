@@ -61,13 +61,13 @@ const makeDemo = (
   }) {}
 
   const saveTodo = LanesData.mutation('saveTodo', {
-    serial: (todo: Todo) => (mode === 'perTodo' ? TodoTag.at(todo.id) : 'saveTodo'),
+    serial: (todo: Todo) => (mode === 'perTodo' ? TodoTag.at(todo.id) : todo.id),
     invalidates: () => [],
     run: (todo: Todo) => TodoServer.use((s) => s.save(todo)),
   });
 
   const toggleTodo = LanesData.mutation('toggleTodo', {
-    serial: (todo: Todo) => (mode === 'perTodo' ? TodoTag.at(todo.id) : 'toggleTodo'),
+    serial: (todo: Todo) => (mode === 'perTodo' ? TodoTag.at(todo.id) : todo.id),
     invalidates: () => [],
     run: (todo: Todo) => TodoServer.use((s) => s.toggle(todo)),
   });
@@ -110,7 +110,7 @@ const makeDemo = (
   };
 
   const laneOf = (kind: Kind, todo: Todo) =>
-    mode === 'perTodo' ? `Todo.at(${todo.id})` : kind === 'save' ? "'saveTodo'" : "'toggleTodo'";
+    mode === 'perTodo' ? `Todo.at(${todo.id})` : `${kind}Todo (${todo.id})`;
 
   return { LanesData, saveTodo, toggleTodo, app, toastOf, laneOf };
 };
@@ -285,10 +285,10 @@ export default function LanesDemo() {
       <div className="pk-lanes-top">
         <div className="pk-demo-tabs" role="group" aria-label="Serial setting">
           <button type="button" aria-pressed={mode === 'perOp'} onClick={() => setMode('perOp')}>
-            serial per mutation
+            serial: (todo) =&gt; todo.id (per mutation)
           </button>
           <button type="button" aria-pressed={mode === 'perTodo'} onClick={() => setMode('perTodo')}>
-            serial: (todo) =&gt; Todo.at(todo.id)
+            serial: (todo) =&gt; Todo.at(todo.id) (shared tag)
           </button>
         </div>
         <label className="pk-lanes-fail">

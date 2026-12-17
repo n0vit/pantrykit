@@ -3,29 +3,30 @@
  * A serial lane orders overlapping calls that share it. One set of clicks drawn twice: with a
  * separate lane per mutation and with a shared tag lane per todo. Time runs left to right.
  */
-type Run = { readonly label: string; readonly at: number; readonly tone?: 'warn' };
+type Run = { readonly label: string; readonly at: number; readonly sub?: string; readonly tone?: 'warn' };
 type Lane = { readonly name: string; readonly runs: ReadonlyArray<Run>; readonly note?: string };
 type Scenario = { readonly title: string; readonly code: string; readonly lanes: ReadonlyArray<Lane>; readonly verdict: string; readonly ok: boolean };
 
 const scenarios: ReadonlyArray<Scenario> = [
   {
-    title: 'Per-mutation lanes',
-    code: "serial: () => 'saveTodo'",
+    title: 'Value key — private to each mutation',
+    code: 'serial: (t) => t.id',
     lanes: [
-      { name: "'saveTodo'", runs: [{ label: 'save 7', at: 0 }, { label: 'save 9', at: 1 }], note: 'todo 9 waits for todo 7' },
-      { name: "'toggleTodo'", runs: [{ label: 'toggle 7', at: 0, tone: 'warn' }], note: 'runs beside save 7' },
+      { name: 'saveTodo (7)', runs: [{ label: 'save 7', at: 0, sub: 'Running' }], note: 'private to saveTodo' },
+      { name: 'saveTodo (9)', runs: [{ label: 'save 9', at: 0, sub: 'Running' }], note: 'runs in parallel' },
+      { name: 'toggleTodo (7)', runs: [{ label: 'toggle 7', at: 0, sub: 'races save 7', tone: 'warn' }], note: 'separate queue — even with the same id 7' },
     ],
-    verdict: 'A save and a toggle of todo 7 race; saves of different todos wait for each other.',
+    verdict: 'Plain strings, numbers and tuples scope to one mutation: save 7 and toggle 7 land in different queues and race.',
     ok: false,
   },
   {
-    title: 'One shared tag lane per todo',
-    code: 'serial: (todo) => Todo.at(todo.id)',
+    title: 'Tag key — shared across mutations',
+    code: 'serial: (t) => Todo.at(t.id)',
     lanes: [
-      { name: 'Todo.at(7)', runs: [{ label: 'save 7', at: 0 }, { label: 'toggle 7', at: 1 }], note: 'toggle waits for the save' },
-      { name: 'Todo.at(9)', runs: [{ label: 'save 9', at: 0 }], note: 'runs at once' },
+      { name: 'Todo.at(7)', runs: [{ label: 'save 7', at: 0, sub: 'Running' }, { label: 'toggle 7', at: 1, sub: 'Queued → Running' }], note: 'save 7 settles cache before toggle 7 starts' },
+      { name: 'Todo.at(9)', runs: [{ label: 'save 9', at: 0, sub: 'Running' }], note: 'different row — runs at once' },
     ],
-    verdict: 'Writes to one todo go in order; different todos run side by side.',
+    verdict: 'Tags share one FIFO queue across every mutation returning them: todo 7 stays strictly ordered while todo 9 runs side by side.',
     ok: true,
   },
 ];
@@ -51,7 +52,7 @@ const scenarios: ReadonlyArray<Scenario> = [
               return run ? (
                 <span class:list={['run', run.tone]}>
                   {run.label}
-                  {run.joined && <small>{run.joined}</small>}
+                  {run.sub && <small>{run.sub}</small>}
                 </span>
               ) : (
                 <span class="gap" />

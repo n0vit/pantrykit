@@ -12,6 +12,7 @@ export const TodoList = Api.tag('TodoList')
 export class Data extends Api.service<Data, TodosClient>()('Todos', {
   staleTime: '30 seconds',
   gcTime: '5 minutes',
+  // Default run metadata, read by plugins like Plugins.notices & guardUnload
   meta: { toast: null as { readonly doing: string; readonly done: string } | null },
   plugins: [Plugins.focusRefetch()],
 }) {}
@@ -143,12 +144,13 @@ const importing = yield* importTodos.start(file)
 `;
 
 export const laneSample = `
-// A shared tag puts saveTodo and toggleTodo for todo #7 on one queue
 const Todo = Api.tag<TodoId>('Todo') // branded ID from Schema.brand
 
+// 1) Shared tag lane: saveTodo & toggleTodo for the same todo share ONE FIFO queue
 export const saveTodo = Data.mutation('saveTodo', {
   run: (t: TodoRow) => client.save(t),
   serial: (t) => Todo.at(t.id),
+  optimistic: (t) => [getTodo.edit(t.id, () => t)],
   invalidates: (t) => [Todo.at(t.id)],
 })
 
@@ -157,12 +159,21 @@ export const toggleTodo = Data.mutation('toggleTodo', {
   serial: (id) => Todo.at(id),
   invalidates: (id) => [Todo.at(id)],
 })
+
+// 2) Private value lane: scoped to importTodos only (1 import at a time, never blocks saveTodo)
+export const importTodos = Data.mutationStream('importTodos', {
+  run: (file: File) => rpc.Import(file),
+  serial: () => 'import', // plain string/number/tuple = private to this mutation
+  invalidates: () => [TodoList],
+})
 `;
 
 export const laneNotes: ReadonlyArray<readonly [string, string]> = [
-  ['No id-based dedupe', 'Every press starts its own run; rapid writes queue behind a shared serial lane.'],
-  ['One lane per tag', 'saveTodo and toggleTodo on todo #7 run in order, while todo #9 runs at once.'],
-  ['Optimistic edits stack', 'Two quick edits fold over the last server value; a failed write drops only its own edit.'],
+  ['Optimistic edits show at once', 'Even while a second write waits in Queued, its optimistic edit already stacks on screen over the first write.'],
+  ['Strict FIFO, no silent drops', 'Every call is a tracked Run (Queued → Running). Calling run.cancel on a Queued run removes it before any request is sent and drops its optimistic edit.'],
+  ['Cache settles inside the lane', 'seeds and invalidates finish before the lane releases the next queued write, so write #2 starts from what write #1 left.'],
+  ['Failures roll back only themselves', 'If write #1 fails, only its own optimistic edit reverts; the lane immediately unlocks and write #2 still runs.'],
+  ['Nested writes never deadlock', 'If a mutation’s run calls another mutation on the same lane in its own fiber (yield* ...), it already holds that lane and proceeds immediately.'],
 ];
 
 export const noticesSetup = `

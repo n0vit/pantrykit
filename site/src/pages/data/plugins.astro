@@ -195,6 +195,15 @@ const interfaceTree: ReadonlyArray<Group> = [
         <p>None run in <code>Data.layerTest</code>, so unit tests stay free of timers and browser storage.</p>
       </div>
       <ApiTree id="shipped" root="import * as Plugins from '@pantrykit/data/plugins'" caption="plugins/*" groups={shipped} />
+      <article class="card" id="run-meta" style="margin-top:20px">
+        <span class="eyebrow">Run metadata</span>
+        <h3>How plugins read <code>meta</code></h3>
+        <p>
+          <code>Api.service</code> declares the typed default shape of <code>meta</code> (for example <code>toast: null</code>).
+          Each mutation can override it in its declaration, and callers can override it per call in <code>.start(input, meta)</code>.
+          Run-journal plugins such as <code>Plugins.notices</code> and <code>Plugins.guardUnload</code> — as well as custom <code>mutation</code> hooks — read <code>run.meta</code> to decide which runs show toasts, block tab close, or emit telemetry.
+        </p>
+      </article>
     </div>
   </section>
 

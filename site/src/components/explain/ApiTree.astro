@@ -10,6 +10,7 @@ export interface Branch {
   readonly name: string;
   readonly sig: string;
   readonly text: string;
+  readonly link?: { readonly label: string; readonly href: string };
   readonly example?: string;
 }
 export interface Group {
@@ -59,7 +60,10 @@ const all = groups.flatMap((g) => g.items);
     {all.map((item, n) => (
       <div class="panel" id={`${id}-${n}`} hidden={n !== 0}>
         <p class="sig"><code>{item.sig}</code></p>
-        <p class="text">{item.text}</p>
+        <p class="text">
+          {item.text}
+          {item.link && <> <a class="branch-link" href={item.link.href}>{item.link.label}</a></>}
+        </p>
         {item.example && <Code code={item.example.trim()} lang="tsx" theme="github-dark-dimmed" />}
       </div>
     ))}
@@ -206,6 +210,15 @@ const all = groups.flatMap((g) => g.items);
     color: #d5dfd9;
     font-size: var(--pk-step--1);
     line-height: 1.55;
+  }
+  .branch-link {
+    color: #9fe0be;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    white-space: nowrap;
+  }
+  .branch-link:hover {
+    color: #c8f2db;
   }
   .detail :global(pre) {
     margin: 0;

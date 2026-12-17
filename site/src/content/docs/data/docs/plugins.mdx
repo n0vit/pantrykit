@@ -39,6 +39,10 @@ export const stats = Data.query('stats', {
 | `notices(Data, { when, keepSuccess? })` | Runs | Maintains a `Subscribable` list of toasts; steps aside while `showsRun` views are mounted. |
 | `guardUnload(Data, blocks?)` | Runs | Registers `beforeunload` while any active run matches `blocks`. |
 
+### Run metadata
+
+`Api.service` defines the typed default `meta` object (for example `{ toast: null }`), individual mutations can specialize it in their declaration, and callers can override it per execution in `mutation.start(input, meta)`. Run-journal plugins (`Plugins.notices`, `Plugins.guardUnload`) and custom `mutation` hooks read `run.meta` to drive toasts, unload warnings, or telemetry.
+
 ## Writing a custom plugin
 
 Any object implementing `{ name, setup(host) }` is a plugin. Dependencies your plugin pulls from
