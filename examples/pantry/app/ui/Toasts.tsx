@@ -1,4 +1,5 @@
 import { Effect, Option } from 'effect';
+import { RunResult } from '../../../../src/api/index.ts';
 import type { Notice } from '../../../../src/api/plugins/index.ts';
 import type { RunMeta } from '../data/service.ts';
 import { Toasts as Service } from '../layers.ts';
@@ -24,23 +25,24 @@ const Toast = ({ id, run: shown, state }: Notice<RunMeta>) => {
   const run = useEffectRunner();
   const { toast } = shown.meta;
   if (toast === null) return null;
-  const progress =
-    state._tag === 'Running'
-      ? (Option.getOrUndefined(state.progress) as { done?: number; total?: number } | undefined)
-      : undefined;
+  const progress = RunResult.isRunning(state)
+    ? (Option.getOrUndefined(state.progress) as { done?: number; total?: number } | undefined)
+    : undefined;
   const hide = () => run(Service.use(({ hide }) => Effect.sync(() => hide(id))));
   return (
     <div role="status" className={`toast ${state._tag.toLowerCase()}`}>
       <span>
-        {state._tag === 'Succeeded'
-          ? toast.done
-          : state._tag === 'Failed'
-            ? explain(state.cause)
-            : toast.doing}
+        {RunResult.match(state, {
+          onQueued: () => toast.doing,
+          onRunning: () => toast.doing,
+          onSuccess: () => toast.done,
+          onFailure: (cause) => explain(cause),
+          onInterrupted: () => toast.doing,
+        })}
         {progress !== undefined && ` ${progress.done}/${progress.total}`}
       </span>
-      {state._tag === 'Failed' && <button onClick={() => run(shown.retry)}>Retry</button>}
-      {state._tag === 'Running' && <button onClick={() => run(shown.cancel)}>Cancel</button>}
+      {RunResult.isFailure(state) && <button onClick={() => run(shown.retry)}>Retry</button>}
+      {RunResult.isRunning(state) && <button onClick={() => run(shown.cancel)}>Cancel</button>}
       <button aria-label="Hide" onClick={hide}>
         ×
       </button>

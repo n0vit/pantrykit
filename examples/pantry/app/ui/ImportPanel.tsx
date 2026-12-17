@@ -1,5 +1,6 @@
 import { Option } from 'effect';
 import * as React from 'react';
+import { RunResult } from '../../../../src/api/index.ts';
 import { importDishes } from '../data/dishes.ts';
 import { useEffectRunner, useMutation } from '../runtime.ts';
 import { explain } from './Show.tsx';
@@ -38,7 +39,7 @@ const Import = ({ cancelOnClose }: { readonly cancelOnClose: boolean }) => {
     cancelOnUnmount: cancelOnClose,
   });
   const execute = useEffectRunner();
-  const progress = state?._tag === 'Running' ? Option.getOrUndefined(state.progress) : undefined;
+  const progress = RunResult.isRunning(state) ? Option.getOrUndefined(state.progress) : undefined;
   return (
     <>
       <div className="row">
@@ -57,11 +58,18 @@ const Import = ({ cancelOnClose }: { readonly cancelOnClose: boolean }) => {
       </div>
       {pending && <progress aria-label="Import progress" max={progress?.total ?? 1} value={progress?.done ?? 0} />}
       <p role="status" className="quiet">
-        {state?._tag === 'Queued' && 'Another import goes first…'}
-        {progress !== undefined && `${progress.done} of ${progress.total}: ${progress.name}`}
-        {state?._tag === 'Cancelled' && 'Cancelled. What was imported stays.'}
-        {state?._tag === 'Succeeded' && 'Done.'}
-        {state?._tag === 'Failed' && explain(state.cause)}
+        {RunResult.match(state, {
+          onIdle: () => null,
+          onQueued: () => 'Another import goes first…',
+          onRunning: (step) =>
+            Option.match(step, {
+              onNone: () => null,
+              onSome: ({ done, total, name }) => `${done} of ${total}: ${name}`,
+            }),
+          onSuccess: () => 'Done.',
+          onFailure: (cause) => explain(cause),
+          onInterrupted: () => 'Cancelled. What was imported stays.',
+        })}
       </p>
     </>
   );

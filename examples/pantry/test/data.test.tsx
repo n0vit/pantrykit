@@ -146,7 +146,7 @@ describe('planner', () => {
       expect(second).toBe(first);
       expect(first.state.current()._tag).toBe('Running');
       yield* TestClock.adjust('2 seconds');
-      expect(first.state.current()._tag).toBe('Succeeded');
+      expect(first.state.current()._tag).toBe('Success');
     }).pipe(Effect.provide(over(Data.layerTest(...fakes, imported))));
   });
 });

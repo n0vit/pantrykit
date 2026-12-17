@@ -2,6 +2,7 @@ import { useAtomSet } from '@effect/atom-react';
 import { Exit, Option } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import * as React from 'react';
+import { RunResult } from '../../../../src/api/index.ts';
 import type { DishId } from '../../shared/contract.ts';
 import {
   addServings,
@@ -76,7 +77,7 @@ const Outline = ({ id }: { readonly id: DishId }) => {
 /** Shows how its own save goes, so there is no toast while it is on screen. */
 const Rename = ({ dish }: { readonly dish: DishView }) => {
   const [name, setName] = React.useState(dish.name);
-  const { start, state, pending } = useMutation(renameDish, { showsRun: true });
+  const { start, state } = useMutation(renameDish, { showsRun: true });
   return (
     <form
       className="row"
@@ -87,10 +88,15 @@ const Rename = ({ dish }: { readonly dish: DishView }) => {
     >
       <input aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} />
       <button disabled={name.trim() === '' || name.trim() === dish.name}>Rename</button>
-      <span role="status" className={state?._tag === 'Failed' ? 'failure' : 'quiet'}>
-        {pending && (state?._tag === 'Queued' ? 'Waiting its turn…' : 'Saving…')}
-        {state?._tag === 'Failed' && explain(state.cause)}
-        {state?._tag === 'Succeeded' && 'Saved'}
+      <span role="status" className={RunResult.isFailure(state) ? 'failure' : 'quiet'}>
+        {RunResult.match(state, {
+          onIdle: () => null,
+          onQueued: () => 'Waiting its turn…',
+          onRunning: () => 'Saving…',
+          onSuccess: () => 'Saved',
+          onFailure: (cause) => explain(cause),
+          onInterrupted: () => null,
+        })}
       </span>
     </form>
   );
