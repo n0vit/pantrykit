@@ -1,5 +1,5 @@
 import { RegistryProvider } from '@effect/atom-react';
-import type { Notice } from '@pantrykit/core/api/plugins';
+import type { Notice } from '@pantrykit/data/plugins';
 import { AsyncResult } from 'effect/reactivity';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {

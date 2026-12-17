@@ -1,4 +1,4 @@
-import { Api } from '@pantrykit/core/api';
+import { Api } from '@pantrykit/data';
 import { Context, Effect, Layer, ManagedRuntime } from 'effect';
 import { useEffect, useMemo, useState } from 'react';
 import './demo.css';

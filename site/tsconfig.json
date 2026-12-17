@@ -7,12 +7,9 @@
     "jsxImportSource": "react",
     "allowImportingTsExtensions": true,
     "paths": {
-      "@pantrykit/core": ["../src/index.ts"],
-      "@pantrykit/core/api": ["../src/api/index.ts"],
-      "@pantrykit/core/api/plugins": ["../src/api/plugins/index.ts"],
-      "@pantrykit/core/api/react": ["../src/api/react.ts"],
-      "@pantrykit/core/react": ["../src/react.ts"],
-      "@pantrykit/core/test": ["../src/test.ts"]
+      "@pantrykit/data": ["../src/api/index.ts"],
+      "@pantrykit/data/plugins": ["../src/api/plugins/index.ts"],
+      "@pantrykit/data/react": ["../src/api/react.ts"]
     }
   }
 }

@@ -6,10 +6,10 @@ description: Declare a data service, queries and mutations, then read them from 
 ## Install
 
 ```bash
-npm i @pantrykit/core effect
+npm i @pantrykit/data effect
 ```
 
-`effect` 4 is a peer dependency. Add `react` and `@effect/atom-react` when using `@pantrykit/core/api/react`.
+`effect` 4 is a peer dependency. Add `react` and `@effect/atom-react` when using `@pantrykit/data/react`.
 
 ## Declare the service and tags
 
@@ -17,7 +17,7 @@ The second type argument of `Api.service` lists every Effect service your operat
 `staleTime` and `gcTime` live here once as defaults for the whole service.
 
 ```ts
-import { Api } from '@pantrykit/core/api';
+import { Api } from '@pantrykit/data';
 
 export const Note = Api.tag<number>('Note');
 
@@ -66,7 +66,7 @@ const program = Effect.gen(function* () {
 Call `bind(Data, runtime)` once per app to build typed hooks over the exact same operations:
 
 ```tsx
-import { bind } from '@pantrykit/core/api/react';
+import { bind } from '@pantrykit/data/react';
 import { Atom, AsyncResult } from 'effect/reactivity';
 
 export const runtime = Atom.runtime(NotesLive);

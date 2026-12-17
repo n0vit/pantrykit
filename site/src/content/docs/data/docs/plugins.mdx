@@ -7,8 +7,8 @@ Plugins hook into cache lifecycles (`query`, `mutation`, `created`, `watched`, `
 `Data.runs`. Put shared plugins in `plugins` on `Api.service`, or per-operation plugins in `use`.
 
 ```ts
-import { Api } from '@pantrykit/core/api';
-import * as Plugins from '@pantrykit/core/api/plugins';
+import { Api } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
 
 export class Data extends Api.service<Data, Client | PersistStore>()('App', {
   staleTime: '30 seconds',
@@ -26,7 +26,7 @@ export const stats = Data.query('stats', {
 });
 ```
 
-## Shipped plugins (`@pantrykit/core/api/plugins`)
+## Shipped plugins (`@pantrykit/data/plugins`)
 
 | Plugin | Scope | What it does |
 | --- | --- | --- |

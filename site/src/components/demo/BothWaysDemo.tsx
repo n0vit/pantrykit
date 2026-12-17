@@ -1,6 +1,6 @@
 import { RegistryProvider } from '@effect/atom-react';
-import { Api } from '@pantrykit/core/api';
-import { bind } from '@pantrykit/core/api/react';
+import { Api } from '@pantrykit/data';
+import { bind } from '@pantrykit/data/react';
 import { Context, Effect, Fiber, Layer, ManagedRuntime, Stream } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';

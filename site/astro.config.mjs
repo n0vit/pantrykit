@@ -34,11 +34,9 @@ export default defineConfig({
     // The docs import the library from source, so examples always match the code in this repo.
     resolve: {
       alias: [
-        { find: /^@pantrykit\/core\/api\/plugins$/, replacement: `${core}api/plugins/index.ts` },
-        { find: /^@pantrykit\/core\/api\/react$/, replacement: `${core}api/react.ts` },
-        { find: /^@pantrykit\/core\/api$/, replacement: `${core}api/index.ts` },
-        { find: /^@pantrykit\/core\/(react|test)$/, replacement: `${core}$1.ts` },
-        { find: /^@pantrykit\/core$/, replacement: `${core}index.ts` },
+        { find: /^@pantrykit\/data\/plugins$/, replacement: `${core}api/plugins/index.ts` },
+        { find: /^@pantrykit\/data\/react$/, replacement: `${core}api/react.ts` },
+        { find: /^@pantrykit\/data$/, replacement: `${core}api/index.ts` },
       ],
       dedupe: ['effect', '@effect/atom-react', 'react', 'react-dom'],
     },

@@ -1,6 +1,6 @@
-import { Api } from '@pantrykit/core/api';
-import * as Plugins from '@pantrykit/core/api/plugins';
-import { bind } from '@pantrykit/core/api/react';
+import { Api } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
+import { bind } from '@pantrykit/data/react';
 import { Context, Effect, Layer } from 'effect';
 import { Atom } from 'effect/reactivity';
 

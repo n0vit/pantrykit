@@ -1,5 +1,5 @@
-import { Api } from '@pantrykit/core/api';
-import * as Plugins from '@pantrykit/core/api/plugins';
+import { Api } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
 import { Context, Effect, Fiber, Layer, ManagedRuntime, Option, Stream } from 'effect';
 import { useEffect, useMemo, useState } from 'react';
 import { Toaster, toast } from 'sonner';

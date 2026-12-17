@@ -3,8 +3,8 @@
 // ---- API: todos.ts
 
 export const apiTodos = `
-import { Api } from '@pantrykit/core/api'
-import * as Plugins from '@pantrykit/core/api/plugins'
+import { Api } from '@pantrykit/data'
+import * as Plugins from '@pantrykit/data/plugins'
 
 export const Todo = Api.tag<number>('Todo')
 export const TodoList = Api.tag('TodoList')

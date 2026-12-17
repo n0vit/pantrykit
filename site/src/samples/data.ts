@@ -1,6 +1,6 @@
 export const service = `
-import { Api } from '@pantrykit/core/api'
-import * as Plugins from '@pantrykit/core/api/plugins'
+import { Api } from '@pantrykit/data'
+import * as Plugins from '@pantrykit/data/plugins'
 
 export const Note = Api.tag<number>('Note')
 
@@ -23,7 +23,7 @@ export const saveNote = Data.mutation('saveNote', {
 `;
 
 export const hooksUsage = `
-import { bind } from '@pantrykit/core/api/react'
+import { bind } from '@pantrykit/data/react'
 import { Atom } from 'effect/reactivity'
 
 export const runtime = Atom.runtime(Data.layer.pipe(Layer.provide(AppLive)))
