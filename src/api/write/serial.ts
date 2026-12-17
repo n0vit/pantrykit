@@ -3,7 +3,7 @@ import { KeyMap } from '../engine/keymap.ts';
 
 /** The lanes the current fiber already holds, so a nested write in one of them does not wait for itself. */
 const Held = Context.Reference<ReadonlyArray<{ readonly scope: number; readonly key: unknown }>>(
-  '@pantrykit/core/api/Held',
+  '@pantrykit/data/Held',
   { defaultValue: () => [] }
 );
 

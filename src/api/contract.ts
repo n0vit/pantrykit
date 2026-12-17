@@ -172,7 +172,7 @@ export interface ClientCache {
   readonly rpc: Map<object, Map<object, Fiber.Fiber<Record<string, (payload: unknown) => unknown>>>>;
 }
 export const ClientCache = Context.Reference<Option.Option<ClientCache>>(
-  '@pantrykit/core/api/ClientCache',
+  '@pantrykit/data/ClientCache',
   { defaultValue: () => Option.none() }
 );
 

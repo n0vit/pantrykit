@@ -1,5 +1,5 @@
 /**
- * Plugins, at `@pantrykit/core/api/plugins`. Each is written only against
+ * Plugins, at `@pantrykit/data/plugins`. Each is written only against
  * the `Plugin` interface, so it is also an example of one. `notices` and `guardUnload` follow runs
  * instead: they read `Data.runs` and change nothing.
  */

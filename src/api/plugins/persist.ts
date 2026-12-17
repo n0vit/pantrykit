@@ -9,7 +9,7 @@ export class PersistStore extends Context.Service<
     readonly set: (id: string, value: string) => void;
     readonly remove: (id: string) => void;
   }
->()('@pantrykit/core/api/PersistStore') {
+>()('@pantrykit/data/PersistStore') {
   static readonly layerMemory = Layer.sync(PersistStore, () => {
     const values = new Map<string, string>();
     return {

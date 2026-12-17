@@ -30,7 +30,7 @@ interface Begin {
 }
 
 /** The writes the current fiber is part of, outermost first. */
-export const Within = Context.Reference<ReadonlyArray<Write>>('@pantrykit/core/api/Within', {
+export const Within = Context.Reference<ReadonlyArray<Write>>('@pantrykit/data/Within', {
   defaultValue: () => [],
 });
 

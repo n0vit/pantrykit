@@ -1,5 +1,5 @@
 /**
- * React over a data service: `bind`, at `@pantrykit/core/api/react`.
+ * React over a data service: `bind`, at `@pantrykit/data/react`.
  *
  *     export const runtime = Atom.runtime(Data.layer.pipe(Layer.provide(AppLive)));
  *     export const { useQuery, useMutation, useEffectRunner } = bind(Data, runtime);

@@ -1,8 +1,8 @@
 {
-  "name": "@pantrykit/core",
+  "name": "@pantrykit/data",
   "version": "0.0.0",
   "private": true,
-  "description": "Effect-first query service, execution manager and place model for React apps",
+  "description": "Effect-first data core, tracked runs, optimistic writes, plugins and React bindings",
   "type": "module",
   "license": "MIT",
   "sideEffects": false,
@@ -12,28 +12,16 @@
   },
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./api": {
       "types": "./dist/api/index.d.ts",
       "import": "./dist/api/index.js"
     },
-    "./api/plugins": {
+    "./plugins": {
       "types": "./dist/api/plugins/index.d.ts",
       "import": "./dist/api/plugins/index.js"
     },
-    "./api/react": {
+    "./react": {
       "types": "./dist/api/react.d.ts",
       "import": "./dist/api/react.js"
-    },
-    "./react": {
-      "types": "./dist/react.d.ts",
-      "import": "./dist/react.js"
-    },
-    "./test": {
-      "types": "./dist/test.d.ts",
-      "import": "./dist/test.js"
     }
   },
   "files": [

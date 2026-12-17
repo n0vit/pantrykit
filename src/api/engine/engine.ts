@@ -29,7 +29,7 @@ import { Sweeper } from './sweep.ts';
 export { Entry, type Result, type Write } from './entry.ts';
 
 /** The request whose function is running in this fiber, so what it reads becomes what it was made from. */
-const Reading = Context.Reference<Flight | undefined>('@pantrykit/core/api/Reading', {
+const Reading = Context.Reference<Flight | undefined>('@pantrykit/data/Reading', {
   defaultValue: () => undefined,
 });
 
