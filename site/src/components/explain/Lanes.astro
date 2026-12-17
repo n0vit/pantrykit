@@ -1,0 +1,175 @@
+---
+/**
+ * A serial lane orders overlapping calls that share it. One set of clicks drawn twice: with a
+ * separate lane per mutation and with a shared tag lane per todo. Time runs left to right.
+ */
+type Run = { readonly label: string; readonly at: number; readonly tone?: 'warn' };
+type Lane = { readonly name: string; readonly runs: ReadonlyArray<Run>; readonly note?: string };
+type Scenario = { readonly title: string; readonly code: string; readonly lanes: ReadonlyArray<Lane>; readonly verdict: string; readonly ok: boolean };
+
+const scenarios: ReadonlyArray<Scenario> = [
+  {
+    title: 'Per-mutation lanes',
+    code: "serial: () => 'saveTodo'",
+    lanes: [
+      { name: "'saveTodo'", runs: [{ label: 'save 7', at: 0 }, { label: 'save 9', at: 1 }], note: 'todo 9 waits for todo 7' },
+      { name: "'toggleTodo'", runs: [{ label: 'toggle 7', at: 0, tone: 'warn' }], note: 'runs beside save 7' },
+    ],
+    verdict: 'A save and a toggle of todo 7 race; saves of different todos wait for each other.',
+    ok: false,
+  },
+  {
+    title: 'One shared tag lane per todo',
+    code: 'serial: (todo) => Todo.at(todo.id)',
+    lanes: [
+      { name: 'Todo.at(7)', runs: [{ label: 'save 7', at: 0 }, { label: 'toggle 7', at: 1 }], note: 'toggle waits for the save' },
+      { name: 'Todo.at(9)', runs: [{ label: 'save 9', at: 0 }], note: 'runs at once' },
+    ],
+    verdict: 'Writes to one todo go in order; different todos run side by side.',
+    ok: true,
+  },
+];
+---
+<div class="lanes">
+  <p class="clicks">
+    <span>The clicks:</span>
+    <b>save 7</b><b>save 9</b><b>toggle 7</b>
+  </p>
+  <div class="scenarios">
+    {scenarios.map((s) => (
+      <figure class:list={['scenario', s.ok && 'ok']}>
+        <figcaption>
+          <b>{s.title}</b>
+          <code>{s.code}</code>
+        </figcaption>
+        <div class="axis" aria-hidden="true"><span>lane</span><span>first</span><span>then</span></div>
+        {s.lanes.map((lane) => (
+          <div class="lane">
+            <code class="name">{lane.name}</code>
+            {[0, 1].map((slot) => {
+              const run = lane.runs.find((r) => r.at === slot);
+              return run ? (
+                <span class:list={['run', run.tone]}>
+                  {run.label}
+                  {run.joined && <small>{run.joined}</small>}
+                </span>
+              ) : (
+                <span class="gap" />
+              );
+            })}
+            {lane.note && <p class="note">{lane.note}</p>}
+          </div>
+        ))}
+        <p class="verdict"><span class:list={['pk-num', s.ok && 'ok']} aria-hidden="true">{s.ok ? '✓' : '!'}</span>{s.verdict}</p>
+      </figure>
+    ))}
+  </div>
+</div>
+
+<style>
+  .lanes {
+    margin-top: 24px;
+  }
+  .clicks {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin: 0 0 16px;
+    font-size: var(--pk-step--1);
+    color: var(--pk-text-muted);
+  }
+  .clicks b {
+    font: 500 0.8rem/1 var(--pk-font-mono);
+    color: var(--pk-text);
+    padding: 6px 10px;
+    border-radius: 999px;
+    background: var(--pk-surface);
+    box-shadow: inset 0 0 0 1px var(--pk-line);
+  }
+  .clicks b + b::before {
+    content: '→ ';
+    color: var(--pk-text-muted);
+  }
+  .scenarios {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 20px;
+  }
+  @media (max-width: 960px) {
+    .scenarios { grid-template-columns: minmax(0, 1fr); }
+  }
+  .scenario {
+    margin: 0;
+    padding: 20px;
+    border-radius: var(--pk-radius-l);
+    background: var(--pk-surface-peach);
+  }
+  .scenario.ok {
+    background: var(--pk-surface-sage);
+  }
+  figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 12px;
+    margin-bottom: 14px;
+  }
+  figcaption b {
+    font: 700 var(--pk-step-1) / 1.2 var(--pk-font-display);
+  }
+  figcaption code {
+    font-size: 0.8rem;
+  }
+  .axis,
+  .lane {
+    display: grid;
+    grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+  }
+  .axis {
+    font: 600 0.7rem/1 var(--pk-font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pk-text-muted);
+    margin-bottom: 8px;
+  }
+  .lane {
+    padding: 10px 0;
+    border-top: 1px dashed color-mix(in srgb, var(--pk-text) 18%, transparent);
+  }
+  .name {
+    font-size: 0.78rem;
+    overflow-wrap: anywhere;
+  }
+  .run {
+    display: grid;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--pk-surface);
+    box-shadow: inset 0 0 0 1px var(--pk-line);
+    font: 500 0.82rem/1.2 var(--pk-font-mono);
+  }
+  .run small {
+    font: 400 0.72rem/1.2 var(--pk-font-body, inherit);
+    color: var(--pk-text-muted);
+  }
+  .run.warn {
+    box-shadow: inset 0 0 0 2px var(--pk-apricot);
+  }
+  .note {
+    grid-column: 2 / -1;
+    margin: 0;
+    font-size: 0.78rem;
+    color: var(--pk-text-muted);
+  }
+  .verdict {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr);
+    gap: 10px;
+    margin: 14px 0 0;
+    font-size: var(--pk-step--1);
+  }
+</style>

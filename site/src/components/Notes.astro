@@ -1,0 +1,24 @@
+---
+/**
+ * Numbered notes under a code sample. Each number matches a ①②③ marker in the code, and every
+ * comparison on the site uses this one badge. `ok` gives check badges for the PantryKit side.
+ */
+type Note = string | readonly [title: string, text: string];
+interface Props {
+  readonly items: ReadonlyArray<Note>;
+  readonly tone?: 'atom' | 'ok';
+}
+const { items, tone = 'atom' } = Astro.props;
+---
+<ol class:list={['pk-notes', tone]}>
+  {items.map((item, i) => (
+    <li>
+      <span class="pk-num" aria-hidden="true">{tone === 'ok' && items.length === 1 ? '✓' : i + 1}</span>
+      {typeof item === 'string' ? (
+        <p>{item}</p>
+      ) : (
+        <div><b>{item[0]}</b><p>{item[1]}</p></div>
+      )}
+    </li>
+  ))}
+</ol>

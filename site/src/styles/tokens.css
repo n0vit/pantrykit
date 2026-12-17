@@ -1,0 +1,75 @@
+/*
+ * PantryKit design tokens. The brand page (/brand) documents them; change a value here and
+ * every page, including the docs, follows.
+ */
+:root {
+  /* Brand */
+  --pk-forest: #245b4a;
+  --pk-forest-deep: #173f34;
+  --pk-apricot: #f0b477;
+  --pk-apricot-deep: #b7773d;
+  --pk-cream: #f9f3e8;
+  /* Supporting */
+  --pk-sage: #e9f1e9;
+  --pk-peach: #faeadb;
+
+  /* Roles, light */
+  --pk-bg: var(--pk-cream);
+  --pk-surface: #fffdf8;
+  --pk-surface-sage: var(--pk-sage);
+  --pk-surface-peach: var(--pk-peach);
+  --pk-text: #1f322b;
+  --pk-text-muted: #52625a;
+  --pk-line: #ddd8cb;
+  --pk-accent: var(--pk-forest);
+  --pk-accent-text: var(--pk-cream);
+  --pk-highlight: var(--pk-apricot);
+  --pk-code-bg: #17241f;
+  --pk-code-text: #e9efe9;
+
+  /* Type */
+  --pk-font-display: 'Bricolage Grotesque Variable', 'Bricolage Grotesque Fallback', system-ui, sans-serif;
+  --pk-font-body: 'Inter Variable', 'Inter Fallback', system-ui, sans-serif;
+  --pk-font-mono: 'JetBrains Mono Variable', 'JetBrains Mono Fallback', ui-monospace, monospace;
+  --pk-step--1: 0.875rem;
+  --pk-step-0: 1rem;
+  --pk-step-1: 1.25rem;
+  --pk-step-2: 1.625rem;
+  --pk-step-3: clamp(2rem, 1.4rem + 2.4vw, 3rem);
+  --pk-step-4: clamp(2.5rem, 1.6rem + 4vw, 4.25rem);
+
+  /* Shape and space */
+  --pk-radius-s: 8px;
+  --pk-radius: 14px;
+  --pk-radius-l: 24px;
+  --pk-space: 8px;
+  --pk-page: 1360px;
+  --pk-gutter: clamp(16px, 4vw, 40px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --pk-bg: #121b17;
+    --pk-surface: #18241f;
+    --pk-surface-sage: #1c2c25;
+    --pk-surface-peach: #2a221a;
+    --pk-text: #eef2ec;
+    --pk-text-muted: #a9b8b0;
+    --pk-line: #2c3b34;
+    --pk-accent: var(--pk-apricot);
+    --pk-accent-text: #1b1307;
+    --pk-code-bg: #0d1411;
+  }
+}
+:root[data-theme='dark'] {
+  --pk-bg: #121b17;
+  --pk-surface: #18241f;
+  --pk-surface-sage: #1c2c25;
+  --pk-surface-peach: #2a221a;
+  --pk-text: #eef2ec;
+  --pk-text-muted: #a9b8b0;
+  --pk-line: #2c3b34;
+  --pk-accent: var(--pk-apricot);
+  --pk-accent-text: #1b1307;
+  --pk-code-bg: #0d1411;
+}

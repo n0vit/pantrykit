@@ -1,0 +1,168 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import LanesDemo from '../../components/demo/LanesDemo.tsx';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import Lanes from '../../components/explain/Lanes.astro';
+import TodoSoFar from '../../components/explain/TodoSoFar.astro';
+import Notes from '../../components/Notes.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import {
+  laneNotes,
+  laneSample,
+  noticesSetup,
+  noticesSonner,
+  runEffect,
+  runReact,
+  runsSample,
+  toastNotes,
+} from '../../samples/sections.ts';
+
+const runShape: ReadonlyArray<Group> = [
+  {
+    label: 'Run object',
+    items: [
+      { name: 'id / retryOf / mutation', sig: 'id: number, retryOf: Option<number>, mutation: { id, label }', text: 'Identity across retries: a retry creates a new run pointing to the chain root in retryOf.', example: 'const chainId = Option.getOrElse(run.retryOf, () => run.id)' },
+      { name: 'input / meta', sig: 'input: I, meta: Meta', text: 'The call’s arguments and merged metadata (service defaults + declaration meta + per-start meta).', example: "yield* saveTodo.start(todo, { toast: { doing: 'Saving…', done: 'Saved' } })" },
+      { name: 'state', sig: "Subscribable<RunState<A, E, P>>", text: "Queued | Running(progress) | Succeeded(value) | Failed(cause) | Cancelled.", example: 'const current = run.state.current()' },
+      { name: 'join / cancel / retry', sig: 'join: Effect<A, E>, cancel: Effect<void>, retry: Effect<Run>', text: 'Wait for the outcome, interrupt in queue or flight, or start a new run with the same input and meta.', example: 'yield* run.cancel\nconst next = yield* run.retry' },
+    ],
+  },
+];
+
+const serviceRuns: ReadonlyArray<Group> = [
+  {
+    label: 'Data.runs',
+    items: [
+      { name: 'active / events', sig: 'active: Subscribable<ReadonlyArray<Run>>, events: Stream<RunEvent>', text: 'Observe every queued or running call across the service, or subscribe to all state transitions.', example: 'const { active, events } = yield* Data.runs' },
+      { name: 'show / dismiss', sig: 'show(run) => () => void, dismiss(run) => void', text: 'Coordination between views and Plugins.notices: showsRun calls these for you.', example: 'useMutation(saveTodo, { showsRun: true })' },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — Runs: serial lanes, tracking and notices"
+  description="Every mutation call is tracked on Data.runs: ordered per serial lane, surviving unmounts, and turned into toasts by Plugins.notices."
+>
+  <DataNav current="runs" />
+
+  <section class="section" style="padding-block:24px 0">
+    <div class="wrap"><TodoSoFar on="runs" /></div>
+  </section>
+
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">Step 2 of 3 · Runs</span>
+        <h1>A save that <em>outlives</em> its button.</h1>
+        <p class="lede">
+          Calling <code>saveTodo(todo)</code> runs in the caller's fiber; calling
+          <code>saveTodo.start(todo)</code> or <code>useMutation(saveTodo)</code> detaches the run
+          onto the service. Close the form mid-save and it finishes anyway — with
+          <code>Plugins.notices</code> promoting it to a toast.
+        </p>
+      </div>
+      <Snippet code={runsSample} label="runs.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap grid three">
+      <article class="card sage">
+        <h3>No promise tricks</h3>
+        <p>With atoms, writes die with the atom unless lifted into promises. Here detached runs live on the service's <code>FiberSet</code>.</p>
+      </article>
+      <article class="card">
+        <h3>Shared serial lanes</h3>
+        <p>Pass an <code>Api.tag</code> to <code>serial</code> and distinct mutations touching the same row wait in one queue.</p>
+      </article>
+      <article class="card peach">
+        <h3>Await refetch when needed</h3>
+        <p>Set <code>awaitRefetch: true</code> when a caller (such as deleting a selected item) wants watched queries settled first.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Two callers</span>
+        <h2>One journal from React and Effect.</h2>
+        <p>Every call — whether from a React hook or an Effect service — enters <code>Data.runs</code>.</p>
+      </div>
+      <div class="grid two">
+        <Snippet code={runReact} lang="tsx" label="SaveButton.tsx" />
+        <Snippet code={runEffect} label="background-job.ts" />
+      </div>
+      <div style="margin-top:24px">
+        <ApiTree id="run" root="yield* saveTodo.start(todo)" caption="Run" groups={runShape} />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Ordering</span>
+        <h2>Keep writes on the same row in order.</h2>
+        <p>Return any typed value or <code>Api.tag</code> from <code>serial</code>. Calls with equal lane values serialize; different lanes run concurrently.</p>
+      </div>
+      <div class="join-grid">
+        <Snippet code={laneSample} label="todos.ts" />
+        <Notes items={laneNotes} />
+      </div>
+      <Lanes />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap toaster">
+      <div>
+        <span class="eyebrow">Notices &amp; unload</span>
+        <h2 style="font-size:var(--pk-step-3)">Toasts without magic.</h2>
+        <p class="lede"><code>Plugins.notices</code> and <code>Plugins.guardUnload</code> sit completely outside the cache: they just follow <code>Data.runs</code>. Wire <code>notices.list</code> into any UI library such as <a href="https://sonner.emilkowal.ski/">Sonner</a>.</p>
+        <div style="margin-top:20px"><Notes items={toastNotes} /></div>
+        <div style="margin-top:20px"><ApiTree id="svc-runs" root="yield* Data.runs" caption="service journal" groups={serviceRuns} /></div>
+      </div>
+      <div style="display:grid;gap:16px">
+        <Snippet code={noticesSetup} label="layers.ts" />
+        <Snippet code={noticesSonner} lang="tsx" label="sonner-toasts.ts" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Try it</span>
+        <h2>Serial lanes and notices, live.</h2>
+        <p>Two todos, a 1.6 s server, and Sonner driven by <code>Plugins.notices</code>. Queue saves across both todos, then switch <code>serial</code> to a shared per-todo tag.</p>
+      </div>
+      <div class="demo-frame"><LanesDemo client:only="react" /></div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card sage">
+        <span class="eyebrow">Next · step 3 of 3</span>
+        <h3>Plugins: retry, persist, poll and your own rules</h3>
+        <p>Extend queries and mutations from the outside using one small <code>Api.Plugin</code> interface.</p>
+        <a class="more" href="/data/plugins/">Go to Plugins →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>
+
+<style>
+  .join-grid, .toaster {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: clamp(20px, 3vw, 36px);
+    align-items: start;
+  }
+  @media (max-width: 1000px) {
+    .join-grid, .toaster { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

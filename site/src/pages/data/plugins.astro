@@ -1,0 +1,102 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import TodoSoFar from '../../components/explain/TodoSoFar.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { customPlugin, pluginsService } from '../../samples/sections.ts';
+
+const shipped: ReadonlyArray<Group> = [
+  {
+    label: 'Cache & request plugins (Host / Hooks)',
+    items: [
+      { name: 'Plugins.retry', sig: 'Plugins.retry({ times?, schedule?, while? })', text: 'Repeats failed query requests. Leaves mutations alone (retries for writes belong inside run).', example: 'use: [Plugins.retry({ times: 2 })]' },
+      { name: 'Plugins.poll', sig: 'Plugins.poll(interval)', text: 'Refreshes an entry on Effect’s clock while someone watches it.', example: "use: [Plugins.poll('15 seconds')]" },
+      { name: 'Plugins.persist', sig: 'Plugins.persist({ schema, id })', text: 'Restores the last confirmed value on first read (requiring PersistStore) and forgets invalidated seeded rows.', example: "use: [Plugins.persist({ schema: Stats, id: () => 'stats' })]" },
+      { name: 'Plugins.focusRefetch', sig: 'Plugins.focusRefetch(signal?)', text: 'Asks stale watched entries again when returning to the tab (or when a custom stream emits).', example: 'plugins: [Plugins.focusRefetch()]' },
+      { name: 'Plugins.log', sig: 'Plugins.log((entry: LogEntry) => void)', text: 'Logs Asked, Answered, Written, Invalidated and Swept events for devtools or tests.', example: 'plugins: [Plugins.log((e) => console.debug(e))]' },
+      { name: 'Plugins.reactivityBridge', sig: 'Plugins.reactivityBridge(byLabel)', text: 'Invalidates matching Data entries whenever legacy Reactivity keys fire.', example: "plugins: [Plugins.reactivityBridge({ listTodos: ['legacy-todos'] })]" },
+    ],
+  },
+  {
+    label: 'Run-journal plugins (Data.runs)',
+    items: [
+      { name: 'Plugins.notices', sig: 'Plugins.notices(Data, { when, keepSuccess? })', text: 'Produces a Subscribable list of active and failed run notices; respects showsRun and retry chains.', example: 'Plugins.notices(Data, { when: (r) => r.meta.toast !== null })' },
+      { name: 'Plugins.guardUnload', sig: 'Plugins.guardUnload(Data, blocks?)', text: 'Asks beforeunload when an active run matches blocks.', example: 'Plugins.guardUnload(Data, (r) => r.meta.toast !== null)' },
+    ],
+  },
+];
+
+const interfaceTree: ReadonlyArray<Group> = [
+  {
+    label: 'Api.Plugin & Hooks',
+    items: [
+      { name: 'query / mutation', sig: 'query({ op, key }, fetch), mutation({ op, input }, run)', text: 'Around-interceptors for fetches and write runs. R requirements flow directly into Data.layer.', example: 'query: (_entry, fetch) => conn.waitOnline.pipe(Effect.andThen(fetch))' },
+      { name: 'created / watched', sig: 'created(entry), watched(entry): Effect<void>', text: 'created runs synchronously on entry creation (used by persist); watched forks while listeners > 0.', example: 'watched: (entry) => host.refresh(entry).pipe(Effect.delay(ms), Effect.forever)' },
+      { name: 'event', sig: 'event(e: EngineEvent)', text: 'Receives Asked, Answered, Written, Invalidated (scoped for per-op plugins) and Swept.', example: "event: (e) => { if (e._tag === 'Invalidated') ... }" },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — Plugins: retry, persist, poll and custom rules"
+  description="One Plugin interface powers all cache plugins and lets your app add offline queues, telemetry or storage without touching the engine."
+>
+  <DataNav current="plugins" />
+
+  <section class="section" style="padding-block:24px 0">
+    <div class="wrap"><TodoSoFar on="plugins" /></div>
+  </section>
+
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">Step 3 of 3 · Plugins</span>
+        <h1>Behavior from the outside, <em>not baked into the engine</em>.</h1>
+        <p class="lede">
+          Put a plugin in <code>plugins</code> on the service to apply it across every operation, or in
+          <code>use</code> on a single query or mutation. Every shipped plugin — and your app's own
+          <code>offline</code> queue — uses the exact same <code>Api.Plugin</code> type.
+        </p>
+      </div>
+      <Snippet code={pluginsService} label="service.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Shipped in @pantrykit/core/api/plugins</span>
+        <h2>Eight plugins ready to compose.</h2>
+        <p>None run in <code>Data.layerTest</code>, so unit tests stay free of timers and browser storage.</p>
+      </div>
+      <ApiTree id="shipped" root="import * as Plugins from '@pantrykit/core/api/plugins'" caption="plugins/*" groups={shipped} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap grid two" style="align-items:start">
+      <div>
+        <span class="eyebrow">Write your own</span>
+        <h2 style="font-size:var(--pk-step-3)">Typed service dependencies included.</h2>
+        <p class="lede">A plugin needing extra Effect services (like <code>Connection</code> or <code>PersistStore</code>) says so in <code>Api.Plugin&lt;K, V, R&gt;</code>; TypeScript makes sure your service's <code>R</code> includes it.</p>
+        <div style="margin-top:20px">
+          <ApiTree id="hooks" root="setup(host): Hooks" caption="Api.Plugin" groups={interfaceTree} />
+        </div>
+      </div>
+      <Snippet code={customPlugin} label="plugins/offline.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card sage">
+        <span class="eyebrow">See everything together</span>
+        <h3>All together: the live todo app</h3>
+        <p>Queries, seeded rows, optimistic edits, serial lanes, <code>Plugins.notices</code> and React hooks running together in your browser.</p>
+        <a class="more" href="/data/together/">Open All together →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>

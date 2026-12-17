@@ -1,0 +1,186 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { apiContracts, apiEffect, apiReact, apiTodos } from '../../samples/sections.ts';
+
+const declarations: ReadonlyArray<Group> = [
+  {
+    label: 'The service & tags',
+    items: [
+      { name: 'Api.service', sig: "class Data extends Api.service<Data, R>()('Name', { staleTime, gcTime, meta?, plugins? }) {}", text: 'Owns the cache, run journal and service policy. Functions can use anything in R.', example: "export class Data extends Api.service<Data, TodosClient>()('Todos', {\n  staleTime: '30 seconds',\n  gcTime: '5 minutes',\n}) {}" },
+      { name: 'Api.tag', sig: 'Api.tag<K = never>(label)', text: 'Names a fact shared across queries. A keyed tag takes .at(key) on entries and targets; bare tag matches every key.', example: "export const Todo = Api.tag<number>('Todo')\n// tags: (id) => [Todo.at(id)]" },
+      { name: 'staleTime / gcTime', sig: 'Duration.Input (on service, overridable per query)', text: 'How long an answer stays fresh, and how long an unused entry waits on Effect’s clock before sweeping.', example: "staleTime: '1 minute',\ngcTime: '1 minute'" },
+    ],
+  },
+  {
+    label: 'Five operations',
+    items: [
+      { name: 'Data.query', sig: 'Data.query(label, { fetch, refetch?, tags?, seeds?, staleTime?, gcTime?, use? })', text: 'Cached pull read. fetch is any Effect; derived queries call .read() on other queries and track their dependencies automatically.', example: "export const listTodos = Data.query('listTodos', {\n  fetch: http.todos.list,\n  tags: () => [TodoList],\n})" },
+      { name: 'Data.seeded', sig: 'Data.seeded<K, V>(label, { tags?, use? })', text: 'A row with no endpoint of its own: seeds, set and update fill it; invalidating forgets it; missing rows fail with Api.NotCached.', example: "export const todoRow = Data.seeded<number, TodoRow>('todoRow', {\n  tags: (id) => [Todo.at(id)],\n})" },
+      { name: 'Data.live', sig: 'Data.live(label, { open: (key) => Stream, gcTime?, use? })', text: 'Push subscription (SSE, streaming RPC, WebSocket). Intentionally not named queryStream: no .read(), no staleTime, never a Target in invalidates; emits equal consecutive events and adds .reopen().', example: "export const todoEvents = Data.live('todoEvents', {\n  open: () => rpc.TodoEvents(undefined),\n})" },
+      { name: 'Data.mutation', sig: 'Data.mutation(label, { run, invalidates, optimistic?, seeds?, serial?, awaitRefetch?, meta?, use? })', text: 'A write returning an Effect. invalidates is required (return [] if nothing changes). Optimistic edits stack per write.', example: "export const saveTodo = Data.mutation('saveTodo', {\n  run: (t: TodoRow) => client.save(t),\n  invalidates: (t) => [Todo.at(t.id)],\n})" },
+      { name: 'Data.mutationStream', sig: 'Data.mutationStream(label, { run: (input) => Stream, invalidates, ... })', text: 'A write whose run returns a Stream of progress values. Shares the full mutation surface; a started run resolves with Option of its last item.', example: "export const importTodos = Data.mutationStream('importTodos', {\n  run: (file: File) => rpc.Import(file),\n  invalidates: () => [TodoList],\n})" },
+    ],
+  },
+  {
+    label: 'Contracts & checks',
+    items: [
+      { name: 'Api.http / Api.rpc', sig: 'Api.http(HttpApi), Api.rpc(RpcGroup)', text: 'Turns contract endpoints into plain functions usable directly in fetch, open or run. Client instances are cached per transport/protocol in ClientCache.', example: "export const http = Api.http(TodosHttp)\nexport const rpc = Api.rpc(TodosRpc)" },
+      { name: 'Api.drift', sig: 'Api.drift(Data, modules)', text: 'Test helper checking what types cannot: label matches export name, every op belongs to Data, nothing is unexported, and no two queries wrap the same contract function.', example: 'expect(Api.drift(Data, [todos])).toEqual([])' },
+    ],
+  },
+  {
+    label: 'Layers',
+    items: [
+      { name: '.layer / .layerWith', sig: 'Data.layer, Data.layerWith(...fakes)', text: 'The full service layer with plugins and clients, or selectively replaced operations via Api.fake(op, fn).', example: 'Data.layer.pipe(Layer.provide(AppLive))' },
+      { name: '.layerTest', sig: 'Data.layerTest(...Api.fake(...) | Api.real(...))', text: 'The real cache without backend services or plugins (no background timers or storage). Unfaked called operations die naming themselves.', example: 'Data.layerTest(Api.fake(getTodo, () => Effect.succeed(todo)))' },
+    ],
+  },
+];
+
+const handle: ReadonlyArray<Group> = [
+  {
+    label: 'Read & watch',
+    items: [
+      { name: 'read / refresh', sig: 'read(key): Effect<V, E, S> · refresh(key)', text: 'read returns fresh data or shares an in-flight fetch. refresh forces a newer answer.', example: 'const todo = yield* todoRow.read(7)' },
+      { name: 'peek', sig: 'peek(key): Effect<Option<V>, never, S>', text: 'Returns the currently shown value without starting a request.', example: 'const cached = yield* todoRow.peek(7)' },
+      { name: 'watch / watchFrom', sig: 'watch(key): Stream<AsyncResult<V, E>, never, S>', text: 'Live stream of entry state. watchFrom follows a Stream<K | Option<K>> (None gives Initial).', example: 'todoRow.watch(7)' },
+    ],
+  },
+  {
+    label: 'Write, edit & target',
+    items: [
+      { name: 'set / update', sig: 'set(key, value), update(key, (v) => next)', text: 'Stores a known value; if an optimistic write runs over the entry, asks again once the write ends.', example: 'yield* todoRow.set(7, todo)' },
+      { name: 'entry / edit / editAll', sig: 'op.entry(k, v), op.edit(k, fn), op.editAll(fn)', text: 'Constructors for seeds and optimistic edits, typed strictly by key and value.', example: 'todoRow.edit(t.id, (prev) => ({ ...prev, done: true }))' },
+      { name: 'at / where / Data.invalidate', sig: 'op.at(k), op.where(pred), Data.invalidate(targets, { awaitRefetch? })', text: 'Typed targets for invalidates or external events (e.g. WebSocket news).', example: 'yield* Data.invalidate([Todo.at(7), TodoList])' },
+    ],
+  },
+];
+
+const hooks: ReadonlyArray<Group> = [
+  {
+    label: 'React hooks via bind(Data, runtime)',
+    items: [
+      { name: 'useQuery', sig: 'useQuery(op, key?, { keepPrevious? }?)', text: 'Subscribes to a query, seeded row or live source. Pass Option.none() to pause.', example: 'const result = useQuery(todoRow, id, { keepPrevious: true })' },
+      { name: 'useMutation', sig: 'useMutation(mutation, { cancelOnUnmount?, showsRun? }?)', text: 'Starts runs that outlive unmount by default; exposes start, run, state and pending.', example: 'const save = useMutation(saveTodo, { showsRun: true })' },
+      { name: 'atomOf / atomFrom', sig: 'atomOf(op, key?), atomFrom(op, keyAtom, options?)', text: 'Stable Effect Atoms for derived atom graphs or Suspense.', example: 'const todoAtom = atomFrom(todoRow, selectedIdAtom)' },
+      { name: 'useRuns / useActive / useEffectRunner', sig: 'useRuns(), useActive(m), useEffectRunner(), useSubscribable(eff, init)', text: 'Observe active runs across the service, integrate Subscribables (like notices) or run service Effects in handlers.', example: 'const runs = useRuns()' },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — API: service, operations, tags and contracts"
+  description="Declare queries, seeded rows, live subscriptions and mutations as plain values on a typed Effect service."
+>
+  <DataNav current="api" />
+
+  <section class="hero">
+    <div class="wrap">
+      <span class="eyebrow">Step 1 of 3 · API</span>
+      <h1>Declare each operation <em>once</em>.</h1>
+      <p class="lede">
+        Every operation is an exported constant created by one of five words on your service.
+        No group builders, no string keys, and no second atom tree to maintain.
+      </p>
+      <p class="lede" style="font-size:var(--pk-step-0)">The next pages build on this exact service: <a href="/data/runs/">Runs</a> tracks its mutations, and <a href="/data/plugins/">Plugins</a> layers behaviors around it.</p>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap api-file">
+      <Snippet code={apiTodos} label="todos.ts" />
+      <div class="api-points">
+        <article class="card sage">
+          <h3>Typed values, not strings</h3>
+          <p><code>Api.tag&lt;number&gt;('Todo')</code> and <code>listTodos</code> are typed by the service. Passing another service's tag or wrong key is a compile error.</p>
+        </article>
+        <article class="card">
+          <h3>Indexed invalidation &amp; derived queries</h3>
+          <p>Queries calling <code>.read()</code> on other queries depend on them automatically — including optimistic edits and staleness.</p>
+        </article>
+        <article class="card peach">
+          <h3>Stacked optimistic overlays</h3>
+          <p>Concurrent edits stack over the last confirmed server value. If one fails, only its own edit rolls back.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Declaring</span>
+        <h2>One shape, five words.</h2>
+        <p>Every declaration takes a label (verified by <code>Api.drift</code>) and one options object.</p>
+      </div>
+      <ApiTree id="declarations" root="class Data extends Api.service<Data, R>()(...)" caption="service.ts" groups={declarations} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Contracts &amp; streams</span>
+        <h2>HttpApi, RpcGroup, live and streaming writes.</h2>
+        <p>Drop contract endpoints straight into <code>fetch</code>, <code>open</code> or <code>run</code> — schema changes become compile errors at the declaration.</p>
+      </div>
+      <Snippet code={apiContracts} label="contracts.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Two ways in</span>
+        <h2>The same operations in Effect and in React.</h2>
+        <p>Import <code>todoRow</code> and <code>saveTodo</code> in a workflow or a React component alike — both share one cache.</p>
+      </div>
+      <div class="grid two">
+        <Snippet code={apiEffect} label="In Effect" />
+        <Snippet code={apiReact} lang="tsx" label="In React" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Handles &amp; hooks</span>
+        <h2>Everything an operation and <code>bind</code> expose.</h2>
+      </div>
+      <ApiTree id="handle" root="todoRow / saveTodo" caption="in Effect" groups={handle} />
+      <div style="margin-top:24px">
+        <ApiTree id="hooks" root="bind(Data, runtime)" caption="in React" groups={hooks} />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card sage">
+        <span class="eyebrow">Next · step 2 of 3</span>
+        <h3>Runs &amp; notices: writes that outlive the button</h3>
+        <p>See how <code>serial</code> lanes, <code>Data.runs</code> and <code>Plugins.notices</code> turn mutations into tracked runs and toasts.</p>
+        <a class="more" href="/data/runs/">Go to Runs →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>
+
+<style>
+  .hero .lede { max-width: 62ch; }
+  .api-file {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: clamp(20px, 3vw, 32px);
+    align-items: start;
+  }
+  .api-points { display: grid; gap: 16px; }
+  @media (max-width: 960px) {
+    .api-file { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

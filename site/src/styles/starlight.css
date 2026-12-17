@@ -1,0 +1,35 @@
+/* Starlight's own variables, mapped onto the PantryKit tokens. */
+:root {
+  --sl-font: var(--pk-font-body);
+  --sl-font-mono: var(--pk-font-mono);
+  --sl-color-accent-low: #d6e6dc;
+  --sl-color-accent: var(--pk-forest);
+  --sl-color-accent-high: var(--pk-forest-deep);
+  --sl-color-white: #14201b;
+  --sl-color-gray-1: #24342d;
+  --sl-color-gray-2: #3a4b43;
+  --sl-color-gray-3: #5b6b63;
+  --sl-color-gray-4: #8b978f;
+  --sl-color-gray-5: #cfd2c6;
+  --sl-color-gray-6: #ece6d8;
+  --sl-color-gray-7: #f4eee2;
+  --sl-color-black: var(--pk-cream);
+}
+:root[data-theme='dark'] {
+  --sl-color-accent-low: #3b2a17;
+  --sl-color-accent: var(--pk-apricot);
+  --sl-color-accent-high: #fbe1c4;
+  --sl-color-white: #f4f6f2;
+  --sl-color-gray-1: #dfe6e1;
+  --sl-color-gray-2: #bcc8c1;
+  --sl-color-gray-3: #8c9a92;
+  --sl-color-gray-4: #56645d;
+  --sl-color-gray-5: #34433c;
+  --sl-color-gray-6: #1f2b26;
+  --sl-color-gray-7: #18221e;
+  --sl-color-black: #121b17;
+}
+h1, h2, h3, .site-title {
+  font-family: var(--pk-font-display);
+  letter-spacing: -0.02em;
+}

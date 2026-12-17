@@ -1,0 +1,64 @@
+---
+title: Declaring operations
+description: The five operation kinds, typed contracts, derived queries, optimistic edits and drift checks.
+---
+
+## Five operations
+
+| Word | Function | Extra requirements |
+| --- | --- | --- |
+| `Data.query` | `fetch: (key) => Effect` | nothing |
+| `Data.seeded` | none: `seeds`, `set` and `update` fill it | nothing |
+| `Data.live` | `open: (key) => Stream` | nothing |
+| `Data.mutation` | `run: (input) => Effect` | `invalidates` |
+| `Data.mutationStream` | `run: (input) => Stream` | `invalidates` |
+
+`Data.live` is intentionally not named `queryStream`: unlike `Data.mutationStream` (which shares
+`mutation`'s full write contract), a live subscription has no `.read()`, no `staleTime`, no tags and
+never appears in `invalidates`. It pushes every event while watched (even equal consecutive values)
+and reconnects via `.reopen()`.
+
+## Contracts from HttpApi and RpcGroup
+
+```ts
+export const http = Api.http(PantryHttp);
+export const rpc = Api.rpc(PantryRpc);
+
+export const listDishes = Data.query('listDishes', {
+  fetch: http.dishes.list,
+  tags: () => [DishList],
+});
+
+export const dishEvents = Data.live('dishEvents', {
+  open: () => rpc.KitchenEvents(undefined),
+});
+```
+
+Contract helpers cache client instances per transport/protocol in `ClientCache`, so every operation in
+a service shares one built client.
+
+## Derived queries and stacked optimistic edits
+
+When a query's `fetch` calls `.read()` on other queries, the engine records the versions (`epoch`) it
+read. Whenever a source invalidates or receives an optimistic edit, the derived query recomputes and
+carries the same staleness lifetime — with no tags needed on the derived query.
+
+Write `optimistic` edits as transformations over what is currently cached (`edit` / `editAll`) rather
+than snapshots captured in a closure, so overlapping writes fold cleanly and failures roll back
+only the failed write's own edit:
+
+```ts
+export const addServings = Data.mutation('addServings', {
+  run: ({ id, by }: { id: string; by: number }) => http.dishes.addServings({ params: { id }, payload: { by } }),
+  optimistic: ({ id, by }) => [getDish.edit(id, (dish) => ({ ...dish, servings: Math.max(1, dish.servings + by) }))],
+  invalidates: ({ id }) => [getDish.at(id), DishList],
+});
+```
+
+## Keeping declarations honest
+
+In your test suite, assert `Api.drift(Data, modules)` returns `[]`. It catches:
+
+- A label string that does not match the exported variable name.
+- An operation nobody exported, or belonging to another service.
+- Two queries given the same bare contract function directly.
