@@ -2,7 +2,7 @@ export const service = `
 import { Api } from '@pantrykit/data'
 import * as Plugins from '@pantrykit/data/plugins'
 
-export const Note = Api.tag<number>('Note')
+export const Note = Api.tag<NoteId>('Note') // branded ID from Schema.brand
 
 export class Data extends Api.service<Data, NotesClient>()('Notes', {
   staleTime: '1 minute',
@@ -11,7 +11,7 @@ export class Data extends Api.service<Data, NotesClient>()('Notes', {
 }) {}
 
 export const getNote = Data.query('getNote', {
-  fetch: (id: number) => NotesClient.use((c) => c.get(id)),
+  fetch: (id: NoteId) => NotesClient.use((c) => c.get(id)),
   tags: (id) => [Note.at(id)],
 })
 
@@ -29,7 +29,7 @@ import { Atom } from 'effect/reactivity'
 export const runtime = Atom.runtime(Data.layer.pipe(Layer.provide(AppLive)))
 export const { useQuery, useMutation } = bind(Data, runtime)
 
-function Editor({ id }: { id: number }) {
+function Editor({ id }: { id: NoteId }) {
   const note = useQuery(getNote, id)
   const save = useMutation(saveNote, { showsRun: true })
 

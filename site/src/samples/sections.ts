@@ -6,7 +6,7 @@ export const apiTodos = `
 import { Api } from '@pantrykit/data'
 import * as Plugins from '@pantrykit/data/plugins'
 
-export const Todo = Api.tag<number>('Todo')
+export const Todo = Api.tag<TodoId>('Todo') // branded ID from Schema.brand
 export const TodoList = Api.tag('TodoList')
 
 export class Data extends Api.service<Data, TodosClient>()('Todos', {
@@ -16,7 +16,7 @@ export class Data extends Api.service<Data, TodosClient>()('Todos', {
   plugins: [Plugins.focusRefetch()],
 }) {}
 
-export const todoRow = Data.seeded<number, TodoRow>('todoRow', {
+export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {
   tags: (id) => [Todo.at(id)],
 })
 
@@ -41,7 +41,7 @@ export const saveTodo = Data.mutation('saveTodo', {
 
 export const apiEffect = `
 // A query or mutation is a plain value: import and use it directly
-const todo = yield* todoRow.read(7)
+const todo = yield* todoRow.read(todoId)
 
 // Writes run inside your fiber, or detached via .start()
 yield* saveTodo({ ...todo, done: true })
@@ -61,7 +61,7 @@ export const apiReact = `
 export const runtime = Atom.runtime(Data.layer.pipe(Layer.provide(AppLive)))
 export const { useQuery, useMutation, atomFrom } = bind(Data, runtime)
 
-function TodoView({ id }: { id: number }) {
+function TodoView({ id }: { id: TodoId }) {
   const result = useQuery(todoRow, id)
   const save = useMutation(saveTodo, { showsRun: true })
 
@@ -128,7 +128,7 @@ const importing = yield* importTodos.start(file)
 
 export const laneSample = `
 // A shared tag puts saveTodo and toggleTodo for todo #7 on one queue
-const Todo = Api.tag<number>('Todo')
+const Todo = Api.tag<TodoId>('Todo') // branded ID from Schema.brand
 
 export const saveTodo = Data.mutation('saveTodo', {
   run: (t: TodoRow) => client.save(t),
@@ -137,7 +137,7 @@ export const saveTodo = Data.mutation('saveTodo', {
 })
 
 export const toggleTodo = Data.mutation('toggleTodo', {
-  run: (id: number) => client.toggle(id),
+  run: (id: TodoId) => client.toggle(id),
   serial: (id) => Todo.at(id),
   invalidates: (id) => [Todo.at(id)],
 })

@@ -19,7 +19,7 @@ The second type argument of `Api.service` lists every Effect service your operat
 ```ts
 import { Api } from '@pantrykit/data';
 
-export const Note = Api.tag<number>('Note');
+export const Note = Api.tag<NoteId>('Note'); // branded ID from Schema.brand
 
 export class Data extends Api.service<Data, NotesClient>()('Notes', {
   staleTime: '1 minute',
@@ -34,7 +34,7 @@ required on every write so nothing forgets to declare what changed.
 
 ```ts
 export const getNote = Data.query('getNote', {
-  fetch: (id: number) => NotesClient.use((c) => c.get(id)),
+  fetch: (id: NoteId) => NotesClient.use((c) => c.get(id)),
   tags: (id) => [Note.at(id)],
 });
 
@@ -55,8 +55,8 @@ import { Effect, Layer } from 'effect';
 const NotesLive = Data.layer.pipe(Layer.provide(NotesClientLive));
 
 const program = Effect.gen(function* () {
-  const note = yield* getNote.read(7); // asks the server
-  yield* getNote.read(7); // fresh for a minute: answered from cache
+  const note = yield* getNote.read(noteId); // asks the server
+  yield* getNote.read(noteId); // fresh for a minute: answered from cache
   yield* saveNote({ ...note, text: 'Buy oat milk' }); // marks Note.at(7) stale
 });
 ```
@@ -72,7 +72,7 @@ import { Atom, AsyncResult } from 'effect/reactivity';
 export const runtime = Atom.runtime(NotesLive);
 export const { useQuery, useMutation } = bind(Data, runtime);
 
-function NoteView({ id }: { id: number }) {
+function NoteView({ id }: { id: NoteId }) {
   const result = useQuery(getNote, id);
   const save = useMutation(saveNote, { showsRun: true });
 

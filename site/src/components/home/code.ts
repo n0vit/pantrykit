@@ -61,8 +61,8 @@ export const saveAtom = runtime.fn(
 )
 `,
   pk: `
-export const Todo = Api.tag<number>('Todo')
-export const Project = Api.tag<number>('Project')
+export const Todo = Api.tag<TodoId>('Todo') // branded ID from Schema.brand
+export const Project = Api.tag<ProjectId>('Project')
 export const TodoSearch = Api.tag('TodoSearch')
 
 export const saveTodo = Todos.mutation('saveTodo', {

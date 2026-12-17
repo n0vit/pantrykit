@@ -10,7 +10,7 @@ const declarations: ReadonlyArray<Group> = [
     label: 'The service & tags',
     items: [
       { name: 'Api.service', sig: "class Data extends Api.service<Data, R>()('Name', { staleTime, gcTime, meta?, plugins? }) {}", text: 'Owns the cache, run journal and service policy. Functions can use anything in R.', example: "export class Data extends Api.service<Data, TodosClient>()('Todos', {\n  staleTime: '30 seconds',\n  gcTime: '5 minutes',\n}) {}" },
-      { name: 'Api.tag', sig: 'Api.tag<K = never>(label)', text: 'Names a fact shared across queries. A keyed tag takes .at(key) on entries and targets; bare tag matches every key.', example: "export const Todo = Api.tag<number>('Todo')\n// tags: (id) => [Todo.at(id)]" },
+      { name: 'Api.tag', sig: 'Api.tag<K = never>(label)', text: 'Names a fact shared across queries. A keyed tag takes .at(key) on entries and targets; bare tag matches every key.', example: "export const Todo = Api.tag<TodoId>('Todo') // branded ID from Schema.brand\n// tags: (id) => [Todo.at(id)]" },
       { name: 'staleTime / gcTime', sig: 'Duration.Input (on service, overridable per query)', text: 'How long an answer stays fresh, and how long an unused entry waits on Effect’s clock before sweeping.', example: "staleTime: '1 minute',\ngcTime: '1 minute'" },
     ],
   },
@@ -18,7 +18,7 @@ const declarations: ReadonlyArray<Group> = [
     label: 'Five operations',
     items: [
       { name: 'Data.query', sig: 'Data.query(label, { fetch, refetch?, tags?, seeds?, staleTime?, gcTime?, use? })', text: 'Cached pull read. fetch is any Effect; derived queries call .read() on other queries and track their dependencies automatically.', example: "export const listTodos = Data.query('listTodos', {\n  fetch: http.todos.list,\n  tags: () => [TodoList],\n})" },
-      { name: 'Data.seeded', sig: 'Data.seeded<K, V>(label, { tags?, use? })', text: 'A row with no endpoint of its own: seeds, set and update fill it; invalidating forgets it; missing rows fail with Api.NotCached.', example: "export const todoRow = Data.seeded<number, TodoRow>('todoRow', {\n  tags: (id) => [Todo.at(id)],\n})" },
+      { name: 'Data.seeded', sig: 'Data.seeded<K, V>(label, { tags?, use? })', text: 'A row with no endpoint of its own: seeds, set and update fill it; invalidating forgets it; missing rows fail with Api.NotCached.', example: "export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {\n  tags: (id) => [Todo.at(id)],\n})" },
       { name: 'Data.live', sig: 'Data.live(label, { open: (key) => Stream, gcTime?, use? })', text: 'Push subscription (SSE, streaming RPC, WebSocket). Intentionally not named queryStream: no .read(), no staleTime, never a Target in invalidates; emits equal consecutive events and adds .reopen().', example: "export const todoEvents = Data.live('todoEvents', {\n  open: () => rpc.TodoEvents(undefined),\n})" },
       { name: 'Data.mutation', sig: 'Data.mutation(label, { run, invalidates, optimistic?, seeds?, serial?, awaitRefetch?, meta?, use? })', text: 'A write returning an Effect. invalidates is required (return [] if nothing changes). Optimistic edits stack per write.', example: "export const saveTodo = Data.mutation('saveTodo', {\n  run: (t: TodoRow) => client.save(t),\n  invalidates: (t) => [Todo.at(t.id)],\n})" },
       { name: 'Data.mutationStream', sig: 'Data.mutationStream(label, { run: (input) => Stream, invalidates, ... })', text: 'A write whose run returns a Stream of progress values. Shares the full mutation surface; a started run resolves with Option of its last item.', example: "export const importTodos = Data.mutationStream('importTodos', {\n  run: (file: File) => rpc.Import(file),\n  invalidates: () => [TodoList],\n})" },
@@ -96,7 +96,7 @@ const hooks: ReadonlyArray<Group> = [
       <div class="api-points">
         <article class="card sage">
           <h3>Typed values, not strings</h3>
-          <p><code>Api.tag&lt;number&gt;('Todo')</code> and <code>listTodos</code> are typed by the service. Passing another service's tag or wrong key is a compile error.</p>
+          <p><code>Api.tag&lt;TodoId&gt;('Todo')</code> and <code>listTodos</code> are typed by the service — branded Schema IDs plug straight in, so passing a plain number or another service's tag is a compile error.</p>
         </article>
         <article class="card">
           <h3>Indexed invalidation &amp; derived queries</h3>

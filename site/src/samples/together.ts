@@ -2,7 +2,7 @@
 // Keep them in step with those files.
 
 export const api = `
-export const TodoTag = Api.tag<number>('Demo/Todo')
+export const TodoTag = Api.tag<number>('Demo/Todo') // or a branded TodoId from Schema.brand
 export const TodoList = Api.tag('Demo/TodoList')
 
 export class TodosData extends Api.service<TodosData, TodosServer>()('Demo/Todos', {
