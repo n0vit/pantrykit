@@ -97,7 +97,7 @@ const all = groups.flatMap((g) => g.items);
 <style>
   .api-tree {
     display: grid;
-    grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
     gap: 16px;
     padding: clamp(16px, 3vw, 28px);
     border-radius: var(--pk-radius-l);
@@ -194,6 +194,8 @@ const all = groups.flatMap((g) => g.items);
   .sig {
     margin: 0 0 10px;
     color: #f0b477;
+    line-height: 1.55;
+    white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
   .sig code {
@@ -203,6 +205,7 @@ const all = groups.flatMap((g) => g.items);
     margin: 0 0 12px;
     color: #d5dfd9;
     font-size: var(--pk-step--1);
+    line-height: 1.55;
   }
   .detail :global(pre) {
     margin: 0;

@@ -10,19 +10,105 @@ const shipped: ReadonlyArray<Group> = [
   {
     label: 'Cache & request plugins (Host / Hooks)',
     items: [
-      { name: 'Plugins.retry', sig: 'Plugins.retry({ times?, schedule?, while? })', text: 'Repeats failed query requests. Leaves mutations alone (retries for writes belong inside run).', example: 'use: [Plugins.retry({ times: 2 })]' },
-      { name: 'Plugins.poll', sig: 'Plugins.poll(interval)', text: 'Refreshes an entry on Effect’s clock while someone watches it.', example: "use: [Plugins.poll('15 seconds')]" },
-      { name: 'Plugins.persist', sig: 'Plugins.persist({ schema, id })', text: 'Restores the last confirmed value on first read (requiring PersistStore) and forgets invalidated seeded rows.', example: "use: [Plugins.persist({ schema: Stats, id: () => 'stats' })]" },
-      { name: 'Plugins.focusRefetch', sig: 'Plugins.focusRefetch(signal?)', text: 'Asks stale watched entries again when returning to the tab (or when a custom stream emits).', example: 'plugins: [Plugins.focusRefetch()]' },
-      { name: 'Plugins.log', sig: 'Plugins.log((entry: LogEntry) => void)', text: 'Logs Asked, Answered, Written, Invalidated and Swept events for devtools or tests.', example: 'plugins: [Plugins.log((e) => console.debug(e))]' },
-      { name: 'Plugins.reactivityBridge', sig: 'Plugins.reactivityBridge(byLabel)', text: 'Invalidates matching Data entries whenever legacy Reactivity keys fire.', example: "plugins: [Plugins.reactivityBridge({ listTodos: ['legacy-todos'] })]" },
+      {
+        name: 'Plugins.retry',
+        sig: 'Plugins.retry({ times?, schedule?, while? }): Api.Plugin',
+        text: 'Wraps query fetches with Effect.retry using a count, schedule, or error predicate. Leaves mutations alone, because retrying a write belongs explicitly inside run.',
+        example: `export const getTodo = Data.query('getTodo', {
+  fetch: (id: TodoId) => http.todos.get({ params: { id } }),
+  use: [
+    Plugins.retry({
+      times: 2,
+      while: (err) => err._tag === 'Unavailable',
+    }),
+  ],
+})`,
+      },
+      {
+        name: 'Plugins.poll',
+        sig: 'Plugins.poll(interval: Duration.Input): Api.Plugin',
+        text: 'Refreshes watched entries periodically on Effect’s clock and stops automatically when the last subscriber leaves. Deterministic under TestClock.',
+        example: `export const getStats = Data.query('getStats', {
+  fetch: http.stats.get,
+  use: [Plugins.poll('15 seconds')],
+})`,
+      },
+      {
+        name: 'Plugins.persist',
+        sig: 'Plugins.persist({ schema, id }): Api.Plugin<K, V, PersistStore>',
+        text: 'Hydrates entries synchronously from PersistStore on creation (marked stale unless seeded) and cleans up invalidated seeded rows. Adding it puts PersistStore in Data.layer’s requirements.',
+        example: `export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {
+  tags: (id) => [Todo.at(id)],
+  use: [Plugins.persist({ schema: TodoSchema, id: (id) => \`todo:\${id}\` })],
+})
+
+// Provide storage once at app startup:
+const layer = Data.layer.pipe(Layer.provide(Plugins.PersistStore.layerLocalStorage))`,
+      },
+      {
+        name: 'Plugins.focusRefetch',
+        sig: 'Plugins.focusRefetch(signal?: Stream<unknown>): Api.Plugin',
+        text: 'Refetches stale watched entries whenever the browser tab becomes visible again (windowFocus), or whenever a custom Stream<unknown> emits.',
+        example: `export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  plugins: [Plugins.focusRefetch()], // or Plugins.focusRefetch(myWakeSignal)
+}) {}`,
+      },
+      {
+        name: 'Plugins.log',
+        sig: 'Plugins.log(write: (entry: LogEntry) => void): Api.Plugin',
+        text: 'Observes Asked, Answered, Written, Invalidated and Swept cache events in a human-readable LogEntry format for devtools panels, telemetry, or tests.',
+        example: `const events: Array<Plugins.LogEntry> = []
+
+export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  plugins: [Plugins.log((entry) => events.push(entry))],
+}) {}`,
+      },
+      {
+        name: 'Plugins.reactivityBridge',
+        sig: 'Plugins.reactivityBridge(table: () => ReadonlyArray<[key, targets]>): Api.Plugin<..., Reactivity>',
+        text: 'Bridges legacy Effect Reactivity keys with Data targets in both directions: invalidating an old key marks matching queries stale, and Data invalidations emit the bridged key.',
+        example: `export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  plugins: [
+    Plugins.reactivityBridge(() => [
+      ['legacy-todos', [TodoList, Todo]],
+    ]),
+  ],
+}) {}`,
+      },
     ],
   },
   {
     label: 'Run-journal plugins (Data.runs)',
     items: [
-      { name: 'Plugins.notices', sig: 'Plugins.notices(Data, { when, keepSuccess? })', text: 'Produces a Subscribable list of active and failed run notices; respects showsRun and retry chains.', example: 'Plugins.notices(Data, { when: (r) => r.meta.toast !== null })' },
-      { name: 'Plugins.guardUnload', sig: 'Plugins.guardUnload(Data, blocks?)', text: 'Asks beforeunload when an active run matches blocks.', example: 'Plugins.guardUnload(Data, (r) => r.meta.toast !== null)' },
+      {
+        name: 'Plugins.notices',
+        sig: 'Plugins.notices(Data, { when, keepSuccess? }): Effect<Notices<Meta>, never, S | Scope>',
+        text: 'Produces a Subscribable list of active and failed run notices for toasts. Automatically hides runs while UI shows them (showsRun), collapses retries onto one notice id, and expires successes after keepSuccess.',
+        example: `export const ToastsLive = Layer.effect(
+  Toasts,
+  Plugins.notices(Data, {
+    when: (run) => run.meta.toast !== null,
+    keepSuccess: '3 seconds',
+  }),
+)`,
+      },
+      {
+        name: 'Plugins.guardUnload',
+        sig: 'Plugins.guardUnload(Data, blocks?): Effect<void, never, S | Scope>',
+        text: 'Attaches a browser beforeunload prompt while any active run matches blocks (defaulting to every active run), preventing accidental tab closes mid-write.',
+        example: `export const AppLayer = Layer.mergeAll(
+  Data.layer,
+  Layer.effectDiscard(
+    Plugins.guardUnload(Data, (run) => run.meta.toast !== null),
+  ),
+)`,
+      },
     ],
   },
 ];
@@ -31,9 +117,46 @@ const interfaceTree: ReadonlyArray<Group> = [
   {
     label: 'Api.Plugin & Hooks',
     items: [
-      { name: 'query / mutation', sig: 'query({ op, key }, fetch), mutation({ op, input }, run)', text: 'Around-interceptors for fetches and write runs. R requirements flow directly into Data.layer.', example: 'query: (_entry, fetch) => conn.waitOnline.pipe(Effect.andThen(fetch))' },
-      { name: 'created / watched', sig: 'created(entry), watched(entry): Effect<void>', text: 'created runs synchronously on entry creation (used by persist); watched forks while listeners > 0.', example: 'watched: (entry) => host.refresh(entry).pipe(Effect.delay(ms), Effect.forever)' },
-      { name: 'event', sig: 'event(e: EngineEvent)', text: 'Receives Asked, Answered, Written, Invalidated (scoped for per-op plugins) and Swept.', example: "event: (e) => { if (e._tag === 'Invalidated') ... }" },
+      {
+        name: 'query / mutation',
+        sig: 'query(call: { op, key }, fetch): Effect<A, E, R>\nmutation(call: { op, input, run }, exec): Effect<A, E, R>',
+        text: 'Around-interceptors wrapping every query fetch or mutation execution (inside its lane, before sending). Any service R used inside the hook automatically flows into Data.layer.',
+        example: `const pauseOffline: Api.Plugin<unknown, unknown, Connection> = {
+  name: 'pauseOffline',
+  setup: (host) => ({
+    query: (_call, fetch) => Connection.use((c) => c.waitOnline).pipe(Effect.andThen(fetch)),
+    mutation: (_call, exec) => Connection.use((c) => c.waitOnline).pipe(Effect.andThen(exec)),
+  }),
+}`,
+      },
+      {
+        name: 'created / watched',
+        sig: 'created(entry: EntryView): void\nwatched(entry: EntryView): Effect<void, never, R>',
+        text: 'created runs synchronously the moment an entry is allocated (ideal for host.restore). watched forks an Effect while an entry has at least one listener and interrupts it when the last listener leaves.',
+        example: `setup: (host) => ({
+  created: (entry) => {
+    const raw = localStorage.getItem(entry.op.label)
+    if (raw !== null) host.restore(entry, JSON.parse(raw))
+  },
+  watched: (entry) =>
+    host.refresh(entry).pipe(Effect.delay('30 seconds'), Effect.forever),
+})`,
+      },
+      {
+        name: 'event',
+        sig: 'event(e: EngineEvent): void',
+        text: 'Fires after a batch settles with Asked, Answered, Written, Invalidated or Swept. Per-operation plugins receive events scoped to their own op.',
+        example: `setup: () => ({
+  event: (e) => {
+    if (e._tag === 'Answered' && !e.accepted) {
+      console.debug(\`Dropped stale answer for \${e.entry.op.label}\`)
+    }
+    if (e._tag === 'Invalidated') {
+      console.debug(\`\${e.entries.length} entries marked stale\`)
+    }
+  },
+})`,
+      },
     ],
   },
 ];
