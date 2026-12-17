@@ -3,7 +3,7 @@ import DataNav from '../../components/DataNav.astro';
 import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
 import Snippet from '../../components/Snippet.astro';
 import Marketing from '../../layouts/Marketing.astro';
-import { apiContracts, apiEffect, apiReact, apiTodos } from '../../samples/sections.ts';
+import { apiContracts, apiEffect, apiReact, apiSeeded, apiTodos } from '../../samples/sections.ts';
 
 const declarations: ReadonlyArray<Group> = [
   {
@@ -44,17 +44,17 @@ const handle: ReadonlyArray<Group> = [
   {
     label: 'Read & watch',
     items: [
-      { name: 'read / refresh', sig: 'read(key): Effect<V, E, S> · refresh(key)', text: 'read returns fresh data or shares an in-flight fetch. refresh forces a newer answer.', example: 'const todo = yield* todoRow.read(7)' },
-      { name: 'peek', sig: 'peek(key): Effect<Option<V>, never, S>', text: 'Returns the currently shown value without starting a request.', example: 'const cached = yield* todoRow.peek(7)' },
-      { name: 'watch / watchFrom', sig: 'watch(key): Stream<AsyncResult<V, E>, never, S>', text: 'Live stream of entry state. watchFrom follows a Stream<K | Option<K>> (None gives Initial).', example: 'todoRow.watch(7)' },
+      { name: 'read / refresh', sig: 'read(key): Effect<V, E, S> · refresh(key)', text: 'read returns fresh data or shares an in-flight fetch. refresh forces a newer answer.', example: 'const todo = yield* getTodo.read(todoId)' },
+      { name: 'peek', sig: 'peek(key): Effect<Option<V>, never, S>', text: 'Returns the currently shown value without starting a request.', example: 'const cached = yield* getTodo.peek(todoId)' },
+      { name: 'watch / watchFrom', sig: 'watch(key): Stream<AsyncResult<V, E>, never, S>', text: 'Live stream of entry state. watchFrom follows a Stream<K | Option<K>> (None gives Initial).', example: 'getTodo.watch(todoId)' },
     ],
   },
   {
     label: 'Write, edit & target',
     items: [
-      { name: 'set / update', sig: 'set(key, value), update(key, (v) => next)', text: 'Stores a known value; if an optimistic write runs over the entry, asks again once the write ends.', example: 'yield* todoRow.set(7, todo)' },
-      { name: 'entry / edit / editAll', sig: 'op.entry(k, v), op.edit(k, fn), op.editAll(fn)', text: 'Constructors for seeds and optimistic edits, typed strictly by key and value.', example: 'todoRow.edit(t.id, (prev) => ({ ...prev, done: true }))' },
-      { name: 'at / where / Data.invalidate', sig: 'op.at(k), op.where(pred), Data.invalidate(targets, { awaitRefetch? })', text: 'Typed targets for invalidates or external events (e.g. WebSocket news).', example: 'yield* Data.invalidate([Todo.at(7), TodoList])' },
+      { name: 'set / update', sig: 'set(key, value), update(key, (v) => next)', text: 'Stores a known value; if an optimistic write runs over the entry, asks again once the write ends.', example: 'yield* getTodo.set(todoId, todo)' },
+      { name: 'entry / edit / editAll', sig: 'op.entry(k, v), op.edit(k, fn), op.editAll(fn)', text: 'Constructors for seeds and optimistic edits, typed strictly by key and value.', example: 'getTodo.edit(t.id, (prev) => ({ ...prev, done: true }))' },
+      { name: 'at / where / Data.invalidate', sig: 'op.at(k), op.where(pred), Data.invalidate(targets, { awaitRefetch? })', text: 'Typed targets for invalidates or external events (e.g. WebSocket news).', example: 'yield* Data.invalidate([Todo.at(todoId), TodoList])' },
     ],
   },
 ];
@@ -63,9 +63,9 @@ const hooks: ReadonlyArray<Group> = [
   {
     label: 'React hooks via bind(Data, runtime)',
     items: [
-      { name: 'useQuery', sig: 'useQuery(op, key?, { keepPrevious? }?)', text: 'Subscribes to a query, seeded row or live source. Pass Option.none() to pause.', example: 'const result = useQuery(todoRow, id, { keepPrevious: true })' },
+      { name: 'useQuery', sig: 'useQuery(op, key?, { keepPrevious? }?)', text: 'Subscribes to a query, seeded row or live source. Pass Option.none() to pause.', example: 'const result = useQuery(getTodo, id, { keepPrevious: true })' },
       { name: 'useMutation', sig: 'useMutation(mutation, { cancelOnUnmount?, showsRun? }?)', text: 'Starts runs that outlive unmount by default; exposes start, run, state and pending.', example: 'const save = useMutation(saveTodo, { showsRun: true })' },
-      { name: 'atomOf / atomFrom', sig: 'atomOf(op, key?), atomFrom(op, keyAtom, options?)', text: 'Stable Effect Atoms for derived atom graphs or Suspense.', example: 'const todoAtom = atomFrom(todoRow, selectedIdAtom)' },
+      { name: 'atomOf / atomFrom', sig: 'atomOf(op, key?), atomFrom(op, keyAtom, options?)', text: 'Stable Effect Atoms for derived atom graphs or Suspense.', example: 'const todoAtom = atomFrom(getTodo, selectedIdAtom)' },
       { name: 'useRuns / useActive / useEffectRunner', sig: 'useRuns(), useActive(m), useEffectRunner(), useSubscribable(eff, init)', text: 'Observe active runs across the service, integrate Subscribables (like notices) or run service Effects in handlers.', example: 'const runs = useRuns()' },
     ],
   },
@@ -124,6 +124,17 @@ const hooks: ReadonlyArray<Group> = [
   <section class="section" style="padding-top:0">
     <div class="wrap">
       <div class="section-head">
+        <span class="eyebrow">Seeded rows</span>
+        <h2>Skip the detail fetch with <code>Data.seeded</code>.</h2>
+        <p>When a list query already returns full rows and there is no separate single-row endpoint, declare a <code>Data.seeded</code> entry. Queries and mutations populate it via <code>seeds</code>; reading a row hits cache with no extra request, and invalidating forgets it.</p>
+      </div>
+      <Snippet code={apiSeeded} label="seeded.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
         <span class="eyebrow">Contracts &amp; streams</span>
         <h2>HttpApi, RpcGroup, live and streaming writes.</h2>
         <p>Drop contract endpoints straight into <code>fetch</code>, <code>open</code> or <code>run</code> — schema changes become compile errors at the declaration.</p>
@@ -137,7 +148,7 @@ const hooks: ReadonlyArray<Group> = [
       <div class="section-head">
         <span class="eyebrow">Two ways in</span>
         <h2>The same operations in Effect and in React.</h2>
-        <p>Import <code>todoRow</code> and <code>saveTodo</code> in a workflow or a React component alike — both share one cache.</p>
+        <p>Import <code>getTodo</code> and <code>saveTodo</code> in a workflow or a React component alike — both share one cache.</p>
       </div>
       <div class="grid two">
         <Snippet code={apiEffect} label="In Effect" />
@@ -152,7 +163,7 @@ const hooks: ReadonlyArray<Group> = [
         <span class="eyebrow">Handles &amp; hooks</span>
         <h2>Everything an operation and <code>bind</code> expose.</h2>
       </div>
-      <ApiTree id="handle" root="todoRow / saveTodo" caption="in Effect" groups={handle} />
+      <ApiTree id="handle" root="getTodo / saveTodo" caption="in Effect" groups={handle} />
       <div style="margin-top:24px">
         <ApiTree id="hooks" root="bind(Data, runtime)" caption="in React" groups={hooks} />
       </div>

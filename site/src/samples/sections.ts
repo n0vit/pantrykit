@@ -16,32 +16,48 @@ export class Data extends Api.service<Data, TodosClient>()('Todos', {
   plugins: [Plugins.focusRefetch()],
 }) {}
 
-export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {
+export const getTodo = Data.query('getTodo', {
+  fetch: (id: TodoId) => http.todos.get({ params: { id } }),
   tags: (id) => [Todo.at(id)],
 })
 
 export const listTodos = Data.query('listTodos', {
   fetch: http.todos.list, // plain HttpApi endpoint goes straight in
   tags: () => [TodoList],
-  seeds: (rows) => rows.map((t) => todoRow.entry(t.id, t)),
 })
 
 export const saveTodo = Data.mutation('saveTodo', {
   run: (t: TodoRow) => http.todos.save({ params: { id: t.id }, payload: t }),
   serial: (t) => Todo.at(t.id),
   optimistic: (t) => [
-    todoRow.edit(t.id, () => t),
+    getTodo.edit(t.id, () => t),
     listTodos.editAll((rows) => rows.map((r) => (r.id === t.id ? t : r))),
   ],
-  seeds: (saved) => [todoRow.entry(saved.id, saved)],
   invalidates: (t) => [Todo.at(t.id), TodoList],
   meta: { toast: { doing: 'Saving todo…', done: 'Saved' } },
 })
 `;
 
+export const apiSeeded = `
+// No fetch endpoint of its own — populated by other operations via \`seeds\`
+export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {
+  tags: (id) => [Todo.at(id)],
+})
+
+export const listTodos = Data.query('listTodos', {
+  fetch: http.todos.list,
+  tags: () => [TodoList],
+  // Fill every row when the list arrives, so opening a todo asks for nothing
+  seeds: (rows) => rows.map((t) => todoRow.entry(t.id, t)),
+})
+
+// Read or subscribe like any query (missing rows fail with Api.NotCached)
+const todo = yield* todoRow.read(todoId)
+`;
+
 export const apiEffect = `
 // A query or mutation is a plain value: import and use it directly
-const todo = yield* todoRow.read(todoId)
+const todo = yield* getTodo.read(todoId)
 
 // Writes run inside your fiber, or detached via .start()
 yield* saveTodo({ ...todo, done: true })
@@ -62,7 +78,7 @@ export const runtime = Atom.runtime(Data.layer.pipe(Layer.provide(AppLive)))
 export const { useQuery, useMutation, atomFrom } = bind(Data, runtime)
 
 function TodoView({ id }: { id: TodoId }) {
-  const result = useQuery(todoRow, id)
+  const result = useQuery(getTodo, id)
   const save = useMutation(saveTodo, { showsRun: true })
 
   return AsyncResult.match(result, {
