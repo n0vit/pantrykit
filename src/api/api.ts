@@ -13,4 +13,11 @@ export type {
 export type { FollowOptions } from './follow.ts';
 export type { Subscribable } from './observable.ts';
 export * from './service.ts';
-export { isSettled, type Run, type RunEvent, type Runs, type RunState } from './write/runs.ts';
+export {
+  isSettled,
+  type Run,
+  type RunEvent,
+  type RunResult,
+  type Runs,
+  type RunState,
+} from './write/runs.ts';

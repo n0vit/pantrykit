@@ -8,6 +8,7 @@ import { EMPTY_ARRAY } from '../engine/entry.ts';
 import { tagKeyOf } from '../engine/keymap.ts';
 import { makeSpanCache, type SeedWrite, type WriteOp } from '../engine/model.ts';
 import { Observable } from '../observable.ts';
+import { interrupted, queued, running } from './runResult.ts';
 import { isSettled, makeRuns, type Run, type Runs, type RunState, stateOf } from './runs.ts';
 import { holdingNone, makeLanes } from './serial.ts';
 
@@ -63,10 +64,7 @@ export const makeWriter = (
       { op, input, meta, retryOf, element }: Begin,
       context: Context.Context<never>
     ): readonly [Run<any, any, any, any, any>, Exit.Exit<unknown, unknown> | undefined] => {
-      const state = new Observable<RunState<unknown, unknown, unknown>>({
-        _tag: 'Running',
-        progress: Option.none(),
-      });
+      const state = new Observable<RunState<unknown, unknown, unknown>>(running());
       const ended = Deferred.makeUnsafe<unknown, unknown>();
       let fiber: Fiber.Fiber<unknown, unknown> | undefined;
       let cancelled = false;
@@ -90,10 +88,10 @@ export const makeWriter = (
       };
       if (!engine.isOpen()) {
         // A run kept from before the service closed: nothing is left that could run it.
-        const interrupted = Exit.interrupt();
-        state.set({ _tag: 'Cancelled' });
-        Deferred.doneUnsafe(ended, interrupted);
-        return [run, interrupted];
+        const exit = Exit.interrupt();
+        state.set(interrupted);
+        Deferred.doneUnsafe(ended, exit);
+        return [run, exit];
       }
       /** How the write itself ended. Cancelling the wait for a refetch does not change that. */
       let outcome: Exit.Exit<unknown, unknown> | undefined;
@@ -112,14 +110,14 @@ export const makeWriter = (
 
       let write: Write | undefined;
       const call = Effect.suspend(() => {
-        state.set({ _tag: 'Running', progress: Option.none() });
+        state.set(running());
         const answer = functionOf(op, op.run)(input);
         if (op.kind === 'mutation') return answer as Effect.Effect<unknown, unknown>;
         let last: Option.Option<unknown> = Option.none();
         return Effect.map(
           Stream.runForEach(answer as Stream.Stream<unknown, unknown>, (value) => {
             last = Option.some(value);
-            state.set({ _tag: 'Running', progress: last });
+            state.set(running(last));
             return element?.(value) ?? Effect.void;
           }),
           () => last
@@ -148,7 +146,7 @@ export const makeWriter = (
           ? settled
           : Effect.suspend(() => {
               const { scope, key } = laneOf(op, op.serial!(input));
-              return inLane(scope, key, () => state.set({ _tag: 'Queued' }), settled);
+              return inLane(scope, key, () => state.set(queued), settled);
             });
       let stale: ReadonlyArray<Entry> = EMPTY_ARRAY;
       const settle = (exit: Exit.Exit<unknown, unknown>) => {

@@ -1,14 +1,8 @@
 import { Cause, Effect, Exit, type Option, PubSub, Stream } from 'effect';
 import { Observable, notify, type Subscribable } from '../observable.ts';
+import { failure, interrupted, isSettled, type RunResult, type RunState, success } from './runResult.ts';
 
-/** The state of one call of a mutation. */
-export type RunState<A = unknown, E = unknown, P = unknown> =
-  /** Waiting for its turn in its `serial` lane. */
-  | { readonly _tag: 'Queued' }
-  | { readonly _tag: 'Running'; readonly progress: Option.Option<P> }
-  | { readonly _tag: 'Succeeded'; readonly value: A }
-  | { readonly _tag: 'Failed'; readonly cause: Cause.Cause<E> }
-  | { readonly _tag: 'Cancelled' };
+export { isSettled, type RunResult, type RunState };
 
 /** One call of a mutation. Every call is a run, whoever makes it. */
 export interface Run<I = unknown, A = unknown, E = unknown, P = unknown, Meta = unknown> {
@@ -48,9 +42,6 @@ export interface Runs<Meta = unknown> {
   /** Hears every run that is dismissed. Returns how to stop. */
   readonly onDismiss: (listener: (run: { readonly id: number }) => void) => () => void;
 }
-
-export const isSettled = (state: RunState<any, any, any>) =>
-  state._tag !== 'Queued' && state._tag !== 'Running';
 
 export const makeRuns = Effect.gen(function* () {
   const pubsub = yield* PubSub.unbounded<RunEvent<any>>();
@@ -106,7 +97,7 @@ export const makeRuns = Effect.gen(function* () {
 
 export const stateOf = <A, E>(exit: Exit.Exit<A, E>): RunState<A, E, never> =>
   Exit.isSuccess(exit)
-    ? { _tag: 'Succeeded', value: exit.value }
+    ? success(exit.value)
     : Cause.hasInterruptsOnly(exit.cause)
-      ? { _tag: 'Cancelled' }
-      : { _tag: 'Failed', cause: exit.cause };
+      ? interrupted
+      : failure(exit.cause);

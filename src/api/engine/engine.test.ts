@@ -580,7 +580,7 @@ describe('what reviews found', () => {
       yield* ticks;
       expect(run.state.current()._tag).toBe('Running'); // the edit alone is worth waiting for
       yield* run.cancel;
-      expect(run.state.current()).toEqual({ _tag: 'Succeeded', value: 'saved' });
+      expect(run.state.current()).toEqual({ _tag: 'Success', value: 'saved' });
     }).pipe(Effect.provide(D.layer));
   });
 });

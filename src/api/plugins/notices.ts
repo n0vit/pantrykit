@@ -94,10 +94,10 @@ export const notices = <Meta, S>(
         const seen = runs.onScreen.current().has(run.id);
         const prev = known.get(id);
         const quiet = prev?.run === run && prev.quiet && !settled;
-        if (state._tag === 'Cancelled' || (state._tag === 'Succeeded' && seen)) known.delete(id);
+        if (state._tag === 'Interrupted' || (state._tag === 'Success' && seen)) known.delete(id);
         else known.set(id, { id, run, state, quiet });
         publish();
-        if (state._tag !== 'Succeeded') return Effect.void;
+        if (state._tag !== 'Success') return Effect.void;
         return Effect.sync(() => {
           if (known.get(id)?.run !== run) return;
           known.delete(id);

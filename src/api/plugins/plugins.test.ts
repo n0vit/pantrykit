@@ -203,7 +203,7 @@ describe('notices', () => {
       yield* ticks;
       expect(states()).toBe('Running');
       yield* server.answer(1, undefined);
-      expect(states()).toBe('Succeeded');
+      expect(states()).toBe('Success');
       yield* TestClock.adjust('5 seconds');
       expect(states()).toBe('');
     }).pipe(Effect.provide(D.layer));
@@ -221,7 +221,7 @@ describe('notices', () => {
       yield* server.fail(0, 'no');
       expect(list.current()).toEqual([]);
       leave();
-      expect(list.current()[0]!.state._tag).toBe('Failed');
+      expect(list.current()[0]!.state._tag).toBe('Failure');
       const retry = yield* first.retry;
       yield* ticks;
       expect(list.current().map((n) => [n.id, n.run.id])).toEqual([[first.id, retry.id]]);

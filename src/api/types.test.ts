@@ -8,6 +8,7 @@ import { HttpClient } from 'effect/http';
 import { describe, expect, it } from 'vitest';
 import * as Api from './api.ts';
 import * as Plugins from './plugins/index.ts';
+import * as RunResult from './write/runResult.ts';
 
 class Client extends Context.Service<Client, { readonly get: (id: string) => Effect.Effect<{ readonly name: string }, 'lost'> }>()('Client') {}
 class Mailer extends Context.Service<Mailer, { readonly send: Effect.Effect<void> }>()('Mailer') {}
@@ -112,6 +113,24 @@ export const declarations = () => {
   Api.service<Other>()('Other', { ...policy, plugins: [Plugins.reactivityBridge(() => [])] });
   // @ts-expect-error an operation needs its service
   Effect.runSync(getDish.peek('1'));
+
+  const runResult = RunResult.idle as RunResult.RunResult<number, string, number>;
+  const runState = RunResult.queued as RunResult.RunState<number, string, number>;
+  RunResult.match(runState, {
+    onQueued: () => 'q',
+    onRunning: () => 'r',
+    onSuccess: (n) => `${n}`,
+    onFailure: () => 'f',
+    onInterrupted: () => 'i',
+  });
+  // @ts-expect-error RunResult includes Idle, so onIdle is required
+  RunResult.match(runResult, {
+    onQueued: () => 'q',
+    onRunning: () => 'r',
+    onSuccess: (n) => `${n}`,
+    onFailure: () => 'f',
+    onInterrupted: () => 'i',
+  });
 };
 
 describe('declarations', () => {

@@ -147,7 +147,7 @@ it.effect('awaitRefetch waits for a refetch that another write holds back', () =
     yield* ticks;
     expect([run.state.current()._tag, reads]).toEqual(['Running', 1]);
     yield* server.answer(0, undefined);
-    expect([run.state.current()._tag, reads]).toEqual(['Succeeded', 2]);
+    expect([run.state.current()._tag, reads]).toEqual(['Success', 2]);
   }).pipe(Effect.provide(D.layer));
 });
 
@@ -264,7 +264,7 @@ describe('after the service closed', () => {
       );
       expect(Exit.isFailure(yield* Effect.exit(run.join))).toBe(true);
       const retry = yield* run.retry;
-      expect(retry.state.current()._tag).toBe('Cancelled');
+      expect(retry.state.current()._tag).toBe('Interrupted');
       expect(Exit.isFailure(yield* Effect.exit(retry.join))).toBe(true);
     });
   });
@@ -357,7 +357,7 @@ it.effect('a notice speaks of the latest retry, whatever an earlier one comes to
     yield* older.cancel;
     yield* ticks;
     expect(list.current().map((notice) => [notice.run.id, notice.state._tag])).toEqual([
-      [newer.id, 'Failed'],
+      [newer.id, 'Failure'],
     ]);
   }).pipe(Effect.provide(D.layer));
 });
@@ -411,7 +411,7 @@ describe('found by the second review', () => {
       yield* screen(q.watch());
       const run = yield* outer.start();
       yield* ticks;
-      expect(run.state.current()._tag).toBe('Succeeded');
+      expect(run.state.current()._tag).toBe('Success');
     }).pipe(Effect.provide(D.layer));
   });
 
@@ -498,7 +498,7 @@ describe('found by the second review', () => {
       });
       const run = yield* Effect.provideContext(save.start(), context);
       yield* ticks;
-      expect([run.state.current()._tag, active.current().length]).toEqual(['Cancelled', 0]);
+      expect([run.state.current()._tag, active.current().length]).toEqual(['Interrupted', 0]);
     });
   });
 
@@ -561,7 +561,7 @@ describe('found by the second review', () => {
       expect(run.state.current()._tag).toBe('Running');
       yield* view.leave;
       yield* ticks;
-      expect(run.state.current()._tag).toBe('Succeeded');
+      expect(run.state.current()._tag).toBe('Success');
 
       yield* row.set(undefined, 1);
       yield* screen(derived.watch());
@@ -570,7 +570,7 @@ describe('found by the second review', () => {
       yield* ticks;
       expect(filling.state.current()._tag).toBe('Running');
       yield* answers.answer(1, 2);
-      expect(filling.state.current()._tag).toBe('Succeeded');
+      expect(filling.state.current()._tag).toBe('Success');
     }).pipe(Effect.provide(D.layer));
   });
 

@@ -16,7 +16,8 @@ import { follow, type FollowOptions, keeping } from './follow.ts';
 import type { Subscribable } from './observable.ts';
 import type { Core, Source } from './service.ts';
 import type { WriteOp } from './engine/model.ts';
-import { isSettled, type Run, type RunState } from './write/runs.ts';
+import { idle, isSettled, type RunResult, type RunState } from './write/runResult.ts';
+import type { Run } from './write/runs.ts';
 
 type KeyOf<K> = K | Option.Option<K>;
 /** An operation without a key is named alone; one with a key needs it. */
@@ -36,7 +37,7 @@ export interface UseMutation<I, A, E, P, Meta> {
   readonly start: (input: I, meta?: Partial<Meta>) => Promise<Exit.Exit<A, E>>;
   /** The last run this component started, and its state. */
   readonly run: Run<I, A, E, P, Meta> | undefined;
-  readonly state: RunState<A, E, P> | undefined;
+  readonly state: RunResult<A, E, P>;
   readonly pending: boolean;
 }
 
@@ -311,7 +312,7 @@ export const bind = <Self, Meta, RR, RE>(
     return {
       start,
       run: last?.run as Run<I, A, E | RE, P, Meta> | undefined,
-      state: last?.state,
+      state: (last?.state ?? idle) as RunResult<A, E | RE, P>,
       pending: last !== undefined && !isSettled(last.state),
     };
   };

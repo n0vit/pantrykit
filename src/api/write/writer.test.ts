@@ -32,10 +32,10 @@ describe('a call', () => {
       expect(yield* started.join).toBe(2);
       yield* ticks;
       expect(built).toBe(3);
-      expect(events.filter((e) => e.endsWith('Succeeded'))).toEqual([
-        '1:save:saved:Succeeded',
-        '2:save:saved:Succeeded',
-        '3:save:mine:Succeeded',
+      expect(events.filter((e) => e.endsWith('Success'))).toEqual([
+        '1:save:saved:Success',
+        '2:save:saved:Success',
+        '3:save:mine:Success',
       ]);
       expect((yield* runs.active.get).length).toBe(0);
     }).pipe(Effect.provide(D.layer));
@@ -55,9 +55,9 @@ describe('a call', () => {
       const [first, second] = yield* (yield* hang.active).get;
       yield* Fiber.interrupt(called);
       yield* Fiber.interrupt(starter);
-      expect([tagOf(first!), tagOf(second!)]).toEqual(['Cancelled', 'Running']);
+      expect([tagOf(first!), tagOf(second!)]).toEqual(['Interrupted', 'Running']);
       yield* second!.cancel;
-      expect(tagOf(second!)).toBe('Cancelled');
+      expect(tagOf(second!)).toBe('Interrupted');
       expect(Exit.isFailure(yield* Effect.exit(second!.join))).toBe(true);
       expect(invalidated).toEqual([false, false]);
     }).pipe(Effect.provide(D.layer));
@@ -80,7 +80,7 @@ describe('a call', () => {
     return Effect.gen(function* () {
       const run = yield* boom.start();
       yield* Effect.exit(run.join);
-      expect(tagOf(run)).toBe('Failed');
+      expect(tagOf(run)).toBe('Failure');
       expect(yield* late()).toBe('ok');
     }).pipe(Effect.provide(D.layer));
   });
@@ -116,7 +116,7 @@ describe('a call', () => {
       yield* ticks;
       expect(tagOf(run)).toBe('Running');
       yield* server.answer(1, 'b');
-      expect(tagOf(run)).toBe('Succeeded');
+      expect(tagOf(run)).toBe('Success');
       expect(valueOf(last())).toBe('b');
     }).pipe(Effect.provide(D.layer));
   });

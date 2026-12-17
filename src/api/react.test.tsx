@@ -88,6 +88,7 @@ describe('react', () => {
     const view = render(app(<><Saver /><Other /></>));
     await settle();
     expect(view.container.textContent).toBe('3');
+    expect(mutation.state._tag).toBe('Idle');
     let ended: Promise<Exit.Exit<number, string>>;
     await act(async () => void (ended = mutation.start(5)));
     await settle();
@@ -95,11 +96,11 @@ describe('react', () => {
     await act(async () => void Deferred.doneUnsafe(hold, Effect.void));
     await settle();
     expect(await ended!).toEqual(Exit.succeed(5));
-    expect([mutation.state?._tag, active]).toEqual(['Succeeded', 0]);
+    expect([mutation.state._tag, active]).toEqual(['Success', 0]);
     await act(async () => {
       expect(Exit.isFailure(await mutation.start(-1))).toBe(true);
     });
-    expect(mutation.state?._tag).toBe('Failed');
+    expect(mutation.state._tag).toBe('Failure');
   });
 
   it('a run outlives its component unless asked to be cancelled, even before the runtime is ready', async () => {
@@ -173,7 +174,7 @@ describe('react', () => {
     view.rerender(app(<View cancel />));
     view.rerender(app(null));
     await settle();
-    expect(run.state.current()._tag).toBe('Cancelled');
+    expect(run.state.current()._tag).toBe('Interrupted');
   });
 
   it('a start from a mount that StrictMode undid before the runtime was there sends nothing', async () => {
@@ -201,7 +202,7 @@ describe('react', () => {
     const View = () => {
       start = hooks.useMutation(save, { showsRun: true }).start;
       const list = hooks.useSubscribable(listOf, none);
-      failed = list.filter((notice) => notice.state._tag === 'Failed').length;
+      failed = list.filter((notice) => notice.state._tag === 'Failure').length;
       return null;
     };
     const none: ReadonlyArray<Notice> = [];
