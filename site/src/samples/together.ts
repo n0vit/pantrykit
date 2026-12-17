@@ -79,7 +79,7 @@ function Toasts() {
   const runEffect = useEffectRunner()
   return notices.map((n) => (
     <div key={n.id}>
-      <span>{n.state._tag === 'Succeeded' ? n.run.meta.toast?.done : n.run.meta.toast?.doing}</span>
+      <span>{n.state._tag === 'Success' ? n.run.meta.toast?.done : n.run.meta.toast?.doing}</span>
       <button onClick={() => void runEffect(hideNotice(n.id))}>×</button>
     </div>
   ))

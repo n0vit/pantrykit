@@ -309,8 +309,8 @@ const hooks: ReadonlyArray<Group> = [
       },
       {
         name: 'useMutation',
-        sig: 'useMutation(op, { cancelOnUnmount?, showsRun? }?): {\n  start: (input, meta?) => Promise<Exit<A, E | RE>>\n  run?: Run; state?: RunState; pending: boolean\n}',
-        text: 'Starts runs that outlive component unmount by default (set cancelOnUnmount: true for dialogs/searches); start never rejects and resolves with Effect Exit. Setting showsRun: true tells Plugins.notices that UI renders status inline and promotes it to a toast if unmounted mid-flight.',
+        sig: 'useMutation(op, { cancelOnUnmount?, showsRun? }?): {\n  start: (input, meta?) => Promise<Exit<A, E | RE>>\n  run?: Run; state: RunResult<A, E | RE, P>; pending: boolean\n}',
+        text: 'Starts runs that outlive component unmount by default (set cancelOnUnmount: true for dialogs/searches); start never rejects and resolves with Effect Exit. state starts at Idle and tracks Queued | Running | Success | Failure | Interrupted; showsRun: true tells Plugins.notices that UI renders status inline and promotes it to a toast on unmount.',
         link: { label: 'How Plugins.notices reads meta →', href: '/data/plugins/#run-meta' },
         example: `function SaveButton({ todo }: { todo: TodoRow }) {
   const save = useMutation(saveTodo, { showsRun: true })
@@ -326,7 +326,7 @@ const hooks: ReadonlyArray<Group> = [
       <button disabled={save.pending} onClick={onSave}>
         {save.pending ? 'Saving…' : 'Save'}
       </button>
-      {save.state?._tag === 'Failed' && (
+      {RunResult.isFailure(save.state) && (
         <button onClick={() => save.run && void run(save.run.retry)}>Retry</button>
       )}
     </>

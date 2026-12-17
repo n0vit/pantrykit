@@ -41,13 +41,30 @@ console.log(run.input.title, run.meta.toast?.doing)`,
       },
       {
         name: 'state',
-        sig: "run.state: Subscribable<RunState<A, E, P>>\n// Queued | Running(progress) | Succeeded(value) | Failed(cause) | Cancelled",
-        text: 'Reactive run state readable synchronously via .current() or observed with .subscribe(). Streaming mutations report latest yielded item in Running.progress.',
-        example: `const current = run.state.current()
-if (current._tag === 'Running' && Option.isSome(current.progress)) {
-  console.log(\`Progress: \${current.progress.value}\`)
-}
-const stop = run.state.subscribe((next) => console.log(next._tag))`,
+        sig: "run.state: Subscribable<RunState<A, E, P>>\n// RunState = Queued | Running(progress) | Success(value) | Failure(cause) | Interrupted\n// RunResult = Idle | RunState (returned by useMutation().state)",
+        text: 'Reactive run state aligned with Effect naming: RunState for an active Run, and RunResult (starting at Idle) in React hooks. Match exhaustively with RunResult.match / matchWithError, or project to AsyncResult via RunResult.toAsyncResult.',
+        example: `import { RunResult } from '@pantrykit/data'
+
+// On a started Run (RunState — no onIdle needed):
+RunResult.match(run.state.current(), {
+  onQueued: () => 'Waiting its turn…',
+  onRunning: (p) => \`Saving\${Option.isSome(p) ? \` \${p.value}%\` : '…'}\`,
+  onSuccess: (saved) => \`Saved \${saved.title}\`,
+  onFailure: (cause) => Cause.pretty(cause),
+  onInterrupted: () => 'Stopped',
+})
+
+// In React (RunResult — splits typed errors vs defects, or projects to AsyncResult):
+RunResult.matchWithError(save.state, {
+  onIdle: () => 'Ready',
+  onQueued: () => 'Queued…',
+  onRunning: () => 'Saving…',
+  onSuccess: () => 'Saved',
+  onError: (err) => err.message,
+  onDefect: () => 'Unexpected error',
+  onInterrupted: () => 'Stopped',
+})
+const asyncResult = RunResult.toAsyncResult(save.state)`,
       },
       {
         name: 'join / cancel / retry',

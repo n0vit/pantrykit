@@ -29,7 +29,7 @@ interface Entry {
   readonly lane: string;
 }
 
-type Status = 'Queued' | 'Running' | 'Succeeded' | 'Failed' | 'Cancelled';
+type Status = 'Queued' | 'Running' | 'Success' | 'Failure' | 'Interrupted';
 type Line = { readonly id: number; readonly text: string; readonly kind: 'server' | 'write' | 'summary' };
 
 class TodoServer extends Context.Service<
@@ -123,9 +123,9 @@ const initial: ReadonlyArray<Todo> = [
 const stateLabel: Record<Status, string> = {
   Queued: 'queued',
   Running: 'running',
-  Succeeded: 'done',
-  Failed: 'failed',
-  Cancelled: 'cancelled',
+  Success: 'done',
+  Failure: 'failed',
+  Interrupted: 'cancelled',
 };
 
 function LaneBoard({
@@ -229,14 +229,14 @@ export default function LanesDemo() {
               onDismiss: dismiss,
               cancel: { label: 'Cancel', onClick: () => void demo.app.runPromise(notice.run.cancel) },
             });
-          } else if (notice.state._tag === 'Failed') {
+          } else if (notice.state._tag === 'Failure') {
             toast.error(meta.fail, {
               id,
               duration: Number.POSITIVE_INFINITY,
               onDismiss: dismiss,
               action: { label: 'Retry', onClick: () => void demo.app.runPromise(notice.run.retry) },
             });
-          } else if (notice.state._tag === 'Succeeded') {
+          } else if (notice.state._tag === 'Success') {
             toast.success(meta.done, {
               id,
               duration: 2200,

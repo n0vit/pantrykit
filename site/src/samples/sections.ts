@@ -207,14 +207,14 @@ const stop = notices.list.subscribe((active) => {
         onDismiss: () => notices.hide(notice.id),
         cancel: { label: 'Cancel', onClick: () => Effect.runFork(notice.run.cancel) },
       })
-    } else if (notice.state._tag === 'Failed') {
+    } else if (notice.state._tag === 'Failure') {
       toast.error('Could not save', {
         id,
         duration: Infinity,
         onDismiss: () => notices.hide(notice.id),
         action: { label: 'Retry', onClick: () => Effect.runFork(notice.run.retry) },
       })
-    } else if (notice.state._tag === 'Succeeded') {
+    } else if (notice.state._tag === 'Success') {
       toast.success(meta.done, { id, onDismiss: () => notices.hide(notice.id) })
     }
   }

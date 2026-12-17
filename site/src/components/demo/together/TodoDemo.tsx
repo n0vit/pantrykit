@@ -94,7 +94,7 @@ function Editor({
     onFailure: () => <p className="tg-muted">Could not load the todo.</p>,
     onSuccess: ({ value: todo }) => {
       const text = draft ?? todo.title;
-      const saved = !save.pending && save.state?._tag === 'Succeeded';
+      const saved = !save.pending && save.state._tag === 'Success';
       return (
         <form
           className="tg-editor"
@@ -145,7 +145,7 @@ function Toasts() {
         const waiting = notice.state._tag === 'Queued' || notice.state._tag === 'Running';
         const status = waiting
           ? meta.doing
-          : notice.state._tag === 'Succeeded'
+          : notice.state._tag === 'Success'
             ? meta.done
             : meta.fail;
         return (

@@ -145,5 +145,5 @@
 .pk-lanes-row li small.lost { color: var(--pk-apricot-deep); font-weight: 600; }
 .pk-lanes-row li[data-status='Queued'] { background: transparent; box-shadow: inset 0 0 0 1px var(--pk-line); }
 .pk-lanes-row li[data-status='Running'] { background: var(--pk-surface-peach); box-shadow: inset 0 0 0 2px var(--pk-apricot); }
-.pk-lanes-row li[data-status='Failed'] { box-shadow: inset 0 0 0 2px #d06a5a; }
+.pk-lanes-row li[data-status='Failure'] { box-shadow: inset 0 0 0 2px #d06a5a; }
 .pk-lanes .pk-demo-log { min-height: 0; }
