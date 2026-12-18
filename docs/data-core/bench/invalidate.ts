@@ -1,6 +1,6 @@
 /** `node docs/data-core/bench/invalidate.ts`: what an invalidation costs. */
 import { Effect } from 'effect';
-import { Api } from '../../../src/api/index.ts';
+import { Api } from '../../../packages/data/src/index.ts';
 
 class D extends Api.service<D>()('D', { staleTime: '1 hour', gcTime: '1 hour' }) {}
 const all = D.query('all', { fetch: (n: number) => Effect.succeed(n) });

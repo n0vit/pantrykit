@@ -20,8 +20,13 @@
     "noFallthroughCasesInSwitch": true,
     "forceConsistentCasingInFileNames": true,
     "useDefineForClassFields": true,
-    "noUncheckedIndexedAccess": true
+    "noUncheckedIndexedAccess": true,
+    "paths": {
+      "@pantrykit/data": ["./packages/data/src/index.ts"],
+      "@pantrykit/data/plugins": ["./packages/data/src/plugins/index.ts"],
+      "@pantrykit/data/react": ["./packages/data/src/react.ts"]
+    }
   },
-  "include": ["src", "vitest.config.ts"],
-  "exclude": ["node_modules", "dist"]
+  "include": ["src", "packages/data/src", "packages/data/test", "vitest.config.ts", "vitest.docs.ts"],
+  "exclude": ["node_modules", "dist", "packages/*/dist", "packages/*/ai-docs"]
 }
