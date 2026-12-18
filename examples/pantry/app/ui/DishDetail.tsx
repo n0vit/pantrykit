@@ -2,7 +2,7 @@ import { useAtomSet } from '@effect/atom-react';
 import { Exit, Option } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import * as React from 'react';
-import { RunResult } from '../../../../src/api/index.ts';
+import { RunResult } from '@pantrykit/data';
 import type { DishId } from '../../shared/contract.ts';
 import {
   addServings,

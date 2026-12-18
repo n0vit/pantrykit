@@ -2,8 +2,8 @@
 import type { HttpClient } from 'effect/http';
 import type { Reactivity } from 'effect/reactivity';
 import type { RpcClient } from 'effect/rpc';
-import { Api } from '../../../../src/api/index.ts';
-import * as Plugins from '../../../../src/api/plugins/index.ts';
+import { Api } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
 import { PantryHttp, PantryRpc } from '../../shared/contract.ts';
 import { journal } from '../journal.ts';
 import { Connection, waitForConnection } from '../plugins/offline.ts';

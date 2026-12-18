@@ -4,9 +4,9 @@ import { join } from 'node:path';
 import { Effect, type Layer } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { expect, it } from 'vitest';
-import { Api } from '../../../src/api/index.ts';
-import * as Plugins from '../../../src/api/plugins/index.ts';
-import { bind } from '../../../src/api/react.ts';
+import { Api } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
+import { bind } from '@pantrykit/data/react';
 
 const ROOT = join(__dirname, '..');
 const text = readdirSync(ROOT, { recursive: true, encoding: 'utf8' })
@@ -18,7 +18,7 @@ const text = readdirSync(ROOT, { recursive: true, encoding: 'utf8' })
 
 /** The fields of an interface as its source lists them, so a new one fails this test. */
 const fields = (file: string, name: string) => {
-  const source = readFileSync(join(ROOT, '../../src/api', file), 'utf8');
+  const source = readFileSync(join(ROOT, '../../packages/data/src', file), 'utf8');
   const from = source.search(new RegExp(`interface ${name}\\b`));
   expect(from, name).toBeGreaterThan(-1);
   const body = source.slice(source.indexOf('{\n', from), source.indexOf('\n}', from));

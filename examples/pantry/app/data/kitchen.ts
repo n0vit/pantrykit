@@ -1,5 +1,5 @@
 import { Effect } from 'effect';
-import * as Plugins from '../../../../src/api/plugins/index.ts';
+import * as Plugins from '@pantrykit/data/plugins';
 import { type Chaos, Stats } from '../../shared/contract.ts';
 import { Data, http, rpc } from './service.ts';
 

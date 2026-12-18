@@ -1,7 +1,7 @@
 /** The whole app against its real server, in one process. Only `fetch` is ours. */
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { Effect, Layer } from 'effect';
-import { Api } from '../../../src/api/index.ts';
+import { Api } from '@pantrykit/data';
 import { getPrices } from '../app/data/dishes.ts';
 import { Data } from '../app/data/service.ts';
 import { backend } from '../app/layers.ts';

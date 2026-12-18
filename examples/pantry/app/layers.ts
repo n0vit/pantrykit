@@ -1,8 +1,8 @@
 /** The app without its screens: what runs in the browser, in script.ts and in the tests. */
 import { Context, Effect, Layer, Option, Stream } from 'effect';
 import { Reactivity } from 'effect/reactivity';
-import * as Plugins from '../../../src/api/plugins/index.ts';
-import { Api } from '../../../src/api/index.ts';
+import * as Plugins from '@pantrykit/data/plugins';
+import { Api } from '@pantrykit/data';
 import { connect } from './client.ts';
 import { Data } from './data/service.ts';
 import { journal } from './journal.ts';

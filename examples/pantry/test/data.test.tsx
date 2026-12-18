@@ -4,7 +4,7 @@ import { Effect, Layer, Option, Stream, SubscriptionRef } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
-import { Api } from '../../../src/api/index.ts';
+import { Api } from '@pantrykit/data';
 import { DishId } from '../shared/contract.ts';
 import * as dishes from '../app/data/dishes.ts';
 import * as kitchen from '../app/data/kitchen.ts';
@@ -144,6 +144,7 @@ describe('planner', () => {
       const first = yield* planner.importOnce(1);
       const second = yield* planner.importOnce(1);
       expect(second).toBe(first);
+      expect((yield* dishes.importDishes.active).current()).toEqual([first]);
       expect(first.state.current()._tag).toBe('Running');
       yield* TestClock.adjust('2 seconds');
       expect(first.state.current()._tag).toBe('Success');

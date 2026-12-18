@@ -46,11 +46,7 @@ export class Planner extends Context.Service<Planner>()('pantry/Planner', {
       }).pipe(bound),
 
       /** The import under way, or a new one. It outlives whoever asked for it. */
-      importOnce: (count: number) =>
-        Effect.gen(function* () {
-          const [running] = (yield* importDishes.active).current();
-          return running ?? (yield* importDishes.start({ count }));
-        }).pipe(bound),
+      importOnce: (count: number) => importDishes.start({ count }).pipe(bound),
 
       /** One more time this dish was cooked. Kept on this device only. */
       cooked: (id: DishId) =>

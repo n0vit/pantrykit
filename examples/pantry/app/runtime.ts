@@ -1,7 +1,7 @@
 /** Joins the app to React. Screens import their hooks from here. */
 import { Effect, Layer, Option, Stream } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
-import { bind } from '../../../src/api/react.ts';
+import { bind } from '@pantrykit/data/react';
 import type { DishId } from '../shared/contract.ts';
 import { listDishes } from './data/dishes.ts';
 import { getStats } from './data/kitchen.ts';

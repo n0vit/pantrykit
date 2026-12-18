@@ -1,4 +1,4 @@
-import { Api } from '../../../../src/api/index.ts';
+import { Api } from '@pantrykit/data';
 import type { DishId } from '../../shared/contract.ts';
 
 /** Everything that shows this dish. Also the lane its writes share. */

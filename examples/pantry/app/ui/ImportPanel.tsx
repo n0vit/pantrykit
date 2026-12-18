@@ -1,6 +1,6 @@
 import { Option } from 'effect';
 import * as React from 'react';
-import { RunResult } from '../../../../src/api/index.ts';
+import { RunResult } from '@pantrykit/data';
 import { importDishes } from '../data/dishes.ts';
 import { useEffectRunner, useMutation } from '../runtime.ts';
 import { explain } from './Show.tsx';

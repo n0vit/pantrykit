@@ -3,7 +3,7 @@
  * requests and writes wait instead of failing, and go out by themselves once it is back.
  */
 import { Context, Effect, Layer, Stream, SubscriptionRef } from 'effect';
-import type { Api } from '../../../../src/api/index.ts';
+import type { Api } from '@pantrykit/data';
 
 export class Connection extends Context.Service<
   Connection,

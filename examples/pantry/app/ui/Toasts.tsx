@@ -1,6 +1,6 @@
 import { Effect, Option } from 'effect';
-import { RunResult } from '../../../../src/api/index.ts';
-import type { Notice } from '../../../../src/api/plugins/index.ts';
+import { RunResult } from '@pantrykit/data';
+import type { Notice } from '@pantrykit/data/plugins';
 import type { RunMeta } from '../data/service.ts';
 import { Toasts as Service } from '../layers.ts';
 import { useEffectRunner, useSubscribable } from '../runtime.ts';

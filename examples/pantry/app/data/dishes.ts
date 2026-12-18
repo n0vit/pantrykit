@@ -1,5 +1,5 @@
 import { Effect, Option, Schema } from 'effect';
-import * as Plugins from '../../../../src/api/plugins/index.ts';
+import * as Plugins from '@pantrykit/data/plugins';
 import { type Dish as DishRow, type DishId, FOR, type Ingredient } from '../../shared/contract.ts';
 import { Data, http, rpc } from './service.ts';
 import { Dish, DishList } from './tags.ts';
@@ -114,6 +114,7 @@ export const removeDish = Data.mutation('removeDish', {
 export const importDishes = Data.mutationStream('importDishes', {
   run: rpc.Import,
   serial: () => 'one at a time',
+  dedupe: () => 'import',
   invalidates: () => [DishList],
   meta: { toast: { doing: 'Importing…', done: 'Imported' }, blocksUnload: true },
 });
