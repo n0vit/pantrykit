@@ -105,8 +105,8 @@ yield* todoEvents.reopen()`,
       },
       {
         name: 'Data.mutation',
-        sig: 'Data.mutation(label, {\n  run, invalidates, optimistic?, seeds?, serial?, awaitRefetch?, meta?, use?\n})',
-        text: 'A write returning an Effect. invalidates is required on every write (return [] when nothing changed) and receives both input and Option<answer> so failures can still invalidate.',
+        sig: 'Data.mutation(label, {\n  run, invalidates, optimistic?, seeds?, serial?, dedupe?, awaitRefetch?, meta?, use?\n})',
+        text: 'A write returning an Effect. invalidates is required on every write (return [] when nothing changed) and receives both input and Option<answer> so failures can still invalidate. Set dedupe: true or (input) => key to share an unsettled in-flight run across repeated calls with ref-counted cancellation.',
         link: { label: 'How plugins read meta →', href: '/data/plugins/#run-meta' },
         example: `export const saveTodo = Data.mutation('saveTodo', {
   run: (t: TodoRow) => http.todos.save({ params: { id: t.id }, payload: t }),
@@ -119,10 +119,11 @@ yield* todoEvents.reopen()`,
       },
       {
         name: 'Data.mutationStream',
-        sig: 'Data.mutationStream(label, { run: (input) => Stream<P, E>, invalidates, ... })',
-        text: 'A write whose run returns a Stream of progress items; carries the full mutation surface (serial, optimistic, seeds, invalidates). Calling .start(input) tracks progress in run.state and resolves run.join with Option<lastItem>.',
+        sig: 'Data.mutationStream(label, { run: (input) => Stream<P, E>, invalidates, dedupe?, ... })',
+        text: 'A write whose run returns a Stream of progress items; carries the full mutation surface (serial, dedupe, optimistic, seeds, invalidates). Calling .start(input) tracks progress in run.state and resolves run.join with Option<lastItem>.',
         example: `export const importTodos = Data.mutationStream('importTodos', {
   run: (file: File) => rpc.Import(file),
+  dedupe: () => 'import', // overlapping triggers share one active stream
   invalidates: () => [TodoList],
 })
 

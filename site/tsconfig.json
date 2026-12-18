@@ -7,9 +7,9 @@
     "jsxImportSource": "react",
     "allowImportingTsExtensions": true,
     "paths": {
-      "@pantrykit/data": ["../src/api/index.ts"],
-      "@pantrykit/data/plugins": ["../src/api/plugins/index.ts"],
-      "@pantrykit/data/react": ["../src/api/react.ts"]
+      "@pantrykit/data": ["../packages/data/src/index.ts"],
+      "@pantrykit/data/plugins": ["../packages/data/src/plugins/index.ts"],
+      "@pantrykit/data/react": ["../packages/data/src/react.ts"]
     }
   }
 }

@@ -178,9 +178,9 @@ runs.dismiss(run)`,
   <section class="section" style="padding-top:0">
     <div class="wrap">
       <div class="section-head">
-        <span class="eyebrow">Ordering</span>
+        <span class="eyebrow">Ordering &amp; deduplication</span>
         <h2>Keep writes on the same row in order.</h2>
-        <p>Every call creates its own run — Pantry Data never drops clicks behind the scenes. Instead, <code>serial</code> picks which FIFO queue each run joins.</p>
+        <p>By default every call creates its own run — Pantry Data never silently drops clicks. Use <code>serial</code> to pick which FIFO queue each run joins, or opt into <code>dedupe</code> to share an unsettled in-flight run across equal keys.</p>
       </div>
       <div class="grid three" style="margin-bottom:24px">
         <article class="card">

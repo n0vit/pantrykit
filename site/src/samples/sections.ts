@@ -160,10 +160,11 @@ export const toggleTodo = Data.mutation('toggleTodo', {
   invalidates: (id) => [Todo.at(id)],
 })
 
-// 2) Private value lane: scoped to importTodos only (1 import at a time, never blocks saveTodo)
+// 2) Private value lane: scoped to importTodos only, with opt-in dedupe sharing one active flight
 export const importTodos = Data.mutationStream('importTodos', {
   run: (file: File) => rpc.Import(file),
   serial: () => 'import', // plain string/number/tuple = private to this mutation
+  dedupe: () => 'import', // overlapping triggers join the unsettled run
   invalidates: () => [TodoList],
 })
 `;
@@ -174,6 +175,7 @@ export const laneNotes: ReadonlyArray<readonly [string, string]> = [
   ['Cache settles inside the lane', 'seeds and invalidates finish before the lane releases the next queued write, so write #2 starts from what write #1 left.'],
   ['Failures roll back only themselves', 'If write #1 fails, only its own optimistic edit reverts; the lane immediately unlocks and write #2 still runs.'],
   ['Nested writes never deadlock', 'If a mutation’s run calls another mutation on the same lane in its own fiber (yield* ...), it already holds that lane and proceeds immediately.'],
+  ['Opt-in in-flight deduplication', 'Set dedupe: true (structural input key) or dedupe: (input) => key on idempotent writes or imports. Equal keys join the active Run without duplicating requests or optimistic edits, and direct callers use ref-counted cancellation.'],
 ];
 
 export const noticesSetup = `

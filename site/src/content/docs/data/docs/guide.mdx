@@ -83,6 +83,17 @@ Every mutation call creates its own `Run`. By default calls run concurrently, or
 
 Queued runs apply their optimistic edits immediately, wait until the preceding write finishes settling `seeds` and `invalidates`, automatically bypass deadlock on nested writes inside the same fiber, and roll back only the failed write's own edit if an attempt fails. Default and per-call `meta` on mutations is consumed by [Plugins](/data/docs/plugins/#run-metadata).
 
+## In-flight deduplication (`dedupe`)
+
+When a mutation or streaming mutation is idempotent or singleton-like (such as starting a background import), pass `dedupe` to join an unsettled in-flight `Run` instead of queueing another copy:
+
+- **`dedupe: true`**: compares inputs structurally using Effect's `Equal`/`Hash` rules (supporting primitives, objects, arrays, and tuples).
+- **`dedupe: (input) => key`**: derives a custom key such as `() => 'import'` or `(item) => item.id`.
+- **Composes with `serial`**: joining an unsettled `Queued` or `Running` flight returns that same `Run` without duplicating optimistic edits or inserting a second queue entry.
+- **Ref-counted cancellation**: when multiple Effect `op(input)` calls or streams join the same flight, interrupting one caller leaves the run alive for the remaining callers; `.start()` detaches it for the service lifetime.
+
+Once a run settles (`Success`, `Failure`, or `Interrupted`), the slot clears immediately so the next call starts fresh.
+
 ## Keeping declarations honest
 
 In your test suite, assert `Api.drift(Data, modules)` returns `[]`. It catches:
