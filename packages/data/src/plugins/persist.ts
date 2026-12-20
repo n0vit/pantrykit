@@ -7,6 +7,34 @@
 import { Context, Effect, Layer, Option, Schema } from 'effect';
 import type { Plugin } from '../engine/model.ts';
 
+const resolveLocalStorage = (): Storage => {
+  if (typeof window === 'undefined') {
+    throw new Error(
+      'PersistStore.layerLocalStorage requires a browser environment with window.localStorage. Provide PersistStore.layerMemory or a custom PersistStore outside the browser.'
+    );
+  }
+  let storage: Storage;
+  try {
+    storage = window.localStorage;
+  } catch (cause) {
+    throw new Error(
+      'PersistStore.layerLocalStorage could not access window.localStorage (storage may be blocked by browser privacy or iframe sandbox settings).',
+      { cause }
+    );
+  }
+  if (
+    storage == null ||
+    typeof storage.getItem !== 'function' ||
+    typeof storage.setItem !== 'function' ||
+    typeof storage.removeItem !== 'function'
+  ) {
+    throw new Error(
+      'PersistStore.layerLocalStorage requires a working Storage API on window.localStorage. Provide PersistStore.layerMemory or a custom PersistStore instead.'
+    );
+  }
+  return storage;
+};
+
 /**
  * Synchronous string storage service backing `persist`, ready before the first render.
  *
@@ -30,11 +58,21 @@ export class PersistStore extends Context.Service<
       remove: (id: string) => void values.delete(id),
     };
   });
-  static readonly layerLocalStorage = Layer.sync(PersistStore, () => ({
-    get: (id: string) => localStorage.getItem(id),
-    set: (id: string, value: string) => localStorage.setItem(id, value),
-    remove: (id: string) => localStorage.removeItem(id),
-  }));
+  /**
+   * Browser `window.localStorage` implementation of `PersistStore`.
+   *
+   * Validates `window.localStorage` eagerly when the layer is built and dies with a descriptive error
+   * outside a browser or when storage access is blocked. Use `PersistStore.layerMemory` or a custom
+   * `PersistStore` in non-browser environments.
+   */
+  static readonly layerLocalStorage = Layer.sync(PersistStore, () => {
+    const storage = resolveLocalStorage();
+    return {
+      get: (id: string) => storage.getItem(id),
+      set: (id: string, value: string) => storage.setItem(id, value),
+      remove: (id: string) => storage.removeItem(id),
+    };
+  });
 }
 
 /**

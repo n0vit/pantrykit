@@ -33,6 +33,9 @@ const auditWrites: Api.Plugin = {
 export type AppMeta = { readonly important: boolean };
 
 // Service-level plugins (`focusRefetch`, `log`, `auditWrites`) observe every operation on `Data`.
+// Browser-only APIs (`PersistStore.layerLocalStorage`, `guardUnload`, `windowFocus` / default
+// `focusRefetch()`) validate eagerly on layer initialization and fail fast outside a browser;
+// in Node/SSR, use `PersistStore.layerMemory`, `focusRefetch(Stream.never)`, and omit `guardUnload`.
 export class Data extends Api.service<Data, Plugins.PersistStore>()('AuditedTodos', {
   staleTime: '30 seconds',
   gcTime: '5 minutes',

@@ -7,8 +7,23 @@
 import { Effect, type Scope } from 'effect';
 import type { Run, Runs } from '../write/runs.ts';
 
+const resolveWindow = (): Window => {
+  if (
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function' ||
+    typeof window.removeEventListener !== 'function'
+  ) {
+    throw new Error(
+      'guardUnload requires a browser environment with window.addEventListener and window.removeEventListener. Only attach guardUnload in browser layers.'
+    );
+  }
+  return window;
+};
+
 /**
  * Attaches a `beforeunload` guard while any active run matches `blocks` (defaults to every active run).
+ *
+ * Requires a browser `window` and dies immediately when attached outside a browser.
  *
  * @stability experimental
  * @category plugins
@@ -19,7 +34,7 @@ export const guardUnload = <Meta, S>(
   blocks: (run: Run<unknown, unknown, unknown, unknown, Meta>) => boolean = () => true
 ): Effect.Effect<void, never, S | Scope.Scope> =>
   Effect.gen(function* () {
-    if (typeof window === 'undefined') return;
+    const win = resolveWindow();
     const runs = yield* service.runs;
     const ask = (event: BeforeUnloadEvent) => event.preventDefault();
     let asking = false;
@@ -27,15 +42,15 @@ export const guardUnload = <Meta, S>(
       const should = runs.active.current().some(blocks);
       if (should === asking) return;
       asking = should;
-      if (should) window.addEventListener('beforeunload', ask);
-      else window.removeEventListener('beforeunload', ask);
+      if (should) win.addEventListener('beforeunload', ask);
+      else win.removeEventListener('beforeunload', ask);
     };
     const stop = runs.active.subscribe(update);
     update();
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         stop();
-        window.removeEventListener('beforeunload', ask);
+        win.removeEventListener('beforeunload', ask);
       })
     );
   });

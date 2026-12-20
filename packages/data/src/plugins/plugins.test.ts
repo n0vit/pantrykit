@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Layer, Option, PubSub, Schema, Stream } from 'effect';
+import { Cause, Effect, Exit, Layer, Option, PubSub, Schema, Stream } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { gates, policy, screen, ticks, valueOf } from '../../test/api.ts';
@@ -283,4 +283,164 @@ describe('notices', () => {
       ]);
     }).pipe(Effect.provide(D.layer));
   });
+});
+
+describe('browser environment checks', () => {
+  const withDescriptor = <A, E, R>(
+    target: object,
+    key: PropertyKey,
+    descriptor: PropertyDescriptor,
+    body: Effect.Effect<A, E, R>
+  ) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const previous = Object.getOwnPropertyDescriptor(target, key);
+        Object.defineProperty(target, key, { ...descriptor, configurable: true });
+        return previous;
+      }),
+      () => body,
+      (previous) =>
+        Effect.sync(() => {
+          if (previous === undefined) delete (target as Record<PropertyKey, unknown>)[key];
+          else Object.defineProperty(target, key, previous);
+        })
+    );
+
+  const expectDefect = <A, E>(exit: Exit.Exit<A, E>): Error => {
+    expect(Exit.isFailure(exit)).toBe(true);
+    if (!Exit.isFailure(exit)) throw new Error('expected failure');
+    const defect = Cause.squash(exit.cause);
+    expect(defect).toBeInstanceOf(Error);
+    return defect as Error;
+  };
+
+  it.effect('PersistStore.layerLocalStorage reads, writes, and removes in a browser', () =>
+    Effect.gen(function* () {
+      const store = yield* Plugins.PersistStore;
+      store.set('pantrykit:test', 'value');
+      expect(store.get('pantrykit:test')).toBe('value');
+      store.remove('pantrykit:test');
+      expect(store.get('pantrykit:test')).toBeNull();
+    }).pipe(Effect.provide(Plugins.PersistStore.layerLocalStorage))
+  );
+
+  it.effect('PersistStore.layerLocalStorage fails on layer init when window is undefined', () =>
+    withDescriptor(
+      globalThis,
+      'window',
+      { value: undefined, writable: true },
+      Effect.gen(function* () {
+        const exit = yield* Effect.exit(
+          Effect.void.pipe(Effect.provide(Plugins.PersistStore.layerLocalStorage))
+        );
+        expect(expectDefect(exit).message).toContain(
+          'PersistStore.layerLocalStorage requires a browser environment'
+        );
+      })
+    )
+  );
+
+  it.effect('PersistStore.layerLocalStorage fails on layer init when storage is blocked or broken', () =>
+    Effect.gen(function* () {
+      const securityError = new DOMException('Blocked', 'SecurityError');
+      yield* withDescriptor(
+        window,
+        'localStorage',
+        {
+          get: () => {
+            throw securityError;
+          },
+        },
+        Effect.gen(function* () {
+          const exit = yield* Effect.exit(
+            Effect.void.pipe(Effect.provide(Plugins.PersistStore.layerLocalStorage))
+          );
+          const error = expectDefect(exit);
+          expect(error.message).toContain('could not access window.localStorage');
+          expect(error.cause).toBe(securityError);
+        })
+      );
+      yield* withDescriptor(
+        window,
+        'localStorage',
+        { value: {}, writable: true },
+        Effect.gen(function* () {
+          const exit = yield* Effect.exit(
+            Effect.void.pipe(Effect.provide(Plugins.PersistStore.layerLocalStorage))
+          );
+          expect(expectDefect(exit).message).toContain('working Storage API');
+        })
+      );
+    })
+  );
+
+  it.effect('guardUnload fails immediately when window is unavailable', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    return Effect.gen(function* () {
+      yield* withDescriptor(
+        globalThis,
+        'window',
+        { value: undefined, writable: true },
+        Effect.gen(function* () {
+          const exit = yield* Effect.exit(Effect.scoped(Plugins.guardUnload(D)));
+          expect(expectDefect(exit).message).toContain(
+            'guardUnload requires a browser environment'
+          );
+        })
+      );
+      yield* withDescriptor(
+        globalThis,
+        'window',
+        { value: {}, writable: true },
+        Effect.gen(function* () {
+          const exit = yield* Effect.exit(Effect.scoped(Plugins.guardUnload(D)));
+          expect(expectDefect(exit).message).toContain(
+            'guardUnload requires a browser environment'
+          );
+        })
+      );
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('windowFocus and default focusRefetch fail eagerly without document and clean up prior plugins', () =>
+    withDescriptor(
+      globalThis,
+      'document',
+      { value: undefined, writable: true },
+      Effect.gen(function* () {
+        const streamExit = yield* Effect.exit(Stream.runDrain(Plugins.windowFocus));
+        expect(expectDefect(streamExit).message).toContain(
+          'windowFocus requires a browser environment'
+        );
+
+        let closed = false;
+        const opener: Api.Plugin = {
+          name: 'opener',
+          setup: (host) => {
+            host.onClose(() => {
+              closed = true;
+            });
+            return {};
+          },
+        };
+        class BrowserData extends Api.service<BrowserData>()('BrowserData', {
+          ...policy,
+          plugins: [opener, Plugins.focusRefetch()],
+        }) {}
+        const layerExit = yield* Effect.exit(
+          Effect.void.pipe(Effect.provide(BrowserData.layer))
+        );
+        expect(expectDefect(layerExit).message).toContain(
+          'windowFocus requires a browser environment'
+        );
+        expect(closed).toBe(true);
+
+        class NonBrowserData extends Api.service<NonBrowserData>()('NonBrowserData', {
+          ...policy,
+          plugins: [Plugins.focusRefetch(Stream.never)],
+        }) {}
+        yield* Effect.void.pipe(Effect.provide(NonBrowserData.layer));
+      })
+    )
+  );
 });

@@ -569,22 +569,6 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       fork,
     };
 
-    const context = Context.add(options.provide(services, engine), Reading, undefined) as Context.Context<any>;
-    const plugins = new PluginRegistry({
-      plugins: options.plugins,
-      services,
-      index,
-      isOpen: () => open,
-      batch,
-      invalidate: (targets) => void engine.invalidate(targets),
-      refresh: (entry) => Effect.ignore(refresh(entry.op, entry.key)),
-      askEntry: (entry) => batcher.ask(entry),
-      onRestore: refold,
-      fork: (effect) => void fork(effect),
-      onClose: (f) => void engine.onClose(f),
-      guard,
-    });
-
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         batch(() => {
@@ -607,5 +591,22 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         for (const f of toClose) guard(f);
       })
     );
+
+    const context = Context.add(options.provide(services, engine), Reading, undefined) as Context.Context<any>;
+    const plugins = new PluginRegistry({
+      plugins: options.plugins,
+      services,
+      index,
+      isOpen: () => open,
+      batch,
+      invalidate: (targets) => void engine.invalidate(targets),
+      refresh: (entry) => Effect.ignore(refresh(entry.op, entry.key)),
+      askEntry: (entry) => batcher.ask(entry),
+      onRestore: refold,
+      fork: (effect) => void fork(effect),
+      onClose: (f) => void engine.onClose(f),
+      guard,
+    });
+
     return engine;
   });
