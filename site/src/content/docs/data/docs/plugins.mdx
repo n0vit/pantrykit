@@ -39,6 +39,8 @@ export const stats = Data.query('stats', {
 | `notices(Data, { when, keepSuccess? })` | Runs | Maintains a `Subscribable` list of toasts; steps aside while `showsRun` views are mounted. |
 | `guardUnload(Data, blocks?)` | Runs | Registers `beforeunload` while any active run matches `blocks`. |
 
+> Browser-only APIs (`PersistStore.layerLocalStorage`, `windowFocus` / default `focusRefetch()`, and `guardUnload`) validate their environment eagerly on layer or plugin initialization and fail fast outside a browser. In Node or SSR, provide `PersistStore.layerMemory`, pass a custom signal such as `Stream.never` to `focusRefetch(signal)`, and attach `guardUnload` only in browser layers.
+
 ### Run metadata
 
 `Api.service` defines the typed default `meta` object (for example `{ toast: null }`), individual mutations can specialize it in their declaration, and callers can override it per execution in `mutation.start(input, meta)`. Run-journal plugins (`Plugins.notices`, `Plugins.guardUnload`) and custom `mutation` hooks read `run.meta` to drive toasts, unload warnings, or telemetry.

@@ -36,7 +36,7 @@ const shipped: ReadonlyArray<Group> = [
       {
         name: 'Plugins.persist',
         sig: 'Plugins.persist({ schema, id }): Api.Plugin<K, V, PersistStore>',
-        text: 'Hydrates entries synchronously from PersistStore on creation (marked stale unless seeded) and cleans up invalidated seeded rows. Adding it puts PersistStore in Data.layer’s requirements.',
+        text: 'Hydrates entries synchronously from PersistStore on creation (marked stale unless seeded) and cleans up invalidated seeded rows. Adding it puts PersistStore in Data.layer’s requirements. PersistStore.layerLocalStorage validates window.localStorage eagerly on layer initialization and fails fast outside a browser or when storage is blocked; use PersistStore.layerMemory in Node or tests.',
         example: `export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {
   tags: (id) => [Todo.at(id)],
   use: [Plugins.persist({ schema: TodoSchema, id: (id) => \`todo:\${id}\` })],
@@ -48,7 +48,7 @@ const layer = Data.layer.pipe(Layer.provide(Plugins.PersistStore.layerLocalStora
       {
         name: 'Plugins.focusRefetch',
         sig: 'Plugins.focusRefetch(signal?: Stream<unknown>): Api.Plugin',
-        text: 'Refetches stale watched entries whenever the browser tab becomes visible again (windowFocus), or whenever a custom Stream<unknown> emits.',
+        text: 'Refetches stale watched entries whenever the browser tab becomes visible again (windowFocus), or whenever a custom Stream<unknown> emits. The default windowFocus fails fast when Data.layer initializes outside a browser; pass a custom signal such as Stream.never in non-browser environments.',
         example: `export class Data extends Api.service<Data, TodosClient>()('Todos', {
   staleTime: '30 seconds',
   gcTime: '5 minutes',
@@ -101,7 +101,7 @@ export class Data extends Api.service<Data, TodosClient>()('Todos', {
       {
         name: 'Plugins.guardUnload',
         sig: 'Plugins.guardUnload(Data, blocks?): Effect<void, never, S | Scope>',
-        text: 'Attaches a browser beforeunload prompt while any active run matches blocks (defaulting to every active run), preventing accidental tab closes mid-write.',
+        text: 'Attaches a browser beforeunload prompt while any active run matches blocks (defaulting to every active run), preventing accidental tab closes mid-write. Fails fast when attached outside a browser.',
         example: `export const AppLayer = Layer.mergeAll(
   Data.layer,
   Layer.effectDiscard(
