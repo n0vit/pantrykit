@@ -59,8 +59,7 @@ export const over = <E, R>(data: Layer.Layer<Data, E, R>) =>
     Planner.layer,
     KitchenSync,
     Toasts.layer,
-    WriteJournal,
-    Layer.effectDiscard(Plugins.guardUnload(Data, (run) => run.meta.blocksUnload))
+    WriteJournal
   ).pipe(Layer.provideMerge(data), Layer.provideMerge(Connection.layer));
 
 /** What the data service needs: the transports, a place to persist, and the old keys. */

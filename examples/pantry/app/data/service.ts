@@ -1,4 +1,5 @@
 /** The one data service of the app: its cache policy, what its runs carry, and its plugins. */
+import { Stream } from 'effect';
 import type { HttpClient } from 'effect/http';
 import type { Reactivity } from 'effect/reactivity';
 import type { RpcClient } from 'effect/rpc';
@@ -33,7 +34,7 @@ export class Data extends Api.service<
   gcTime: '5 minutes',
   meta: { toast: null, blocksUnload: false } as RunMeta,
   plugins: [
-    Plugins.focusRefetch(),
+    Plugins.focusRefetch(typeof document === 'undefined' ? Stream.never : Plugins.windowFocus),
     waitForConnection,
     // The old recipe counter still listens to the key 'dishes': see ui/OldWidget.tsx.
     Plugins.reactivityBridge(() => [['dishes', [DishList, Dish]]]),

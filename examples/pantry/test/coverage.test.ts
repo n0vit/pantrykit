@@ -44,10 +44,7 @@ it('uses every function of the library', () => {
     // What `dishRow` fails with. The screen asks "is there a row", which covers it.
     'NotCached',
   ]);
-  expect(unused(Object.keys(Plugins), (name) => new RegExp(`Plugins\\.${name}\\b`))).toEqual([
-    // The default of `focusRefetch`.
-    'windowFocus',
-  ]);
+  expect(unused(Object.keys(Plugins), (name) => new RegExp(`Plugins\\.${name}\\b`))).toEqual([]);
   const hooks = bind(D, Atom.runtime(D.layer as Layer.Layer<D>));
   expect(unused(Object.keys(hooks), (name) => new RegExp(`\\b${name}\\(`))).toEqual([]);
 });

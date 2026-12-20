@@ -93,7 +93,7 @@ Each imports only what is under it. The Effect consumer needs nothing of `react.
 | Mutation that streams, progress | `Data.mutationStream` | `importDishes` |
 | Runs: state, cancel, retry, `meta`, events | `start`, `Data.runs`, `.active` | `ImportPanel`, `Toasts`, `Planner.importOnce` |
 | Toasts that step aside for a view | `Plugins.notices`, `showsRun` | `Rename`, `ImportPanel` |
-| Unload guard | `Plugins.guardUnload` | `layers.ts` |
+| Unload guard | `Plugins.guardUnload` | `runtime.ts` |
 | `cancelOnUnmount` | the same | `ImportPanel` |
 | `watch`, `watchFrom`, `keepPrevious` | the same | `KitchenSync`, `Planner.nameOf` |
 | Atoms at a key, and at another atom's key | `atomOf`, `atomFrom` | `averageServings`, `menu` |

@@ -2,6 +2,7 @@
 import { Effect, Layer, Option, Stream } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import { bind } from '@pantrykit/data/react';
+import * as Plugins from '@pantrykit/data/plugins';
 import type { DishId } from '../shared/contract.ts';
 import { listDishes } from './data/dishes.ts';
 import { getStats } from './data/kitchen.ts';
@@ -32,7 +33,10 @@ const Title = Layer.effectDiscard(
 
 /** Everything the screens need, over the real data service or a test one. */
 export const screens = <E, R>(data: Layer.Layer<Data, E, R>) =>
-  Title.pipe(Layer.provideMerge(over(data)));
+  Layer.mergeAll(
+    Title,
+    Layer.effectDiscard(Plugins.guardUnload(Data, (run) => run.meta.blocksUnload))
+  ).pipe(Layer.provideMerge(over(data)));
 
 export const runtime = Atom.runtime(
   screens(Data.layer).pipe(Layer.provide(Layer.suspend(() => backend(location.origin))))
