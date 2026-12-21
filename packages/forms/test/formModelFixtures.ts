@@ -1,8 +1,8 @@
 import { VisibleString } from "./fixtures.ts";
 import { Option, Schema } from 'effect';
-import { FormModel, FormSpec } from '../src/FormModel.ts';
-import { FormPath, pathKey, type RowKey, Segment } from '../src/FormPath.ts';
-import { FormSchema } from '../src/FormSchema.ts';
+import { FormModel, FormSpec } from '../src/engine/model.ts';
+import { FormPath, pathKey, type RowKey, Segment } from '../src/engine/path.ts';
+import { FormSchema } from '../src/schema/index.ts';
 
 export const some = Option.some;
 export const none = Option.none();

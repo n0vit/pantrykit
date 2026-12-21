@@ -8,7 +8,6 @@ import { useAtomValue } from '@effect/atom-react';
 import { Option } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { useMemo } from 'react';
-import { Field } from './Field.ts';
 import {
   atomsOf,
   type FieldMeta,
@@ -20,11 +19,12 @@ import {
   type SourceStatus,
   sourceStatusOf,
   submitStateOf,
-} from './FieldAtoms.ts';
-import type { FieldApi, FieldRef } from './Form.ts';
-import type { FieldIssue, FormIssue } from './FormError.ts';
-import type { FieldStatus, SubmitState } from './FormModel.ts';
-import type { RowKey } from './FormPath.ts';
+} from './atoms.ts';
+import type { FieldApi, FieldRef } from './engine/engine.ts';
+import type { FieldStatus, SubmitState } from './engine/model.ts';
+import type { RowKey } from './engine/path.ts';
+import type { FieldIssue, FormIssue } from './errors.ts';
+import { Field } from './field.ts';
 
 /** `set` / `update` mark the path `edited` and `touched`: a pick is a finished act. */
 export interface FieldActions<A> {

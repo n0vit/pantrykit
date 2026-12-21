@@ -2,9 +2,9 @@ import { it as effectIt } from '@effect/vitest';
 import { BigDecimal, Effect, Fiber, Option, Result, Schema, Stream } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { atomTest } from "../test/atom.ts";
-import { atomsOf, issuesOf } from './FieldAtoms.ts';
-import { Form } from './Form.ts';
-import { FormSchema } from './FormSchema.ts';
+import { atomsOf, issuesOf } from './atoms.ts';
+import { Form } from './engine/engine.ts';
+import { FormSchema } from './schema/index.ts';
 import {
   BigDecimalText,
   converterOf,

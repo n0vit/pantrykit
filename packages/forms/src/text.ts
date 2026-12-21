@@ -7,9 +7,9 @@
 import { useAtomValue } from '@effect/atom-react';
 import { type BigDecimal, Equal, Option, Result, Schema, SchemaIssue } from 'effect';
 import { useMemo, useState } from 'react';
-import { atomsOf, type FieldAtoms } from './FieldAtoms.ts';
-import type { FieldApi } from './Form.ts';
-import type { FieldIssue } from './FormError.ts';
+import { atomsOf, type FieldAtoms } from './atoms.ts';
+import type { FieldApi } from './engine/engine.ts';
+import type { FieldIssue } from './errors.ts';
 import { useFieldValue } from './hooks.ts';
 
 /** Converts typed text into a leaf; a failure keeps the text as `rejected`. */

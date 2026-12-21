@@ -20,7 +20,7 @@ import {
   Stream,
   SubscriptionRef,
 } from 'effect';
-import { type FieldApi, Form, type FormApi, type ListReading } from '../Form.ts';
+import { type FieldApi, Form, type FormApi, type ListReading } from '../engine/engine.ts';
 
 /**
  * Decides when the edits of a form become commands of their own. It reads the form through its
@@ -80,23 +80,53 @@ const blocked: ItemStatus<never> = { _tag: 'Blocked' };
 // The runner
 
 /**
- * Where a write is run: one at a time per key, different keys side by side. The execution manager
- * replaces this; nothing else here knows how a write is scheduled.
+ * Scheduler serializing persistence writes by key while running distinct keys concurrently.
+ *
+ * @stability experimental
+ * @category persist
+ * @since 0.1.0
  */
-interface Runner {
+export interface Runner {
   readonly run: <A, E>(key: string, write: Effect.Effect<A, E>) => Effect.Effect<A, E>;
 }
 
-const makeRunner = (): Runner => {
-  const locks = new Map<string, Semaphore.Semaphore>();
-  const lockOf = (key: string) => {
-    const held = locks.get(key);
-    if (held !== undefined) return held;
-    const made = Semaphore.makeUnsafe(1);
-    locks.set(key, made);
-    return made;
+interface KeyLock {
+  readonly sem: Semaphore.Semaphore;
+  active: number;
+}
+
+/**
+ * Creates a default per-key serial `Runner` that evicts idle key locks via ref-counting so
+ * long-lived forms with dynamic row ids do not retain unbounded semaphore entries.
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
+ */
+export const makeRunner = (): Runner => {
+  const locks = new Map<string, KeyLock>();
+  return {
+    run: (key, write) =>
+      Effect.suspend(() => {
+        let entry = locks.get(key);
+        if (entry === undefined) {
+          entry = { sem: Semaphore.makeUnsafe(1), active: 0 };
+          locks.set(key, entry);
+        }
+        entry.active++;
+        const current = entry;
+        return current.sem.withPermits(1)(write).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              current.active--;
+              if (current.active === 0 && locks.get(key) === current) {
+                locks.delete(key);
+              }
+            })
+          )
+        );
+      }),
   };
-  return { run: (key, write) => lockOf(key).withPermits(1)(write) };
 };
 
 // ---------------------------------------------------------------------------------------------
@@ -114,6 +144,8 @@ export interface ListOptions<Held, Row, E> {
   readonly policy: ListPolicy;
   /** For `live`: how long the list must stand still before its changes are written; none by default. */
   readonly debounce?: Duration.Input;
+  /** Optional custom write scheduler; defaults to a self-evicting per-key serial runner. */
+  readonly runner?: Runner;
   /** A kind of change with no writer is not persisted here: its rows stay dirty. */
   readonly write: {
     readonly add?: (row: Row) => Effect.Effect<void, E>;
@@ -220,7 +252,7 @@ export const list = <I, O, Held, Row, E>(
     const id = found.value;
     const { policy, write } = options;
     const decode = Schema.decodeOption(options.row);
-    const runner = makeRunner();
+    const runner = options.runner ?? makeRunner();
     const status = yield* SubscriptionRef.make(HashMap.empty<string, ItemStatus<E>>());
     const fibers = yield* FiberSet.make();
     /** The change an item last failed with: it is not written again until it differs. */
@@ -518,6 +550,8 @@ export interface FieldOptions<A, E> {
   readonly write: (value: A) => Effect.Effect<void, E>;
   /** How long a value must stand still before it is written; none for a pick, a few hundred ms for text. */
   readonly debounce?: Duration.Input;
+  /** Optional custom write scheduler; defaults to a self-evicting per-key serial runner. */
+  readonly runner?: Runner;
   /** What the field shows when the write failed. */
   readonly message?: (error: E) => string;
 }
@@ -541,7 +575,7 @@ export const field = <I, O, A, E>(
   options: FieldOptions<A, E>
 ): Effect.Effect<FieldPersist<E>, never, Scope.Scope> =>
   Effect.gen(function* () {
-    const runner = makeRunner();
+    const runner = options.runner ?? makeRunner();
     const status = yield* SubscriptionRef.make(Option.none<ItemStatus<E>>());
     let failedWith: Option.Option<A> = Option.none();
 

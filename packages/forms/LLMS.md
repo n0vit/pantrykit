@@ -4,8 +4,8 @@
 
 `@pantrykit/forms` is an Effect-first schema-driven form engine built around immutable `FormModel` state, memoized node-tree validation, keyed row trees, fine-grained atoms, and incremental persistence:
 
-- **`@pantrykit/forms`**: `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Segment`, `Field`, `PickOrNew`, form error classes (`FormNotReady`, `FormAlreadySeeded`, `FormInvalid`, `FormSaving`, `FieldAbsent`), and atom builders (`atomsOf`, `issuesOf`, `rowKeysOf`, `rowEditsOf`, `initialOf`, `submitStateOf`, `formIssuesOf`, `sourceStatusOf`, `derived`, `byValue`).
-- **`@pantrykit/forms/persist`**: `Persist` (`diff`, `list`, `field`) for incremental `commitAt`-backed writes under `none`, `submit`, and `live` policies.
+- **`@pantrykit/forms`**: `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Segment`, `Field` (including `Field.external`), `FormPlugin`, `Subscribable`, `PickOrNew`, form error classes (`FormNotReady`, `FormAlreadySeeded`, `FormInvalid`, `FormSaving`, `FieldAbsent`), and path-indexed atom builders (`atomsOf`, `issuesOf`, `rowKeysOf`, `rowEditsOf`, `initialOf`, `submitStateOf`, `formIssuesOf`, `sourceStatusOf`, `derived`, `byValue`).
+- **`@pantrykit/forms/persist`**: `Persist` (`diff`, `list`, `field`), `Runner`, and `makeRunner` for incremental `commitAt`-backed writes under `none`, `submit`, and `live` policies.
 - **`@pantrykit/forms/react`**: `useFieldValue`, `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`, `useFieldActions`, `useFieldRows`, `useRowActions`, `useFieldVariant`, `useSubmitState`, `useFormIssues`, `useSourceStatus`, `useTextField`, and text codecs (`NumberText`, `IntegerText`, `BigDecimalText`).
 
 Use the compiled TypeScript examples linked below as canonical patterns. Decide every nested struct, union, and list of structs explicitly in `FormSchema.fromStruct`.

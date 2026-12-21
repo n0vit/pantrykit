@@ -2,9 +2,9 @@ import { ArrayFromOptionalArray, Image, LanguageSet, Match, Nutrients, OptionalW
 import { prop } from '@effect/vitest';
 import { Arbitrary, Effect, Option, Result, Schema, SchemaIssue } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { DraftTree } from './DraftTree.ts';
-import { FormPath, fromSchemaPath, pathKey, Segment } from './FormPath.ts';
-import { FormSchema, type Validation } from './FormSchema.ts';
+import { DraftTree } from './engine/tree.ts';
+import { FormPath, fromSchemaPath, pathKey, Segment } from './engine/path.ts';
+import { FormSchema, type Validation } from './schema/index.ts';
 
 type Issue = Validation<unknown>['issues'][number];
 

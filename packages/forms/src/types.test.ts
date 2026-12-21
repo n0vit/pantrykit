@@ -3,9 +3,9 @@
  */
 import { Effect, Option, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { Field } from './Field.ts';
-import { Form } from './Form.ts';
-import { FormSchema } from './FormSchema.ts';
+import { Field } from './field.ts';
+import { Form } from './engine/engine.ts';
+import { FormSchema } from './schema/index.ts';
 import { useFieldRows, useFieldVariant } from './hooks.ts';
 
 const TagId = Schema.String.pipe(Schema.brand('TagId'));

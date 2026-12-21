@@ -2,9 +2,9 @@ import { prop } from '@effect/vitest';
 import { Array as Arr, Effect, Equal, Match, Option, Result, Schema } from 'effect';
 import { describe, expect } from 'vitest';
 import { key } from "../test/formModelFixtures.ts";
-import { type AsyncCheck, type FormMerge, FormModel, FormSpec } from './FormModel.ts';
-import { FormPath, pathKey, pathKeyIsUnder, type RowKey, Segment } from './FormPath.ts';
-import { FormSchema } from './FormSchema.ts';
+import { type AsyncCheck, type FormMerge, FormModel, FormSpec } from './engine/model.ts';
+import { FormPath, pathKey, pathKeyIsUnder, type RowKey, Segment } from './engine/path.ts';
+import { FormSchema } from './schema/index.ts';
 
 /**
  * Invariants of the pure transitions, checked over random runs. A run starts unseeded, is seeded

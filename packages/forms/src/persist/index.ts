@@ -29,5 +29,7 @@ export {
   type ListOptions,
   type ListPersist,
   type ListPolicy,
+  makeRunner,
   Persist,
-} from './Persist.ts';
+  type Runner,
+} from './persist.ts';

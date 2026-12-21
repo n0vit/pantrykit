@@ -4,8 +4,8 @@
  * @stability experimental
  * @since 0.1.0
  */
-import { Predicate, Schema } from 'effect';
-import type { FormPath } from './FormPath.ts';
+import { Data, Predicate, Schema } from 'effect';
+import type { FormPath } from './engine/path.ts';
 
 /**
  * Validation or server issue located at an absolute `FormPath`.
@@ -77,3 +77,13 @@ export class FormInvalid extends Schema.TaggedError<FormInvalid>()('FormInvalid'
  * @since 0.1.0
  */
 export class FormSaving extends Schema.TaggedError<FormSaving>()('FormSaving', {}) {}
+
+/**
+ * Error emitted on a field's value atom when its path does not resolve in the current draft
+ * (for example a removed row or a `None` optional group).
+ *
+ * @stability experimental
+ * @category errors
+ * @since 0.1.0
+ */
+export class FieldAbsent extends Data.TaggedError('FieldAbsent')<Record<never, never>> {}

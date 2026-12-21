@@ -34,9 +34,9 @@ import {
   titleP,
   write,
 } from "../test/formModelFixtures.ts";
-import { type FormMerge, FormModel, FormSpec } from './FormModel.ts';
-import { FormPath, Segment } from './FormPath.ts';
-import { FormSchema } from './FormSchema.ts';
+import { type FormMerge, FormModel, FormSpec } from './engine/model.ts';
+import { FormPath, Segment } from './engine/path.ts';
+import { FormSchema } from './schema/index.ts';
 
 describe('a source with keepLocalEdit', () => {
   it('a unit the user changed keeps the input, every other unit takes the server’s', () => {

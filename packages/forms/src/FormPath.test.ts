@@ -10,8 +10,8 @@ import {
   type RowKey,
   type RowKeyAt,
   Segment,
-} from './FormPath.ts';
-import { FormSchema } from './FormSchema.ts';
+} from './engine/path.ts';
+import { FormSchema } from './schema/index.ts';
 
 const key = (name: string) => Segment.Key({ key: name });
 const row = (rowKey: RowKey) => Segment.Row({ key: rowKey });

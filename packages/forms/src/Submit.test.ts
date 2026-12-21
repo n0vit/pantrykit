@@ -33,9 +33,9 @@ import {
   titleP,
   write,
 } from "../test/formModelFixtures.ts";
-import { FormModel, FormSpec } from './FormModel.ts';
-import { FormPath, pathKey, rootPathKey, Segment } from './FormPath.ts';
-import { FormSchema } from './FormSchema.ts';
+import { FormModel, FormSpec } from './engine/model.ts';
+import { FormPath, pathKey, rootPathKey, Segment } from './engine/path.ts';
+import { FormSchema } from './schema/index.ts';
 
 const titleOf = (m: FormModel<EntryInput>) => inputOf(m).title;
 const initialTitleOf = (m: FormModel<EntryInput>) => initialOf(m).title;

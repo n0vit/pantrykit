@@ -2,9 +2,9 @@ import { Option } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import { describe, expect, it } from 'vitest';
 import { atomTest, successValue } from '../test/atom.ts';
-import { Field } from './Field.ts';
-import { atomsOf, derived, issuesOf, type FieldAtoms } from './FieldAtoms.ts';
-import type { FieldIssue } from './FormError.ts';
+import { Field } from './field.ts';
+import { atomsOf, derived, issuesOf, type FieldAtoms } from './atoms.ts';
+import type { FieldIssue } from './errors.ts';
 
 const t = atomTest();
 

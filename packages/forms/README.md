@@ -20,8 +20,8 @@ npm install react @effect/atom-react
 
 | Import | Purpose |
 | --- | --- |
-| `@pantrykit/forms` | `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Segment`, `Field`, `PickOrNew`, form errors, and atom builders |
-| `@pantrykit/forms/persist` | `Persist` (`diff`, `list`, `field`) for incremental `commitAt`-backed persistence under `none`, `submit`, and `live` policies |
+| `@pantrykit/forms` | `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Segment`, `Field` (incl. `Field.external`), `FormPlugin`, `Subscribable`, `PickOrNew`, form errors, and path-indexed atom builders |
+| `@pantrykit/forms/persist` | `Persist` (`diff`, `list`, `field`), `Runner`, and `makeRunner` for incremental `commitAt`-backed persistence under `none`, `submit`, and `live` policies |
 | `@pantrykit/forms/react` | `useFieldValue`, `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`, `useFieldActions`, `useFieldRows`, `useRowActions`, `useFieldVariant`, `useSubmitState`, `useFormIssues`, `useSourceStatus`, `useTextField` |
 
 ## Quick start

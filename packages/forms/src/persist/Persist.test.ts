@@ -12,12 +12,12 @@ import {
 } from 'effect';
 import { TestClock } from 'effect/testing';
 import { describe, expect } from 'vitest';
-import { Field } from '../Field.ts';
-import { atomsOf } from '../FieldAtoms.ts';
-import { Form } from '../Form.ts';
-import { FormModel, FormSpec } from '../FormModel.ts';
-import { FormSchema } from '../FormSchema.ts';
-import { Persist } from './Persist.ts';
+import { Field } from '../field.ts';
+import { atomsOf } from '../atoms.ts';
+import { Form } from '../engine/engine.ts';
+import { FormModel, FormSpec } from '../engine/model.ts';
+import { FormSchema } from '../schema/index.ts';
+import { Persist } from './persist.ts';
 
 const Related = Schema.Struct({ id: Schema.String, name: Schema.String });
 

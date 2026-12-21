@@ -1,20 +1,23 @@
+/**
+ * Immutable trie storing `edited`, `touched`, and `rejected` marks with subtree summary flags.
+ *
+ * @internal
+ */
 import { Array as Arr, Option } from 'effect';
-import { type FormPath, type Segment, segmentKey } from './FormPath.ts';
+import { type FormPath, type Segment, segmentKey } from './path.ts';
 
 export type MarkKind = 'edited' | 'touched' | 'rejected';
 
-/**
- * What a draft marks, as a tree along the segments of a form path: a node says what is marked at
- * its own path, and whether anything is marked below it. `R` is what a rejected text keeps. A
- * node with nothing marked at it or under it is not kept, the root aside.
- */
 export interface Marks<R> {
   readonly edited: boolean;
   readonly touched: boolean;
   readonly rejected: Option.Option<R>;
   readonly inner: ReadonlyMap<string, Marks<R>>;
-  /** Per kind: a mark here or anywhere below. */
-  readonly holds: Readonly<Record<MarkKind, boolean>>;
+  readonly holds: {
+    readonly edited: boolean;
+    readonly touched: boolean;
+    readonly rejected: boolean;
+  };
 }
 
 const make = <R>(
@@ -23,17 +26,23 @@ const make = <R>(
   rejected: Option.Option<R>,
   inner: ReadonlyMap<string, Marks<R>>
 ): Marks<R> => {
-  const below = [...inner.values()];
+  let holdsEdited = edited;
+  let holdsTouched = touched;
+  let holdsRejected = Option.isSome(rejected);
+  if (!(holdsEdited && holdsTouched && holdsRejected) && inner.size > 0) {
+    for (const child of inner.values()) {
+      if (child.holds.edited) holdsEdited = true;
+      if (child.holds.touched) holdsTouched = true;
+      if (child.holds.rejected) holdsRejected = true;
+      if (holdsEdited && holdsTouched && holdsRejected) break;
+    }
+  }
   return {
     edited,
     touched,
     rejected,
     inner,
-    holds: {
-      edited: edited || below.some((node) => node.holds.edited),
-      touched: touched || below.some((node) => node.holds.touched),
-      rejected: Option.isSome(rejected) || below.some((node) => node.holds.rejected),
-    },
+    holds: { edited: holdsEdited, touched: holdsTouched, rejected: holdsRejected },
   };
 };
 
@@ -46,9 +55,6 @@ const isEmpty = <R>(node: Marks<R>): boolean =>
 
 const here = <R>(node: Marks<R>, kind: MarkKind): boolean =>
   kind === 'rejected' ? Option.isSome(node.rejected) : node[kind];
-
-// The readers below run for every mounted field on each change of the form, so they walk by
-// index and make nothing on the way.
 
 const nodeFrom = <R>(
   node: Marks<R>,
@@ -64,10 +70,6 @@ const nodeFrom = <R>(
 const nodeAt = <R>(marks: Marks<R>, path: FormPath): Option.Option<Marks<R>> =>
   Option.fromUndefinedOr(nodeFrom(marks, path.segments, 0));
 
-/**
- * The marks with the node at `segments[depth..]` rewritten by `f`, which gets an empty node where
- * none is kept. The same object when `f` returns the node it was given.
- */
 const update = <R>(
   node: Marks<R>,
   segments: ReadonlyArray<Segment>,
@@ -105,7 +107,6 @@ const reject = <R>(marks: Marks<R>, path: FormPath, held: R): Marks<R> =>
     make(node.edited, node.touched, Option.some(held), node.inner)
   );
 
-/** Drops the rejected text kept at `path` itself. */
 const accept = <R>(marks: Marks<R>, path: FormPath): Marks<R> =>
   update(marks, path.segments, 0, (node) =>
     Option.isNone(node.rejected) ? node : make(node.edited, node.touched, Option.none(), node.inner)
@@ -125,7 +126,6 @@ const strip = <R>(node: Marks<R>, kinds: ReadonlyArray<MarkKind>): Marks<R> =>
       )
     : node;
 
-/** Drops the marks of the given kinds at `path` and under it. */
 const without = <R>(marks: Marks<R>, path: FormPath, kinds: ReadonlyArray<MarkKind>): Marks<R> =>
   update(marks, path.segments, 0, (node) => strip(node, kinds));
 
@@ -142,11 +142,9 @@ const aroundFrom = <R>(
   return child !== undefined && aroundFrom(child, segments, depth + 1, kind);
 };
 
-/** A mark at `path`, above it or under it: the field, a group holding it, or a part of it. */
 const around = <R>(marks: Marks<R>, path: FormPath, kind: MarkKind): boolean =>
   marks.holds[kind] && aroundFrom(marks, path.segments, 0, kind);
 
-/** A mark at `path` or under it. */
 const under = <R>(marks: Marks<R>, path: FormPath, kind: MarkKind): boolean =>
   marks.holds[kind] && (nodeFrom(marks, path.segments, 0)?.holds[kind] ?? false);
 
@@ -155,11 +153,17 @@ const rejectedAt = <R>(marks: Marks<R>, path: FormPath): Option.Option<R> =>
     ? Option.flatMap(nodeAt(marks, path), (node) => node.rejected)
     : Option.none();
 
-/** Every rejected text the marks keep. */
-const rejected = <R>(marks: Marks<R>): ReadonlyArray<R> =>
-  marks.holds.rejected
-    ? [...Option.toArray(marks.rejected), ...[...marks.inner.values()].flatMap(rejected)]
-    : [];
+const rejected = <R>(marks: Marks<R>): ReadonlyArray<R> => {
+  if (!marks.holds.rejected) return [];
+  const out: Array<R> = [];
+  const collect = (node: Marks<R>) => {
+    if (!node.holds.rejected) return;
+    if (Option.isSome(node.rejected)) out.push(node.rejected.value);
+    for (const child of node.inner.values()) collect(child);
+  };
+  collect(marks);
+  return out;
+};
 
 export const Marks = {
   empty,

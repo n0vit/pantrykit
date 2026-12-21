@@ -1,7 +1,7 @@
 import { Match, VisibleString, match } from "../test/fixtures.ts";
 import { Array as Arr, Effect, Option, pipe, Result, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { FormAlreadySeeded, FormInvalid, FormNotReady } from './FormError.ts';
+import { FormAlreadySeeded, FormInvalid, FormNotReady } from './errors.ts';
 import {
   asText,
   Entry,
@@ -19,9 +19,9 @@ import {
   titleP,
   write,
 } from "../test/formModelFixtures.ts";
-import { type AsyncCheck, FormModel, FormSpec, type RowCheck } from './FormModel.ts';
-import { FormPath, type RowKey } from './FormPath.ts';
-import { FormSchema } from './FormSchema.ts';
+import { type AsyncCheck, FormModel, FormSpec, type RowCheck } from './engine/model.ts';
+import { FormPath, type RowKey } from './engine/path.ts';
+import { FormSchema } from './schema/index.ts';
 
 describe('seeding', () => {
   it('a second seed fails; the first of seed and source seeds', () => {

@@ -2,9 +2,9 @@ import { VisibleString } from "../test/fixtures.ts";
 import { Effect, Option, pipe, Result, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { key, keyOf, none, rowKeyAt, rowSeg, seededWith, some } from "../test/formModelFixtures.ts";
-import { type AsyncCheck, FormModel, FormSpec, type RevealIssues } from './FormModel.ts';
-import { FormPath, type RowKey, rootPathKey } from './FormPath.ts';
-import { FormSchema } from './FormSchema.ts';
+import { type AsyncCheck, FormModel, FormSpec, type RevealIssues } from './engine/model.ts';
+import { FormPath, type RowKey, rootPathKey } from './engine/path.ts';
+import { FormSchema } from './schema/index.ts';
 
 const Person = Schema.Struct({
   name: Schema.String.check(Schema.isMinLength(4)),

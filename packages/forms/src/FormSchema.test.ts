@@ -12,7 +12,7 @@ import {
   SchemaIssue,
 } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { FormSchema } from './FormSchema.ts';
+import { FormSchema } from './schema/index.ts';
 
 const ProductCreateForm = ProductCreatePayload.pipe(
   FormSchema.fromStruct((f) => ({

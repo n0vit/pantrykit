@@ -1,42 +1,50 @@
+/**
+ * Server source synchronization state and `keepLocalEdit` / `takeSource` merge strategies.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { Array as Arr, Equal, Match, Option, pipe, Record as Rec } from 'effect';
-import { Draft } from './Draft.ts';
-import { FormPath, Segment } from './FormPath.ts';
 import {
   arrayOf,
   type FormNode,
-  type GroupNode,
   groupOf,
+  type GroupNode,
   isSomeOf,
-  type RowId,
   read,
+  type RowId,
   sameInput,
   selectMember,
   someValue,
   type UnionNode,
-} from './FormSchema.ts';
-import type { FormSpec } from './FormSpec.ts';
+} from '../schema/nodes.ts';
+import { Draft } from './draft.ts';
+import { FormPath, Segment } from './path.ts';
+import type { FormSpec } from './spec.ts';
 
-/**
- * `Seed` until the first `source` or `commit`: a form nobody loaded from the server has nothing to
- * be clean against.
- */
+/** @internal */
 export type Origin = 'Seed' | 'Source';
 
-/** Whether the owner's subscription is delivering; a failed one keeps the edits. */
+/**
+ * Status of the form's server source stream.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
 export type SourceStatus =
   | { readonly _tag: 'Live' }
   | { readonly _tag: 'Failed'; readonly error: unknown };
 
+/** @internal */
 export interface Sync {
   readonly origin: Origin;
   readonly source: SourceStatus;
 }
 
 const live: SourceStatus = { _tag: 'Live' };
-
 const seeded = (origin: Origin): Sync => ({ origin, source: live });
 
-/** A server value arrived: the form is loaded from the server and its source is live. */
 const adopted = (sync: Sync): Sync =>
   sync.origin === 'Source' && sync.source._tag === 'Live' ? sync : seeded('Source');
 
@@ -45,7 +53,6 @@ const failed = (sync: Sync, error: unknown): Sync => ({
   source: { _tag: 'Failed', error },
 });
 
-/** The values a merge compares at one place: the user's, `initial`, and the server's new one. */
 interface Sides {
   readonly input: unknown;
   readonly initial: unknown;
@@ -70,7 +77,6 @@ const sameVariant = (node: UnionNode, sides: Sides): boolean =>
     (value) => selectMember(node, value) === selectMember(node, sides.input)
   );
 
-/** `keepLocalEdit`, walked along the node tree with the draft it merges into. */
 const keepLocalEdit = <I>(d: Draft<I>) => {
   const mergeGroup = (node: GroupNode, path: FormPath, sides: Sides): unknown =>
     Rec.map(node.fields, (child, key) =>
@@ -90,12 +96,6 @@ const keepLocalEdit = <I>(d: Draft<I>) => {
       ? Option.some(mergeComposite(inner, FormPath.append(path, Segment.Some()), insideSome(sides)))
       : sides.input;
 
-  /**
-   * A list with an identity, row by row: a row the user added stays, a row the server added
-   * appears, a row the server removed goes unless the user changed it, a row the user removed
-   * stays removed, and a row both sides hold is merged as a place of its own. The user's rows
-   * keep their order; one the server added lands after the row it follows there.
-   */
   const mergeList = (
     id: RowId,
     element: Option.Option<GroupNode | UnionNode>,
@@ -126,26 +126,57 @@ const keepLocalEdit = <I>(d: Draft<I>) => {
         }),
       ];
     });
-    const placed = Arr.reduce(incoming, { rows: kept, at: 0 }, (acc, row) => {
-      const found = acc.rows.findIndex((held) => id(held) === id(row));
-      if (found >= 0) return { rows: acc.rows, at: found + 1 };
-      if (was.has(id(row))) return acc;
-      return {
-        rows: [...acc.rows.slice(0, acc.at), row, ...acc.rows.slice(acc.at)],
-        at: acc.at + 1,
-      };
-    });
-    return placed.rows;
+    const presentIds = new Set<string>();
+    const idOfKept = new Array<string>(kept.length);
+    for (let i = 0; i < kept.length; i++) {
+      const k = id(kept[i]);
+      idOfKept[i] = k;
+      presentIds.add(k);
+    }
+    let anyInserted = false;
+    const toInsert = new Map<number, Array<unknown>>();
+    let insertAt = 0;
+    let keptCursor = 0;
+    const posById = new Map<string, number>();
+    for (let i = 0; i < kept.length; i++) posById.set(idOfKept[i]!, i);
+    for (let i = 0; i < incoming.length; i++) {
+      const row = incoming[i];
+      const rowId = id(row);
+      const found = posById.get(rowId);
+      if (found !== undefined) {
+        insertAt = found + 1;
+        continue;
+      }
+      if (was.has(rowId) || presentIds.has(rowId)) continue;
+      anyInserted = true;
+      let bucket = toInsert.get(insertAt);
+      if (bucket === undefined) {
+        bucket = [row];
+        toInsert.set(insertAt, bucket);
+      } else {
+        bucket.push(row);
+      }
+    }
+    if (!anyInserted) return kept;
+    const placed: Array<unknown> = [];
+    for (keptCursor = 0; keptCursor <= kept.length; keptCursor++) {
+      const bucket = toInsert.get(keptCursor);
+      if (bucket !== undefined) {
+        for (let j = 0; j < bucket.length; j++) placed.push(bucket[j]);
+      }
+      if (keptCursor < kept.length) placed.push(kept[keptCursor]);
+    }
+    return placed;
   };
 
-  /**
-   * A place the server did not change keeps the input; one the user did not change (and holds no
-   * rejected text under) takes the server's. A place both changed is entered where it can be,
-   * and is the user's where it is a unit.
-   */
   const mergeNode = (node: FormNode, path: FormPath, sides: Sides): unknown => {
-    if (Equal.equals(sides.incoming, sides.initial)) return sides.input;
-    if (Equal.equals(sides.input, sides.initial) && !Draft.holdsRejectedUnder(d, path)) {
+    if (sides.incoming === sides.initial || Equal.equals(sides.incoming, sides.initial)) {
+      return sides.input;
+    }
+    if (
+      (sides.input === sides.initial || Equal.equals(sides.input, sides.initial)) &&
+      !Draft.holdsRejectedUnder(d, path)
+    ) {
       return sides.incoming;
     }
     return Match.valueTags(node, {
@@ -167,10 +198,6 @@ const keepLocalEdit = <I>(d: Draft<I>) => {
   return (root: GroupNode, sides: Sides): unknown => mergeGroup(root, FormPath.of(), sides);
 };
 
-/**
- * A newer server value: `initial` becomes it, and the input is merged by `spec.merge`. A value
- * equal to `initial` (a save's own echo) leaves the draft as it is, the same object.
- */
 const adopt = <I, O>(spec: FormSpec<I, O>, d: Draft<I>, next: I): Draft<I> => {
   const input = Draft.input(d);
   const initial = Draft.initial(d);
@@ -178,8 +205,7 @@ const adopt = <I, O>(spec: FormSpec<I, O>, d: Draft<I>, next: I): Draft<I> => {
   const merge = spec.merge;
   const merged =
     merge === 'keepLocalEdit'
-      ? // The walk rebuilds the Input along the node tree, so it has the Input's type.
-        (keepLocalEdit(d)(spec.root, { input, initial, incoming: next }) as I)
+      ? (keepLocalEdit(d)(spec.root, { input, initial, incoming: next }) as I)
       : merge === 'takeSource'
         ? next
         : merge({ input, baseline: initial, incoming: next });
@@ -192,4 +218,5 @@ const adopt = <I, O>(spec: FormSpec<I, O>, d: Draft<I>, next: I): Draft<I> => {
   );
 };
 
+/** @internal */
 export const Sync = { seeded, adopted, failed, adopt };

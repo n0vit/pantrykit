@@ -30,9 +30,9 @@ import {
   titleP,
   write,
 } from "../test/formModelFixtures.ts";
-import { FormModel, FormSpec } from './FormModel.ts';
-import { FormPath, type RowKey, Segment } from './FormPath.ts';
-import { FormSchema } from './FormSchema.ts';
+import { FormModel, FormSpec } from './engine/model.ts';
+import { FormPath, type RowKey, Segment } from './engine/path.ts';
+import { FormSchema } from './schema/index.ts';
 
 const bad = { message: 'bad', path: [] };
 

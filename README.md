@@ -20,4 +20,4 @@ npm run validate    # all checks above
 npm run ai-docs     # regenerate LLMS.md, AGENTS.md and CLAUDE.md
 ```
 
-Requires Node 24+. See [docs/data-core/guide.md](./docs/data-core/guide.md) and [docs/data-core/design.md](./docs/data-core/design.md).
+Requires Node 24+. See [docs/data-core/guide.md](./docs/data-core/guide.md), [docs/data-core/design.md](./docs/data-core/design.md), [docs/forms-core/guide.md](./docs/forms-core/guide.md), and [docs/forms-core/design.md](./docs/forms-core/design.md).

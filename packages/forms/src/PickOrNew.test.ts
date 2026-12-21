@@ -1,8 +1,8 @@
 import { Option, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
 import { BrandID, VisibleString } from '../test/fixtures.ts';
-import { FormSchema } from './FormSchema.ts';
-import { PickOrNew } from './PickOrNew.ts';
+import { FormSchema } from './schema/index.ts';
+import { PickOrNew } from './pickOrNew.ts';
 
 const Item = Schema.Struct({
   name: VisibleString,

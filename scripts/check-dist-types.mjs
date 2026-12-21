@@ -140,8 +140,8 @@ export const UseDemo = () => {
 `;
 
   const formsCheckSource = `import { Effect, Option, Schema } from 'effect';
-import { Field, Form, FormSchema, type FormApi } from '@pantrykit/forms';
-import { Persist } from '@pantrykit/forms/persist';
+import { Field, Form, FormSchema, type FormApi, type FormPlugin, type Subscribable } from '@pantrykit/forms';
+import { makeRunner, Persist, type Runner } from '@pantrykit/forms/persist';
 import { useFieldRows, useFieldValue, useFormIssues, useSubmitState } from '@pantrykit/forms/react';
 
 const TagId = Schema.String.pipe(Schema.brand('TagId'));
@@ -167,15 +167,20 @@ export const ItemForm = ItemSchema.pipe(
 type ItemInput = typeof ItemForm.Encoded;
 type ItemOutput = typeof ItemForm.Type;
 
+const plugin: FormPlugin<ItemInput, ItemOutput> = { name: 'check' };
+const runner: Runner = makeRunner();
+
 export const demo = Effect.scoped(
   Effect.gen(function* () {
-    const form = yield* Form.make(ItemForm);
+    const form = yield* Form.make(ItemForm, { plugins: [plugin] });
+    const modelSub: Subscribable<unknown> = form.model;
+    void modelSub.current();
     yield* form.seed(FormSchema.empty(ItemForm));
     const title = form.field('title');
     // @ts-expect-error Form.write must reject mismatched value types after stripInternal
     Form.write(title, 123);
     yield* form.edit(title, Option.some('Hello'));
-    yield* Persist.field(form, title, { write: () => Effect.void });
+    yield* Persist.field(form, title, { runner, write: () => Effect.void });
   })
 );
 
@@ -187,6 +192,7 @@ export const FormsDemo = ({ form }: { readonly form: FormApi<ItemInput, ItemOutp
   useFieldRows(form.field('tags'));
   const rows = useFieldRows(form.field('rows'));
   void Field.at(form.field('nested'), 'label');
+  void Field.external;
   void rows;
   void issues;
   return <span>{Option.isSome(title) ? submit._tag : 'loading'}</span>;

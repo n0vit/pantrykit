@@ -5,7 +5,7 @@
  * @since 0.1.0
  */
 import { Option } from 'effect';
-import type { FieldAtoms } from './FieldAtoms.ts';
+import type { FieldAtoms } from './atoms.ts';
 import {
   BindingKey,
   type ExternalBinding,
@@ -15,14 +15,13 @@ import {
   RevealKey,
   VariantsKey,
   variantsOf,
-} from './Form.ts';
-import type { RevealIssues } from './FormModel.ts';
-import { FormPath, pathKey, type RowKey, Segment } from './FormPath.ts';
+} from './engine/engine.ts';
+import type { RevealIssues } from './engine/model.ts';
+import { FormPath, pathKey, type RowKey, Segment } from './engine/path.ts';
 import { getOrMake } from './memo.ts';
 
 const binding = (field: FieldRef): FieldBinding | ExternalBinding => field[BindingKey];
 
-// A `FieldApi`'s phantom type member is never present at runtime, so building one is a cast.
 const derive = <B>(
   field: FieldRef,
   parts: {
@@ -45,9 +44,7 @@ const derive = <B>(
 
 const views = new WeakMap<FieldRef, Map<string, FieldRef>>();
 
-/** One derived field per (field, step): the same step twice is the same object. */
 const viewOf = <B>(field: FieldRef, token: string, make: () => FieldApi<B>): FieldApi<B> =>
-  // The token names the step that built the entry, and each step has one result type.
   getOrMake(
     getOrMake(views, field, () => new Map<string, FieldRef>()),
     token,
@@ -67,25 +64,17 @@ const at = <A, K extends keyof A>(field: FieldApi<A>, key: K): FieldApi<A[K]> =>
   const bound = binding(field);
   if (bound._tag === 'External' && bound.at !== undefined) {
     const open = bound.at;
-    // An external field's child is the field of that key, typed `A[K]` by the caller's `A`.
     return viewOf(field, `at:${String(key)}`, () => open(key) as FieldApi<A[K]>);
   }
   return step<A[K]>(field, Segment.Key({ key }), 'at');
 };
 
-/** Into an `Option` (a prism): reads as absent while `None`, writes only while `Some`. */
 const some = <A>(field: FieldApi<Option.Option<A>>): FieldApi<A> =>
   step<A>(field, Segment.Some(), 'some');
 
-/** The row of a list under its form-made key. */
 const row = <A>(list: FieldApi<ReadonlyArray<A>>, key: RowKey): FieldApi<A> =>
   step<A>(list, Segment.Row({ key }), 'row');
 
-/**
- * A union field seen as one variant: a variant adds no segment, so it is the same place. A write
- * through it, or through a field opened from it, does nothing once the union is on another
- * variant: a handle a service kept from before a switch cannot write into the new variant.
- */
 const variant = <A extends { readonly _tag: string }, T extends A['_tag']>(
   field: FieldApi<A>,
   tag: T
@@ -94,11 +83,6 @@ const variant = <A extends { readonly _tag: string }, T extends A['_tag']>(
     derive<Extract<A, { readonly _tag: T }>>(field, { variant: tag })
   );
 
-/**
- * The same field with its own rule for when issues show, overriding the form's. A view on the
- * handle, not a write to the form: it holds only where this handle is passed, and two controls
- * on one field may differ. An external field shows issues by its own rule and ignores it.
- */
 const revealIssues = <A>(field: FieldApi<A>, rule: RevealIssues): FieldApi<A> =>
   viewOf(field, `reveal:${rule}`, () => derive<A>(field, { reveal: Option.some(rule) }));
 
@@ -114,8 +98,8 @@ export interface ExternalFieldOptions {
 }
 
 /**
- * Wraps a field managed outside a form (for example a bridge to a legacy form library) in the
- * `FieldApi` interface so controls can read and write it through the same hooks.
+ * Wraps a field managed outside a form in the `FieldApi` interface so controls can read and write
+ * it through the same hooks.
  *
  * @stability experimental
  * @category constructors

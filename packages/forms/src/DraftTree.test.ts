@@ -1,9 +1,9 @@
 import { LanguageCode, ProductCreatePayload, VisibleString } from "../test/fixtures.ts";
 import { Option, Schema } from 'effect';
 import { describe, expect, it } from 'vitest';
-import { DraftTree, type Place, type Tree } from './DraftTree.ts';
-import { FormPath, makeRowKey, type RowKey, Segment } from './FormPath.ts';
-import { FormSchema } from './FormSchema.ts';
+import { DraftTree, type Place, type Tree } from './engine/tree.ts';
+import { FormPath, makeRowKey, type RowKey, Segment } from './engine/path.ts';
+import { FormSchema } from './schema/index.ts';
 
 const key = (name: string) => Segment.Key({ key: name });
 const row = (rowKey: RowKey) => Segment.Row({ key: rowKey });

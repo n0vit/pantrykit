@@ -3,10 +3,10 @@ import { Effect, Equal, Option, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { describe, expect } from 'vitest';
 import { atomTest, successValue } from "../test/atom.ts";
-import { Field } from './Field.ts';
-import { atomsOf, issuesOf, rowEditsOf, rowKeysOf } from './FieldAtoms.ts';
-import { Form } from './Form.ts';
-import { FormSchema } from './FormSchema.ts';
+import { Field } from './field.ts';
+import { atomsOf, issuesOf, rowEditsOf, rowKeysOf } from './atoms.ts';
+import { Form } from './engine/engine.ts';
+import { FormSchema } from './schema/index.ts';
 
 const Address = Schema.Struct({ city: Schema.String });
 

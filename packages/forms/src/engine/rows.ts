@@ -1,10 +1,14 @@
+/**
+ * Row list transitions (`addRow`, `removeRow`, `removeRows`, `moveRow`) preserving row keys.
+ *
+ * @internal
+ */
 import { Array as Arr, Option } from 'effect';
-import { type Draft, locateIn, withTree } from './Draft.ts';
-import { DraftTree, type RowsTree } from './DraftTree.ts';
-import type { FormPath, RowKey } from './FormPath.ts';
-import type { GroupNode, UnionNode } from './FormSchema.ts';
+import type { GroupNode, UnionNode } from '../schema/nodes.ts';
+import { type Draft, locateIn, withTree } from './draft.ts';
+import type { FormPath, RowKey } from './path.ts';
+import { DraftTree, type RowsTree } from './tree.ts';
 
-/** Where a moved row lands. */
 export type RowTarget = { readonly before: RowKey } | { readonly toEnd: true };
 
 const listAt = <I>(
@@ -22,7 +26,6 @@ const listAt = <I>(
     )
   );
 
-/** Puts a list's rows in its place; `None` for a list that is no longer there. */
 const withList = <I>(
   d: Draft<I>,
   listPath: FormPath,
@@ -40,7 +43,6 @@ const withList = <I>(
 
 const rowsOf = (list: RowsTree) => Arr.zip(list.keys, list.trees);
 
-/** The new row's key, or `None` for a list that is not there or a `before` that is not in it. */
 const addRow =
   (root: GroupNode, listPath: FormPath, row: unknown, options: { readonly before?: RowKey } = {}) =>
   <I>(d: Draft<I>): readonly [Draft<I>, Option.Option<RowKey>] => {
@@ -67,7 +69,6 @@ const addRow =
     });
   };
 
-/** What sits under the row (its marks, its nested lists) goes with it; nothing is re-indexed. */
 const removeRow =
   (root: GroupNode, listPath: FormPath, key: RowKey) =>
   <I>(d: Draft<I>): Draft<I> =>
@@ -80,13 +81,11 @@ const removeRow =
       Option.getOrElse(() => d)
     );
 
-/** Several rows of one list in one transition, so a reader never sees only some of them gone. */
 const removeRows =
   (root: GroupNode, listPath: FormPath, keys: ReadonlyArray<RowKey>) =>
   <I>(d: Draft<I>): Draft<I> =>
     Arr.reduce(keys, d, (acc, key) => removeRow(root, listPath, key)(acc));
 
-/** The element at `from`, taken out and put back at `target` of the shorter array. */
 const reordered = <A>(items: ReadonlyArray<A>, from: number, target: number): ReadonlyArray<A> => {
   const without = Arr.remove(items, from);
   return Option.match(Arr.get(items, from), {
@@ -95,7 +94,6 @@ const reordered = <A>(items: ReadonlyArray<A>, from: number, target: number): Re
   });
 };
 
-/** The row goes before another, or to the end. Keys stay, so marks stay with their rows. */
 const moveRow =
   (root: GroupNode, listPath: FormPath, key: RowKey, to: RowTarget) =>
   <I>(d: Draft<I>): Draft<I> =>

@@ -1,5 +1,6 @@
 /**
- * Schema-driven form engine, fine-grained atoms, keyed row trees, and validation utilities.
+ * Schema-driven form engine, fine-grained atoms, keyed row trees, composable plugins, and
+ * validation utilities.
  *
  * **Example** (Creating, seeding, editing, and submitting a form)
  *
@@ -30,7 +31,6 @@
  * @stability experimental
  * @since 0.1.0
  */
-export { type ExternalFieldOptions, Field } from './Field.ts';
 export {
   atomsOf,
   byValue,
@@ -47,7 +47,7 @@ export {
   rowKeysOf,
   sourceStatusOf,
   submitStateOf,
-} from './FieldAtoms.ts';
+} from './atoms.ts';
 export {
   BindingKey,
   type DraftApi,
@@ -67,15 +67,7 @@ export {
   type SubmitApi,
   type SyncApi,
   VariantsKey,
-} from './Form.ts';
-export {
-  type FieldIssue,
-  FormAlreadySeeded,
-  FormInvalid,
-  type FormIssue,
-  FormNotReady,
-  FormSaving,
-} from './FormError.ts';
+} from './engine/engine.ts';
 export {
   type AsyncCheck,
   type CheckId,
@@ -89,7 +81,7 @@ export {
   type RowCheck,
   type SourceStatus,
   type SubmitState,
-} from './FormModel.ts';
+} from './engine/model.ts';
 export {
   FormPath,
   type PathKey,
@@ -98,7 +90,20 @@ export {
   type RowKey,
   Segment,
   type VariantGuard,
-} from './FormPath.ts';
+} from './engine/path.ts';
+export type { FormPlugin, FormPluginEvent } from './engine/plugins.ts';
+export type { SchemaPathIssue } from './engine/spec.ts';
+export {
+  type FieldIssue,
+  FormAlreadySeeded,
+  FormInvalid,
+  type FormIssue,
+  FormNotReady,
+  FormSaving,
+} from './errors.ts';
+export { type ExternalFieldOptions, Field } from './field.ts';
+export type { Subscribable } from './observable.ts';
+export { PickOrNew } from './pickOrNew.ts';
 export {
   type FormField,
   type FormNode,
@@ -111,6 +116,4 @@ export {
   type RowsField,
   type UnionNode,
   type Validation,
-} from './FormSchema.ts';
-export type { SchemaPathIssue } from './FormSpec.ts';
-export { PickOrNew } from './PickOrNew.ts';
+} from './schema/index.ts';
