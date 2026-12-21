@@ -1,3 +1,9 @@
+/**
+ * Codec-backed text input state machine and `useTextField` hook for `Option` leaf fields.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { useAtomValue } from '@effect/atom-react';
 import { type BigDecimal, Equal, Option, Result, Schema, SchemaIssue } from 'effect';
 import { useMemo, useState } from 'react';

@@ -1,3 +1,9 @@
+/**
+ * Reactive atom projections and synchronous write helpers over a form's fields, rows, and submit state.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { Cause, Data, Effect, Equal, Exit, Option, Result } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import {
@@ -29,17 +35,38 @@ import {
 import { arrayOf, isRequiredNode } from './FormSchema.ts';
 import { getOrMake } from './memo.ts';
 
-/** Static, from the domain schema: the Output key is neither optional nor an `Option`. */
+/**
+ * Static schema metadata for a field (`isRequired` is true when the domain key is neither optional nor an `Option`).
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
 export interface FieldMeta {
   readonly isRequired: boolean;
 }
 
-/** The value of a field whose place the form does not hold now (a removed row, a `None` group). */
+/**
+ * Error emitted on a field's value atom when its path does not resolve in the current draft
+ * (for example a removed row or a `None` optional group).
+ *
+ * @stability experimental
+ * @category errors
+ * @since 0.1.0
+ */
 export class FieldAbsent extends Data.TaggedError('FieldAbsent')<Record<never, never>> {}
 
 /**
- * What every hook reads and writes for one field, whether the form holds it or a legacy field
- * does. Actions are synchronous: a controlled input sees its own write before the next render.
+ * Atom bundle read and written by UI controls for a single field.
+ *
+ * **Details**
+ *
+ * Actions execute synchronously on the caller's stack so controlled inputs observe their own
+ * write before the next render.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
  */
 export interface FieldAtoms {
   /** `Initial` while the form is unseeded, `Failure` when the source failed before seeding or the field is absent. */
@@ -64,11 +91,23 @@ export interface FieldAtoms {
   readonly accept: () => void;
 }
 
-/** The atom notifies only when the value is not equal to the last one. */
+/**
+ * Returns an atom that notifies only when the next value is not `Equal.equals` to the previous one.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
+ */
 export const byValue = <A>(atom: Atom.Atom<A>): Atom.Atom<A> =>
   Atom.withEquality(atom, Equal.equals);
 
-/** A read-only atom that notifies only when what it reads is not equal to the last value. */
+/**
+ * Creates a read-only atom that notifies only when its computed value changes by `Equal.equals`.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
+ */
 export const derived = <A>(read: (get: Atom.AtomContext) => A): Atom.Atom<A> =>
   byValue(Atom.readable(read));
 
@@ -205,8 +244,11 @@ const handleKey = (field: FieldRef): string =>
   ]);
 
 /**
- * The atoms of a field: its form's, built once per (form, path, variants opened on the way), or
- * the external ones it carries.
+ * Returns the cached `FieldAtoms` bundle for a field handle.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
  */
 export const atomsOf = (field: FieldRef): FieldAtoms => {
   const binding = field[BindingKey];
@@ -218,7 +260,13 @@ export const atomsOf = (field: FieldRef): FieldAtoms => {
   );
 };
 
-/** The issues atom of a field by its own rule, else the form's. */
+/**
+ * Returns the visible issues atom for a field using its handle reveal rule or the form default.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
+ */
 export const issuesOf = (field: FieldRef): Atom.Atom<ReadonlyArray<FieldIssue>> =>
   atomsOf(field).issues(field[RevealKey]);
 
@@ -235,7 +283,13 @@ const formBindingOf = (field: FieldRef, what: string): FieldBinding => {
 
 const rowKeyAtoms = new WeakMap<FieldBinding, Map<string, Atom.Atom<ReadonlyArray<RowKey>>>>();
 
-/** The keys of a list's rows in order; it notifies when a row is added, removed or moved. */
+/**
+ * Returns the atom of ordered `RowKey` values for a list field.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
+ */
 export const rowKeysOf = (list: FieldRef): Atom.Atom<ReadonlyArray<RowKey>> => {
   const binding = formBindingOf(list, 'rows');
   return perPath(rowKeyAtoms, binding, list.path, () =>
@@ -246,8 +300,11 @@ export const rowKeysOf = (list: FieldRef): Atom.Atom<ReadonlyArray<RowKey>> => {
 const initialAtoms = new WeakMap<FieldBinding, Map<string, Atom.Atom<Option.Option<unknown>>>>();
 
 /**
- * The baseline at a field: the server's value or the last save there, `None` where the baseline
- * has no place (unseeded, a row the user added). For a view that shows what an edit changes.
+ * Returns an atom holding the baseline (`initial`) value at a field, or `None` when absent.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
  */
 export const initialOf = (field: FieldRef): Atom.Atom<Option.Option<unknown>> => {
   const binding = formBindingOf(field, 'initial');
@@ -259,6 +316,13 @@ export const initialOf = (field: FieldRef): Atom.Atom<Option.Option<unknown>> =>
 /** Where a moved row lands. */
 type RowTarget = { readonly before: RowKey } | { readonly toEnd: true };
 
+/**
+ * Synchronous row editing operations for a list field.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
 export interface RowEdits {
   readonly add: (row: unknown, options: { readonly before?: RowKey }) => RowKey;
   readonly remove: (key: RowKey) => void;
@@ -271,6 +335,13 @@ const rowEdits = new WeakMap<FieldBinding, Map<string, RowEdits>>();
 /**
  * The writes on a list's rows, built once per (form, list, variants opened on the way): once a
  * union the handle went through is on another variant, they change nothing.
+ */
+/**
+ * Returns the cached `RowEdits` controller for a list field.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
  */
 export const rowEditsOf = (list: FieldRef): RowEdits => {
   const binding = formBindingOf(list, 'rows');
@@ -310,13 +381,26 @@ export const rowEditsOf = (list: FieldRef): RowEdits => {
   );
 };
 
-/** Anything that is, or holds, a form's binding: the form itself. */
+/**
+ * Structural handle passed to form-level atom selectors and hooks.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
 export interface FormBound {
   readonly [FormBindingKey]: FieldBinding;
 }
 
 const submitStates = new WeakMap<FieldBinding, Atom.Atom<SubmitState>>();
 
+/**
+ * Returns the atom of the form's current `SubmitState`.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
+ */
 export const submitStateOf = (form: FormBound): Atom.Atom<SubmitState> => {
   const binding = form[FormBindingKey];
   return getOrMake(submitStates, binding, () =>
@@ -326,7 +410,13 @@ export const submitStateOf = (form: FormBound): Atom.Atom<SubmitState> => {
 
 const formIssueAtoms = new WeakMap<FieldBinding, Atom.Atom<ReadonlyArray<FormIssue>>>();
 
-/** The visible issues at the form's root: the server's objections, and a check of the whole value. */
+/**
+ * Returns the atom of visible root-level `FormIssue` values (server objections and whole-form checks).
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
+ */
 export const formIssuesOf = (form: FormBound): Atom.Atom<ReadonlyArray<FormIssue>> => {
   const binding = form[FormBindingKey];
   return getOrMake(formIssueAtoms, binding, () =>
@@ -338,6 +428,13 @@ export type { SourceStatus } from './FormModel.ts';
 
 const sourceStatuses = new WeakMap<FieldBinding, Atom.Atom<SourceStatus>>();
 
+/**
+ * Returns the atom tracking whether the form's server source is live or failed.
+ *
+ * @stability experimental
+ * @category atoms
+ * @since 0.1.0
+ */
 export const sourceStatusOf = (form: FormBound): Atom.Atom<SourceStatus> => {
   const binding = form[FormBindingKey];
   return getOrMake(sourceStatuses, binding, () =>

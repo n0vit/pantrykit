@@ -1,3 +1,21 @@
+/**
+ * React hooks and codec-backed text input utilities, at `@pantrykit/forms/react`.
+ *
+ * **Example** (Converting numeric input with `NumberText` and `textOnChange`)
+ *
+ * ```ts import.meta.vitest
+ * import { Option } from 'effect';
+ * import { converterOf, NumberText, textInitial, textOnChange } from '@pantrykit/forms/react';
+ *
+ * const converter = converterOf(NumberText);
+ * const start = textInitial(converter, Option.some(12), Option.none());
+ * const next = textOnChange(converter, start, ' 42 ');
+ * next.write // => { _tag: 'Set', value: Option.some(42) }
+ * ```
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 'use client';
 export {
   type FieldActions,

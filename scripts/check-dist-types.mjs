@@ -5,17 +5,52 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 
 const root = process.cwd();
-const pkgDir = path.join(root, 'packages/data');
-const distDir = path.join(pkgDir, 'dist');
 const tscBin = path.join(root, 'node_modules/.bin/tsc');
 
-// 1. Check built React bundle preserves `'use client'` directive before any import/export.
-const reactJs = fs.readFileSync(path.join(distDir, 'react.js'), 'utf8');
-const stripped = reactJs.replace(/^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*/, '');
-if (!stripped.startsWith("'use client';") && !stripped.startsWith('"use client";')) {
-  console.error('packages/data/dist/react.js must open with a `"use client"` directive before imports.');
-  process.exit(1);
-}
+const checkUseClient = (reactJsPath) => {
+  const reactJs = fs.readFileSync(reactJsPath, 'utf8');
+  const stripped = reactJs.replace(/^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*/, '');
+  if (!stripped.startsWith("'use client';") && !stripped.startsWith('"use client";')) {
+    console.error(`${reactJsPath} must open with a \`"use client"\` directive before imports.`);
+    process.exit(1);
+  }
+};
+
+const verifyTarball = (pkgDir, required, disallowedCheck) => {
+  const packRaw = execFileSync('npm', ['pack', '--dry-run', '--json'], {
+    cwd: pkgDir,
+    encoding: 'utf8',
+  });
+  const packInfo = JSON.parse(packRaw);
+  const files = new Set((packInfo[0]?.files ?? []).map((entry) => entry.path));
+
+  for (const req of required) {
+    if (!files.has(req)) {
+      console.error(`${path.basename(pkgDir)}: missing required packed file: ${req}`);
+      process.exit(1);
+    }
+  }
+  for (const packed of files) {
+    if (disallowedCheck(packed)) {
+      console.error(`${path.basename(pkgDir)}: disallowed file inside packed tarball: ${packed}`);
+      process.exit(1);
+    }
+  }
+  if (!Array.from(files).some((packed) => packed.startsWith('ai-docs/src/'))) {
+    console.error(`${path.basename(pkgDir)}: packed tarball is missing ai-docs/src examples.`);
+    process.exit(1);
+  }
+  return files.size;
+};
+
+const dataDir = path.join(root, 'packages/data');
+const dataDist = path.join(dataDir, 'dist');
+const formsDir = path.join(root, 'packages/forms');
+const formsDist = path.join(formsDir, 'dist');
+
+// 1. Check built React bundles preserve `'use client'` directive before any import/export.
+checkUseClient(path.join(dataDist, 'react.js'));
+checkUseClient(path.join(formsDist, 'react.js'));
 
 // 2. Typecheck consumer TypeScript against built dist/*.d.ts files (with no src fallback).
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-dist-check-'));
@@ -31,20 +66,26 @@ try {
       skipLibCheck: true,
       noEmit: true,
       paths: {
-        '@pantrykit/data': [path.join(distDir, 'index.d.ts')],
-        '@pantrykit/data/plugins': [path.join(distDir, 'plugins/index.d.ts')],
-        '@pantrykit/data/react': [path.join(distDir, 'react.d.ts')],
+        '@pantrykit/data': [path.join(dataDist, 'index.d.ts')],
+        '@pantrykit/data/plugins': [path.join(dataDist, 'plugins/index.d.ts')],
+        '@pantrykit/data/react': [path.join(dataDist, 'react.d.ts')],
+        '@pantrykit/forms': [path.join(formsDist, 'index.d.ts')],
+        '@pantrykit/forms/persist': [path.join(formsDist, 'persist/index.d.ts')],
+        '@pantrykit/forms/react': [path.join(formsDist, 'react.d.ts')],
         effect: [path.join(root, 'node_modules/effect/dist/index.d.ts')],
-        'effect/*': [path.join(root, 'node_modules/effect/dist/*/index.d.ts'), path.join(root, 'node_modules/effect/dist/*.d.ts')],
+        'effect/*': [
+          path.join(root, 'node_modules/effect/dist/*/index.d.ts'),
+          path.join(root, 'node_modules/effect/dist/*.d.ts'),
+        ],
         '@effect/atom-react': [path.join(root, 'node_modules/@effect/atom-react/dist/index.d.ts')],
         react: [path.join(root, 'node_modules/@types/react/index.d.ts')],
         'react/jsx-runtime': [path.join(root, 'node_modules/@types/react/jsx-runtime.d.ts')],
       },
     },
-    include: ['check.tsx'],
+    include: ['check-data.tsx', 'check-forms.tsx'],
   };
 
-  const checkSource = `import { Effect, Option, Stream } from 'effect';
+  const dataCheckSource = `import { Effect, Option, Stream } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { Api, RunResult } from '@pantrykit/data';
 import * as Plugins from '@pantrykit/data/plugins';
@@ -98,67 +139,131 @@ export const UseDemo = () => {
 };
 `;
 
+  const formsCheckSource = `import { Effect, Option, Schema } from 'effect';
+import { Field, Form, FormSchema, type FormApi } from '@pantrykit/forms';
+import { Persist } from '@pantrykit/forms/persist';
+import { useFieldRows, useFieldValue, useFormIssues, useSubmitState } from '@pantrykit/forms/react';
+
+const TagId = Schema.String.pipe(Schema.brand('TagId'));
+const Nested = Schema.Struct({ label: Schema.String });
+const ItemSchema = Schema.Struct({
+  title: Schema.String,
+  nested: Nested,
+  tags: Schema.Array(TagId),
+  rows: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.String })),
+});
+
+// @ts-expect-error Undecided nested struct must remain rejected after stripInternal
+ItemSchema.pipe(FormSchema.fromStruct((f) => f));
+
+export const ItemForm = ItemSchema.pipe(
+  FormSchema.fromStruct((f) => ({
+    ...f,
+    nested: f.nested.pipe(FormSchema.struct()),
+    rows: f.rows.pipe(FormSchema.rows({ id: (r) => Option.getOrElse(r.id, () => '') })),
+  }))
+);
+
+type ItemInput = typeof ItemForm.Encoded;
+type ItemOutput = typeof ItemForm.Type;
+
+export const demo = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(ItemForm);
+    yield* form.seed(FormSchema.empty(ItemForm));
+    const title = form.field('title');
+    // @ts-expect-error Form.write must reject mismatched value types after stripInternal
+    Form.write(title, 123);
+    yield* form.edit(title, Option.some('Hello'));
+    yield* Persist.field(form, title, { write: () => Effect.void });
+  })
+);
+
+export const FormsDemo = ({ form }: { readonly form: FormApi<ItemInput, ItemOutput> }) => {
+  const [title] = useFieldValue(form.field('title'));
+  const submit = useSubmitState(form);
+  const issues = useFormIssues(form);
+  // @ts-expect-error useFieldRows must reject branded string arrays after stripInternal
+  useFieldRows(form.field('tags'));
+  const rows = useFieldRows(form.field('rows'));
+  void Field.at(form.field('nested'), 'label');
+  void rows;
+  void issues;
+  return <span>{Option.isSome(title) ? submit._tag : 'loading'}</span>;
+};
+`;
+
   fs.writeFileSync(path.join(tmpDir, 'tsconfig.json'), JSON.stringify(consumerTsconfig, null, 2));
-  fs.writeFileSync(path.join(tmpDir, 'check.tsx'), checkSource);
+  fs.writeFileSync(path.join(tmpDir, 'check-data.tsx'), dataCheckSource);
+  fs.writeFileSync(path.join(tmpDir, 'check-forms.tsx'), formsCheckSource);
   execFileSync(tscBin, ['-p', path.join(tmpDir, 'tsconfig.json')], { stdio: 'inherit' });
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }
 
-// 3. Verify npm pack tarball surface has required files and excludes tests and legacy code.
-const packRaw = execFileSync('npm', ['pack', '--dry-run', '--json'], { cwd: pkgDir, encoding: 'utf8' });
-const packInfo = JSON.parse(packRaw);
-const files = new Set((packInfo[0]?.files ?? []).map((entry) => entry.path));
+// 3. Verify npm pack tarball surfaces have required files and exclude tests and legacy code.
+const dataFiles = verifyTarball(
+  dataDir,
+  [
+    'dist/index.js',
+    'dist/index.d.ts',
+    'dist/plugins/index.js',
+    'dist/plugins/index.d.ts',
+    'dist/react.js',
+    'dist/react.d.ts',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'LLMS.md',
+    'LICENSE',
+    'README.md',
+  ],
+  (packed) =>
+    packed.includes('.test.') ||
+    packed.startsWith('test/') ||
+    packed.includes('src/query/') ||
+    packed.includes('src/execution/') ||
+    packed.includes('src/place/')
+);
 
-const required = [
-  'dist/index.js',
-  'dist/index.d.ts',
-  'dist/plugins/index.js',
-  'dist/plugins/index.d.ts',
-  'dist/react.js',
-  'dist/react.d.ts',
-  'AGENTS.md',
-  'CLAUDE.md',
-  'LLMS.md',
-  'LICENSE',
-  'README.md',
-];
-for (const req of required) {
-  if (!files.has(req)) {
-    console.error(`Missing required packed file: ${req}`);
-    process.exit(1);
-  }
-}
+const formsFiles = verifyTarball(
+  formsDir,
+  [
+    'dist/index.js',
+    'dist/index.d.ts',
+    'dist/persist/index.js',
+    'dist/persist/index.d.ts',
+    'dist/react.js',
+    'dist/react.d.ts',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'LLMS.md',
+    'LICENSE',
+    'README.md',
+  ],
+  (packed) => packed.includes('.test.') || packed.startsWith('test/')
+);
 
-for (const packed of files) {
-  if (packed.includes('.test.') || packed.startsWith('test/') || packed.includes('src/query/') || packed.includes('src/execution/') || packed.includes('src/place/')) {
-    console.error(`Disallowed file inside packed tarball: ${packed}`);
-    process.exit(1);
-  }
-}
-
-if (!Array.from(files).some((packed) => packed.startsWith('ai-docs/src/'))) {
-  console.error('Packed tarball is missing ai-docs/src examples.');
-  process.exit(1);
-}
-
-// 4. Pack a real tarball into a temp dir and smoke-test ESM runtime imports from a clean consumer.
+// 4. Pack real tarballs into a temp dir and smoke-test ESM runtime imports from a clean consumer.
 const packTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-tarball-smoke-'));
 try {
-  const packedName = execFileSync('npm', ['pack', '--pack-destination', packTmp, '--silent'], {
-    cwd: pkgDir,
-    encoding: 'utf8',
-  })
-    .trim()
-    .split('\n')
-    .pop();
-  const tarball = path.join(packTmp, packedName);
   const consumerDir = path.join(packTmp, 'consumer');
-  const pkgInstallDir = path.join(consumerDir, 'node_modules/@pantrykit/data');
-  fs.mkdirSync(pkgInstallDir, { recursive: true });
-  execFileSync('tar', ['-xzf', tarball, '-C', pkgInstallDir, '--strip-components=1'], {
-    stdio: 'inherit',
-  });
+  const installTarball = (pkgDir, scopeName) => {
+    const packedName = execFileSync('npm', ['pack', '--pack-destination', packTmp, '--silent'], {
+      cwd: pkgDir,
+      encoding: 'utf8',
+    })
+      .trim()
+      .split('\n')
+      .pop();
+    const tarball = path.join(packTmp, packedName);
+    const pkgInstallDir = path.join(consumerDir, 'node_modules', scopeName);
+    fs.mkdirSync(pkgInstallDir, { recursive: true });
+    execFileSync('tar', ['-xzf', tarball, '-C', pkgInstallDir, '--strip-components=1'], {
+      stdio: 'inherit',
+    });
+  };
+  installTarball(dataDir, '@pantrykit/data');
+  installTarball(formsDir, '@pantrykit/forms');
   for (const dep of ['effect', '@effect', 'react', 'react-dom']) {
     const src = path.join(root, 'node_modules', dep);
     if (fs.existsSync(src)) {
@@ -176,6 +281,9 @@ import { Atom } from 'effect/reactivity';
 import { Api, RunResult } from '@pantrykit/data';
 import * as Plugins from '@pantrykit/data/plugins';
 import { bind } from '@pantrykit/data/react';
+import { Form } from '@pantrykit/forms';
+import { Persist } from '@pantrykit/forms/persist';
+import { useTextField } from '@pantrykit/forms/react';
 
 class S extends Api.service()('Smoke', {
   staleTime: '1 minute',
@@ -191,6 +299,9 @@ const hooks = bind(S, Atom.runtime(S.layer));
 assert.equal(typeof hooks.useQuery, 'function');
 assert.equal(typeof hooks.usePull, 'function');
 assert.equal(typeof RunResult.match, 'function');
+assert.equal(typeof Form.make, 'function');
+assert.equal(typeof Persist.field, 'function');
+assert.equal(typeof useTextField, 'function');
 
 const out = await Effect.runPromise(
   Effect.gen(function* () {
@@ -217,4 +328,6 @@ console.log('Tarball consumer ESM smoke passed.');
   fs.rmSync(packTmp, { recursive: true, force: true });
 }
 
-console.log(`Dist & pack verification passed (${files.size} tarball files).`);
+console.log(
+  `Dist & pack verification passed (@pantrykit/data: ${dataFiles} files, @pantrykit/forms: ${formsFiles} files).`
+);

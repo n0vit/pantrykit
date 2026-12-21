@@ -4,6 +4,24 @@
   "description": "Effect-first schema-driven form engine, fine-grained atoms, React hooks, and incremental persistence",
   "type": "module",
   "license": "MIT",
+  "homepage": "https://pantrykit-357.pages.dev/forms/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/n0vit/pantrykit.git",
+    "directory": "packages/forms"
+  },
+  "bugs": {
+    "url": "https://github.com/n0vit/pantrykit/issues"
+  },
+  "keywords": [
+    "effect",
+    "effect-ts",
+    "forms",
+    "schema",
+    "validation",
+    "state",
+    "react"
+  ],
   "sideEffects": false,
   "exports": {
     "./package.json": "./package.json",
@@ -20,10 +38,29 @@
       "import": "./dist/react.js"
     }
   },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "LLMS.md",
+    "ai-docs/**/*",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "clean": "rm -rf dist",
     "build": "npm run clean && tsc -p tsconfig.build.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit"
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ai-docs/tsconfig.json --noEmit"
   },
   "peerDependencies": {
     "@effect/atom-react": "^4.1.5",

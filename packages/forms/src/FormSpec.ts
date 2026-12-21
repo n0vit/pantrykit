@@ -1,3 +1,9 @@
+/**
+ * Immutable specification derived once from a `FormSchema` codec and form options.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { type Duration, type Effect, type Option, Schema } from 'effect';
 import type { FieldIssue } from './FormError.ts';
 import type { FormPath } from './FormPath.ts';
@@ -100,6 +106,13 @@ export interface FormSpec<I, O> {
   readonly rowChecks: ReadonlyArray<RowCheck<I, unknown, unknown>>;
 }
 
+/**
+ * Namespace for constructing a static `FormSpec` from a `FormSchema` codec.
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
+ */
 export const FormSpec = {
   /** `form` is built by `FormSchema.fromStruct`: its Encoded side is the Input. */
   make: <S extends Schema.Codec<unknown, unknown>>(

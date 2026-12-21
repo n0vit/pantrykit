@@ -1,0 +1,53 @@
+# @pantrykit/forms
+
+> **Stability (`@stability experimental`)**: `@pantrykit/forms` is in `0.1.x` and marked `@stability experimental` while the API settles. Expect refinements across `0.1.x` releases.
+
+Effect-first schema-driven form engine with memoized validation, keyed row trees, incremental persistence (`@pantrykit/forms/persist`), fine-grained atoms, and React hooks (`@pantrykit/forms/react`).
+
+## Install
+
+```bash
+npm install @pantrykit/forms effect
+```
+
+Optional peers for React bindings (`@pantrykit/forms/react`):
+
+```bash
+npm install react @effect/atom-react
+```
+
+## Entry points
+
+| Import | Purpose |
+| --- | --- |
+| `@pantrykit/forms` | `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Segment`, `Field`, `PickOrNew`, form errors, and atom builders |
+| `@pantrykit/forms/persist` | `Persist` (`diff`, `list`, `field`) for incremental `commitAt`-backed persistence under `none`, `submit`, and `live` policies |
+| `@pantrykit/forms/react` | `useFieldValue`, `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`, `useFieldActions`, `useFieldRows`, `useRowActions`, `useFieldVariant`, `useSubmitState`, `useFormIssues`, `useSourceStatus`, `useTextField` |
+
+## Quick start
+
+```ts
+import { Effect, Option, Schema } from 'effect';
+import { Form, FormSchema } from '@pantrykit/forms';
+
+const Recipe = Schema.Struct({
+  title: Schema.String.check(Schema.isMinLength(1)),
+  servings: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+
+const RecipeForm = Recipe.pipe(FormSchema.fromStruct((f) => f));
+
+export const program = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(RecipeForm);
+    yield* form.seed(FormSchema.empty(RecipeForm));
+    yield* form.edit(form.field('title'), Option.some('Sourdough'));
+    yield* form.edit(form.field('servings'), Option.some(4));
+    return yield* form.submit(Effect.succeed);
+  })
+);
+```
+
+## AI documentation
+
+This package ships [`AGENTS.md`](./AGENTS.md), [`CLAUDE.md`](./CLAUDE.md), [`LLMS.md`](./LLMS.md), and type-checked examples under [`ai-docs/src`](./ai-docs/src) inside the installed package. Point your coding agent at `node_modules/@pantrykit/forms/AGENTS.md`.

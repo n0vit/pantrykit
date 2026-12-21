@@ -1,3 +1,9 @@
+/**
+ * Incremental persistence over a form's public reading and `commitAt` APIs.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import {
   Array as Arr,
   Duration,
@@ -602,4 +608,11 @@ export const field = <I, O, A, E>(
     };
   });
 
+/**
+ * Namespace for diffing keyed lists and persisting lists or fields incrementally via `commitAt`.
+ *
+ * @stability experimental
+ * @category persist
+ * @since 0.1.0
+ */
 export const Persist = { diff, list, field };

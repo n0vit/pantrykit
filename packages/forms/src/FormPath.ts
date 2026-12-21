@@ -1,3 +1,9 @@
+/**
+ * Branded row keys, path segments, `FormPath` constructors, and path-key prefix helpers.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { Array as Arr, type Brand, Data, Match, Option, Predicate } from 'effect';
 import {
   arrayOf,
@@ -47,6 +53,13 @@ export interface VariantGuard {
   readonly tag: string;
 }
 
+/**
+ * Namespace for constructing and appending `FormPath` values.
+ *
+ * @stability experimental
+ * @category paths
+ * @since 0.1.0
+ */
 export const FormPath = {
   of: (...segments: ReadonlyArray<Segment>): FormPath => ({ segments }),
   append: (path: FormPath, ...segments: ReadonlyArray<Segment>): FormPath => ({

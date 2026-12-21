@@ -1,3 +1,10 @@
+/**
+ * Stateful form service (`Form.make`), event union (`FormEvent`), typed handles (`FieldApi`),
+ * and field/list reading helpers.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import {
   Array as Arr,
   Data,
@@ -21,6 +28,13 @@ import {
   type FormNotReady,
   FormSaving,
 } from './FormError.ts';
+/**
+ * Stateful form service (`Form.make`), event union (`FormEvent`), typed handles (`FieldApi`),
+ * and field/list reading helpers.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import {
   type AsyncCheck,
   type CheckId,
@@ -31,6 +45,13 @@ import {
   type RevealIssues,
   type RowCheck,
 } from './FormModel.ts';
+/**
+ * Stateful form service (`Form.make`), event union (`FormEvent`), typed handles (`FieldApi`),
+ * and field/list reading helpers.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { FormPath, nodeAt, type RowKey, Segment, type VariantGuard } from './FormPath.ts';
 import type { ListLength } from './FormSchema.ts';
 
@@ -335,7 +356,18 @@ const shouldRun = <I>(
   (Option.exists(state, (s) => s._tag === 'Failed' && Equal.equals(s.for, value)) &&
     !Option.exists(last, (seen) => Equal.equals(seen.input, input)));
 
-/** `form` is built by `FormSchema.fromStruct`: what the user edits is its Encoded side. */
+/**
+ * Creates a scoped `FormApi` backed by a `FormSchema` codec and optional merge, reveal, and check rules.
+ *
+ * **Gotchas**
+ *
+ * Closing the scope interrupts all running async check fibers and marks checks stopped so an
+ * in-flight `submit` or `decide` unblocks immediately instead of waiting forever.
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
+ */
 export const make = <S extends Schema.Codec<unknown, unknown>>(
   form: S,
   options?: FormOptions<S['Encoded']>
@@ -861,6 +893,13 @@ export const write = <A>(field: FieldApi<A>, value: A): FieldWrite =>
   // The brand is a type-only marker; the object is the pair `editMany` reads.
   ({ field, value }) as unknown as FieldWrite;
 
+/**
+ * Namespace for creating forms, reading field/list snapshots, inspecting list metadata, and building `editMany` writes.
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
+ */
 export const Form = {
   make,
   changes,

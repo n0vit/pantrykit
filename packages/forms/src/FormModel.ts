@@ -1,3 +1,9 @@
+/**
+ * Pure immutable `FormModel` state record and state transitions.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { Array as Arr, Option, Result } from 'effect';
 import { Checks } from './Checks.ts';
 import { Draft, onVariants } from './Draft.ts';
@@ -483,6 +489,13 @@ const decide = <I, O>(
       }),
   });
 
+/**
+ * Namespace of pure transitions and readers over `FormModel`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
 export const FormModel = {
   unseeded,
   seed,

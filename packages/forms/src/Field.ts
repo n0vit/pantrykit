@@ -1,3 +1,9 @@
+/**
+ * Field handle navigation (`at`, `some`, `row`, `variant`, `revealIssues`) and external field wrapping.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { Option } from 'effect';
 import type { FieldAtoms } from './FieldAtoms.ts';
 import {
@@ -96,6 +102,13 @@ const variant = <A extends { readonly _tag: string }, T extends A['_tag']>(
 const revealIssues = <A>(field: FieldApi<A>, rule: RevealIssues): FieldApi<A> =>
   viewOf(field, `reveal:${rule}`, () => derive<A>(field, { reveal: Option.some(rule) }));
 
+/**
+ * Options passed to `Field.external` when adapting a field managed outside a form.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
 export interface ExternalFieldOptions {
   readonly at?: (key: PropertyKey) => FieldRef;
 }
@@ -103,6 +116,10 @@ export interface ExternalFieldOptions {
 /**
  * Wraps a field managed outside a form (for example a bridge to a legacy form library) in the
  * `FieldApi` interface so controls can read and write it through the same hooks.
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
  */
 const external = <A>(atoms: FieldAtoms, options?: ExternalFieldOptions): FieldApi<A> => {
   const bound: ExternalBinding = {
@@ -117,4 +134,11 @@ const external = <A>(atoms: FieldAtoms, options?: ExternalFieldOptions): FieldAp
   } as FieldApi<A>;
 };
 
+/**
+ * Namespace of typed field handle combinators and external field constructors.
+ *
+ * @stability experimental
+ * @category fields
+ * @since 0.1.0
+ */
 export const Field = { at, some, row, variant, revealIssues, external };

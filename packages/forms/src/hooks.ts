@@ -1,3 +1,9 @@
+/**
+ * React hooks for reading and editing form fields, keyed rows, union variants, and submit state.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import { useAtomValue } from '@effect/atom-react';
 import { Option } from 'effect';
 import { AsyncResult } from 'effect/reactivity';

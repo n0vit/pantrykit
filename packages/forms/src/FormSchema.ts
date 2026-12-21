@@ -1,3 +1,10 @@
+/**
+ * Schema-to-form Input codec builder (`fromStruct`, `rows`, `variantRows`, `struct`, `record`,
+ * `optionalStruct`, `variants`, `values`, `whole`) and memoized node-tree validator.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
 import {
   Array as Arr,
   Cause,

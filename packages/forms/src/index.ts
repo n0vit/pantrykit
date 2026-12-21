@@ -1,4 +1,36 @@
-export { Field, type ExternalFieldOptions } from './Field.ts';
+/**
+ * Schema-driven form engine, fine-grained atoms, keyed row trees, and validation utilities.
+ *
+ * **Example** (Creating, seeding, editing, and submitting a form)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option, Schema } from 'effect';
+ * import { Form, FormSchema } from '@pantrykit/forms';
+ *
+ * const Profile = Schema.Struct({
+ *   name: Schema.String.check(Schema.isMinLength(1)),
+ *   age: Schema.Int.check(Schema.isGreaterThan(0)),
+ * });
+ * const ProfileForm = Profile.pipe(FormSchema.fromStruct((f) => f));
+ *
+ * const program = Effect.scoped(
+ *   Effect.gen(function* () {
+ *     const form = yield* Form.make(ProfileForm);
+ *     yield* form.seed(FormSchema.empty(ProfileForm));
+ *     yield* form.edit(form.field('name'), Option.some('Ada'));
+ *     yield* form.edit(form.field('age'), Option.some(36));
+ *     return yield* form.submit(Effect.succeed);
+ *   })
+ * );
+ *
+ * const result = await Effect.runPromise(program);
+ * result // => { name: 'Ada', age: 36 }
+ * ```
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
+export { type ExternalFieldOptions, Field } from './Field.ts';
 export {
   atomsOf,
   byValue,
@@ -58,7 +90,6 @@ export {
   type SourceStatus,
   type SubmitState,
 } from './FormModel.ts';
-export type { SchemaPathIssue } from './FormSpec.ts';
 export {
   FormPath,
   type PathKey,
@@ -81,4 +112,5 @@ export {
   type UnionNode,
   type Validation,
 } from './FormSchema.ts';
+export type { SchemaPathIssue } from './FormSpec.ts';
 export { PickOrNew } from './PickOrNew.ts';
