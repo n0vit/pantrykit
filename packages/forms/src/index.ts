@@ -49,6 +49,7 @@ export {
   submitStateOf,
 } from './atoms.ts';
 export {
+  applyFact,
   BindingKey,
   type DraftApi,
   type ExternalBinding,
@@ -60,9 +61,12 @@ export {
   Form,
   type FormApi,
   FormBindingKey,
+  FormCommand,
   FormEvent,
+  FormFact,
   FormOutcome,
   type ListReading,
+  replayFacts,
   RevealKey,
   type SubmitApi,
   type SyncApi,
@@ -87,7 +91,9 @@ export {
   type PathKey,
   pathKey,
   pathKeyIsUnder,
+  type PathTopic,
   type RowKey,
+  type RowTarget,
   Segment,
   type VariantGuard,
 } from './engine/path.ts';

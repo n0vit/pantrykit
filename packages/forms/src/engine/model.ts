@@ -41,6 +41,8 @@ export type { SourceStatus } from './sync.ts';
  * @since 0.1.0
  */
 export interface FormModel<I> {
+  /** Monotonically increasing revision counter advanced by 1 on every state change. */
+  readonly revision: number;
   readonly draft: Option.Option<Draft<I>>;
   readonly sync: Sync;
   readonly submit: Submit;
@@ -76,6 +78,7 @@ export interface FieldStatus {
 }
 
 const unseeded = <I>(): FormModel<I> => ({
+  revision: 0,
   draft: Option.none(),
   sync: Sync.seeded('Seed'),
   submit: Submit.idle(),
@@ -89,6 +92,7 @@ const seededWith = <I, O>(
   origin: Sync['origin']
 ): FormModel<I> => ({
   ...m,
+  revision: m.revision + 1,
   draft: Option.some(Draft.seed(spec.root, input, 0)),
   sync: Sync.seeded(origin),
 });
@@ -110,6 +114,7 @@ const withDraft = <I, O>(
   if (after === before && submit === m.submit) return m;
   return {
     ...m,
+    revision: m.revision + 1,
     draft: Option.some(after),
     submit,
     checks: after === before ? m.checks : Checks.prune(spec, m.checks, after),
@@ -149,14 +154,19 @@ const adoptSource =
       onSome: (d) => {
         const merged = withDraft(spec, m, d, Sync.adopt(spec, d, next));
         const sync = Sync.adopted(m.sync);
-        return merged === m && sync === m.sync ? m : { ...merged, sync };
+        return merged === m && sync === m.sync
+          ? m
+          : { ...merged, sync, revision: m.revision + 1 };
       },
     });
   };
 
 const sourceFailed =
   (error: unknown) =>
-  <I>(m: FormModel<I>): FormModel<I> => ({ ...m, sync: Sync.failed(m.sync, error) });
+  <I>(m: FormModel<I>): FormModel<I> => {
+    const sync = Sync.failed(m.sync, error);
+    return sync === m.sync ? m : { ...m, revision: m.revision + 1, sync };
+  };
 
 const edit = <I, O, A>(
   spec: FormSpec<I, O>,
@@ -190,7 +200,7 @@ const onMarks =
       onNone: () => m,
       onSome: (d) => {
         const next = transition(d);
-        return next === d ? m : { ...m, draft: Option.some(next) };
+        return next === d ? m : { ...m, revision: m.revision + 1, draft: Option.some(next) };
       },
     });
 
@@ -225,6 +235,14 @@ const addRow =
         },
       }
     );
+
+const addRowWithKey = <I, O>(
+  spec: FormSpec<I, O>,
+  list: FormPath,
+  key: RowKey,
+  row: unknown,
+  options: { readonly before?: RowKey } = {}
+) => onDraft(spec, DraftRows.addRowWithKey(spec.root, list, key, row, options), [list]);
 
 const removeRow = <I, O>(
   spec: FormSpec<I, O>,
@@ -261,7 +279,9 @@ const reset =
       onSome: (d) => {
         const next = withDraft(spec, m, d, Draft.reset(d));
         const submit = Submit.cleared(next.submit);
-        return submit === next.submit ? next : { ...next, submit };
+        return next === m && submit === m.submit
+          ? m
+          : { ...next, submit, revision: m.revision + 1 };
       },
     });
 
@@ -283,7 +303,8 @@ const setServerIssues =
             message: issue.message,
           };
         });
-        return { ...m, submit: Submit.withServerIssues(m.submit, mapped, scope) };
+        const submit = Submit.withServerIssues(m.submit, mapped, scope);
+        return submit === m.submit ? m : { ...m, revision: m.revision + 1, submit };
       },
     });
 
@@ -298,8 +319,12 @@ const commit =
           origin: m.sync.origin,
           submit: m.submit,
         });
+        if (slices.draft === d && slices.origin === m.sync.origin && slices.submit === m.submit) {
+          return m;
+        }
         return {
           ...m,
+          revision: m.revision + 1,
           draft: Option.some(slices.draft),
           sync: { ...m.sync, origin: slices.origin },
           submit: slices.submit,
@@ -328,6 +353,7 @@ const commitAt =
           if (slices.draft === d && slices.submit === m.submit) return m;
           return {
             ...m,
+            revision: m.revision + 1,
             draft: Option.some(slices.draft),
             sync: { ...m.sync, origin: slices.origin },
             submit: slices.submit,
@@ -340,7 +366,7 @@ const onSubmit =
   (transition: (s: Submit) => Submit) =>
   <I>(m: FormModel<I>): FormModel<I> => {
     const submit = transition(m.submit);
-    return submit === m.submit ? m : { ...m, submit };
+    return submit === m.submit ? m : { ...m, revision: m.revision + 1, submit };
   };
 
 const saveStarted = onSubmit(Submit.claimed);
@@ -352,7 +378,7 @@ const onChecks =
   <I>(m: FormModel<I>): FormModel<I> => {
     if (Option.isNone(m.draft)) return m;
     const checks = transition(m.checks);
-    return checks === m.checks ? m : { ...m, checks };
+    return checks === m.checks ? m : { ...m, revision: m.revision + 1, checks };
   };
 
 const checkStarted = (id: CheckId, value: unknown) => onChecks(Checks.started(id, value));
@@ -361,7 +387,7 @@ const checkSettled = (id: CheckId, value: unknown, issue: Option.Option<FieldIss
 const checkFailed = (id: CheckId, value: unknown) => onChecks(Checks.failed(id, value));
 const stopChecks = <I>(m: FormModel<I>): FormModel<I> => {
   const checks = Checks.stop(m.checks);
-  return checks === m.checks ? m : { ...m, checks };
+  return checks === m.checks ? m : { ...m, revision: m.revision + 1, checks };
 };
 
 const fromDraft = <I, A>(m: FormModel<I>, read: (d: Draft<I>) => A, fallback: A): A =>
@@ -398,12 +424,11 @@ const checkState = <I>(m: FormModel<I>, id: CheckId): Option.Option<CheckState> 
   Checks.state(m.checks, id);
 const rowCheckInstances = <I>(m: FormModel<I>, check: RowCheck<I, unknown, unknown>) =>
   fromDraft(m, (d) => Checks.rowCheckInstances(d, check), []);
-const pendingChecks = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): ReadonlyArray<FormPath> =>
-  fromDraft(m, (d) => Checks.pending(spec, m.checks, d), []);
+const revision = <I>(m: FormModel<I>): number => m.revision;
+const pendingChecks = Issues.pendingChecks;
 const isChecking = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): boolean =>
-  pendingChecks(spec, m).length > 0;
-const isDirty = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): boolean =>
-  fromDraft(m, (d) => Draft.isDirty(spec.root, d), false);
+  Issues.pendingChecks(spec, m).length > 0;
+const isDirty = Issues.isDirty;
 
 const submitState = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): SubmitState =>
   Option.match(Issues.analysisOf(spec, m), {
@@ -413,7 +438,7 @@ const submitState = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): SubmitState =
       if (Arr.isReadonlyArrayNonEmpty(analysis.blocking)) {
         return { _tag: 'Invalid', issues: analysis.blocking };
       }
-      const paths = pendingChecks(spec, m);
+      const paths = analysis.checks.pending;
       if (Arr.isReadonlyArrayNonEmpty(paths)) return { _tag: 'Checking', paths };
       return m.sync.origin === 'Source' && !isDirty(spec, m)
         ? { _tag: 'Clean' }
@@ -458,6 +483,7 @@ export const FormModel = {
   reject,
   accept,
   addRow,
+  addRowWithKey,
   removeRow,
   removeRows,
   moveRow,
@@ -473,6 +499,7 @@ export const FormModel = {
   checkSettled,
   checkFailed,
   stopChecks,
+  revision,
   input,
   initial,
   valueAt,

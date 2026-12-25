@@ -31,7 +31,8 @@ const idle = (): Submit => ({
 const cleared = (s: Submit): Submit =>
   s.serverIssues.length === 0 && !s.attempted ? s : { ...s, serverIssues: [], attempted: false };
 
-const claimed = (s: Submit): Submit => ({ ...cleared(s), saving: true });
+const claimed = (s: Submit): Submit =>
+  s.saving && s.serverIssues.length === 0 && !s.attempted ? s : { ...cleared(s), saving: true };
 
 const refused = (s: Submit): Submit => (s.attempted ? s : { ...s, attempted: true });
 
@@ -48,10 +49,11 @@ const withServerIssues = (
   s: Submit,
   issues: ReadonlyArray<FormIssue>,
   scope: PathKey = rootPathKey
-): Submit => ({
-  ...s,
-  serverIssues: [...withoutIssuesUnder(s, [scope]).serverIssues, ...issues],
-});
+): Submit => {
+  const stripped = withoutIssuesUnder(s, [scope]);
+  if (issues.length === 0 && stripped === s) return s;
+  return { ...stripped, serverIssues: [...stripped.serverIssues, ...issues] };
+};
 
 const commit = <I>(root: GroupNode, value: I, at: SaveSlices<I>): SaveSlices<I> => ({
   draft: pipe(at.draft, Draft.rebase(root, value), Draft.clearEdited),

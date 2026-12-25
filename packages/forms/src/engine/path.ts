@@ -30,6 +30,37 @@ export type RowKey = string & Brand.Brand<'RowKey'>;
 export const makeRowKey = (counter: number): RowKey => `row-${counter}` as RowKey;
 
 /**
+ * Extracts the numeric suffix allocated for a `RowKey` (`-1` for non-numeric custom keys).
+ *
+ * @stability experimental
+ * @category paths
+ * @since 0.1.0
+ */
+export const rowKeyNumber = (key: RowKey): number => {
+  if (!key.startsWith('row-')) return -1;
+  const n = Number(key.slice(4));
+  return Number.isInteger(n) && n >= 0 ? n : -1;
+};
+
+/**
+ * Target position for moving a row inside a list field.
+ *
+ * @stability experimental
+ * @category paths
+ * @since 0.1.0
+ */
+export type RowTarget = { readonly before: RowKey } | { readonly toEnd: true };
+
+/**
+ * Fine-grained subscription topic tracked by `PathNotifier` and form atoms.
+ *
+ * @stability experimental
+ * @category paths
+ * @since 0.1.0
+ */
+export type PathTopic = 'value' | 'initial' | 'rejected' | 'rowKeys' | 'status' | 'issues';
+
+/**
  * One step along a `FormPath`.
  *
  * @stability experimental

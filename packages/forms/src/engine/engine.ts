@@ -7,23 +7,38 @@
  */
 import {
   Array as Arr,
-  Data,
   Effect,
   Equal,
   Exit,
   FiberMap,
   Option,
+  Queue,
   Result,
   type Scope,
   type Schema,
   Stream,
 } from 'effect';
 import type { Invariant } from 'effect/Types';
-import type { FieldIssue, FormAlreadySeeded, FormInvalid, FormNotReady } from '../errors.ts';
-import { FormSaving } from '../errors.ts';
+import {
+  type FormAlreadySeeded,
+  type FormInvalid,
+  type FormNotReady,
+  FormSaving,
+} from '../errors.ts';
 import { Observable, type Subscribable } from '../observable.ts';
 import type { ListLength } from '../schema/index.ts';
 import { Batcher } from './batch.ts';
+import {
+  applyFact,
+  decideCommand,
+  decideLifecycle,
+  FormCommand,
+  FormEvent,
+  FormFact,
+  FormOutcome,
+  type LifecycleEventKind,
+  replayFacts,
+} from './facts.ts';
 import { Issues } from './issues.ts';
 import {
   type AsyncCheck,
@@ -35,122 +50,12 @@ import {
   type RevealIssues,
   type RowCheck,
 } from './model.ts';
-import { PathNotifier, type PathTopic } from './notify.ts';
-import { FormPath, nodeAt, type RowKey, Segment, type VariantGuard } from './path.ts';
+import { PathNotifier } from './notify.ts';
+import { FormPath, nodeAt, type PathTopic, Segment, type VariantGuard } from './path.ts';
 import type { FormPlugin } from './plugins.ts';
 import type { Tree } from './tree.ts';
 
-type RowTarget = { readonly before: RowKey } | { readonly toEnd: true };
-
-/**
- * Tagged union of all events accepted by the form engine.
- *
- * @stability experimental
- * @category models
- * @since 0.1.0
- */
-export type FormEvent = Data.TaggedEnum<{
-  Edit: {
-    readonly path: FormPath;
-    readonly value: unknown;
-    readonly touch: boolean;
-    readonly positional: boolean;
-    readonly on?: ReadonlyArray<VariantGuard>;
-  };
-  EditMany: {
-    readonly writes: ReadonlyArray<{
-      readonly path: FormPath;
-      readonly value: unknown;
-      readonly on?: ReadonlyArray<VariantGuard>;
-    }>;
-  };
-  Touch: { readonly path: FormPath };
-  Reject: {
-    readonly path: FormPath;
-    readonly text: string;
-    readonly issue: FieldIssue;
-    readonly on?: ReadonlyArray<VariantGuard>;
-  };
-  Accept: { readonly path: FormPath };
-  AddRow: {
-    readonly list: FormPath;
-    readonly row: unknown;
-    readonly options: { readonly before?: RowKey };
-    readonly on?: ReadonlyArray<VariantGuard>;
-  };
-  RemoveRow: {
-    readonly list: FormPath;
-    readonly key: RowKey;
-    readonly on?: ReadonlyArray<VariantGuard>;
-  };
-  RemoveRows: {
-    readonly list: FormPath;
-    readonly keys: ReadonlyArray<RowKey>;
-    readonly on?: ReadonlyArray<VariantGuard>;
-  };
-  MoveRow: {
-    readonly list: FormPath;
-    readonly key: RowKey;
-    readonly to: RowTarget;
-    readonly on?: ReadonlyArray<VariantGuard>;
-  };
-  ResetField: { readonly path: FormPath; readonly on?: ReadonlyArray<VariantGuard> };
-  Seed: { readonly input: unknown };
-  Source: { readonly value: unknown };
-  SourceFailed: { readonly error: unknown };
-  ServerIssues: {
-    readonly issues: ReadonlyArray<{
-      readonly path: ReadonlyArray<PropertyKey>;
-      readonly message: string;
-    }>;
-    readonly under?: FormPath;
-  };
-  Reset: Record<never, never>;
-  Commit: { readonly submitted: unknown };
-  CommitAt: {
-    readonly path: FormPath;
-    readonly next: (initial: unknown) => unknown;
-    readonly on?: ReadonlyArray<VariantGuard>;
-  };
-  CheckStarted: { readonly id: CheckId; readonly value: unknown };
-  CheckSettled: {
-    readonly id: CheckId;
-    readonly value: unknown;
-    readonly issue: Option.Option<FieldIssue>;
-  };
-  CheckFailed: { readonly id: CheckId; readonly value: unknown };
-}>;
-
-/**
- * Constructors and matchers for `FormEvent`.
- *
- * @stability experimental
- * @category models
- * @since 0.1.0
- */
-export const FormEvent = Data.taggedEnum<FormEvent>();
-
-/**
- * Result returned by synchronous event dispatch (`Applied`, `RowAdded`, or `Refused`).
- *
- * @stability experimental
- * @category models
- * @since 0.1.0
- */
-export type FormOutcome = Data.TaggedEnum<{
-  Applied: Record<never, never>;
-  RowAdded: { readonly key: Option.Option<RowKey> };
-  Refused: { readonly error: FormSaving };
-}>;
-
-/**
- * Constructors and matchers for `FormOutcome`.
- *
- * @stability experimental
- * @category models
- * @since 0.1.0
- */
-export const FormOutcome = Data.taggedEnum<FormOutcome>();
+export { applyFact, FormCommand, FormEvent, FormFact, FormOutcome, replayFacts };
 
 declare const FieldTypeId: unique symbol;
 
@@ -336,25 +241,32 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
     const notifier = new PathNotifier<I, O>(spec, batcher.guard);
     const model = new Observable<FormModel<I>>(FormModel.unseeded<I>());
 
-    const publish = (next: FormModel<I>, event?: FormEvent): void => {
+    const publish = (
+      next: FormModel<I>,
+      fact: Option.Option<FormFact>,
+      event?: FormEvent
+    ): void => {
       const prev = model.current();
       if (next === prev) return;
       model.set(next);
       notifier.notify(prev, next);
-      if (event !== undefined && plugins.length > 0) {
-        notifyPlugins(plugins, batcher.guard, (p) => p.onTransition?.(prev, next, event));
-        if (event._tag === 'Source') {
-          notifyPlugins(plugins, batcher.guard, (p) => p.onSource?.(event.value as O));
+      if (plugins.length > 0) {
+        if (Option.isSome(fact)) {
+          const accepted = fact.value;
+          notifyPlugins(plugins, batcher.guard, (p) => p.onFact?.(accepted, prev, next));
+        }
+        if (event !== undefined) {
+          notifyPlugins(plugins, batcher.guard, (p) => p.onTransition?.(prev, next, event));
+          if (event._tag === 'Source') {
+            notifyPlugins(plugins, batcher.guard, (p) => p.onSource?.(event.value as O));
+          }
         }
       }
     };
 
-    const updateSync = (transition: (m: FormModel<I>) => FormModel<I>, event?: FormEvent): void => {
-      batcher.run(() => {
-        const prev = model.current();
-        const next = transition(prev);
-        if (next !== prev) publish(next, event);
-      });
+    const applyLifecycle = (kind: LifecycleEventKind): void => {
+      const decision = decideLifecycle(model.current(), kind);
+      if (decision.next !== model.current()) publish(decision.next, decision.fact);
     };
 
     const applyEventInner = (
@@ -364,83 +276,11 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
         notifyPlugins(plugins, batcher.guard, (p) => p.onEvent?.(event));
       }
       const prev = model.current();
-      const applySimple = (
-        transition: (m: FormModel<I>) => FormModel<I>
-      ): Result.Result<FormOutcome, FormAlreadySeeded> => {
-        const next = transition(prev);
-        if (next !== prev) publish(next, event);
-        return Result.succeed(FormOutcome.Applied());
-      };
-
-      switch (event._tag) {
-        case 'Edit':
-          return applySimple(
-            FormModel.edit(spec, event.path, event.value, {
-              touch: event.touch,
-              positional: event.positional,
-              on: event.on,
-            })
-          );
-        case 'EditMany':
-          return applySimple(FormModel.editMany(spec, event.writes));
-        case 'Touch':
-          return applySimple(FormModel.touch(event.path));
-        case 'Reject':
-          return applySimple(FormModel.reject(spec, event.path, event.text, event.issue, event.on));
-        case 'Accept':
-          return applySimple(FormModel.accept(event.path));
-        case 'AddRow': {
-          const [next, key] = FormModel.addRow(
-            spec,
-            event.list,
-            event.row,
-            event.options,
-            event.on
-          )(prev);
-          if (next !== prev) publish(next, event);
-          return Result.succeed(FormOutcome.RowAdded({ key }));
-        }
-        case 'RemoveRow':
-          return applySimple(FormModel.removeRow(spec, event.list, event.key, event.on));
-        case 'RemoveRows':
-          return applySimple(FormModel.removeRows(spec, event.list, event.keys, event.on));
-        case 'MoveRow':
-          return applySimple(FormModel.moveRow(spec, event.list, event.key, event.to, event.on));
-        case 'ResetField': {
-          if (FormModel.isSaving(prev)) {
-            return Result.succeed(FormOutcome.Refused({ error: new FormSaving() }));
-          }
-          return applySimple(FormModel.resetField(spec, event.path, event.on));
-        }
-        case 'Seed': {
-          const seeded = FormModel.seed(spec, event.input as I)(prev);
-          if (Result.isFailure(seeded)) return Result.fail(seeded.failure);
-          publish(seeded.success, event);
-          return Result.succeed(FormOutcome.Applied());
-        }
-        case 'Source':
-          return applySimple(FormModel.adoptSource(spec, event.value as O));
-        case 'SourceFailed':
-          return applySimple(FormModel.sourceFailed(event.error));
-        case 'ServerIssues':
-          return applySimple(FormModel.setServerIssues(spec, event.issues, event.under));
-        case 'Reset': {
-          if (FormModel.isSaving(prev)) {
-            return Result.succeed(FormOutcome.Refused({ error: new FormSaving() }));
-          }
-          return applySimple(FormModel.reset(spec));
-        }
-        case 'Commit':
-          return applySimple(FormModel.commit(spec, event.submitted as O));
-        case 'CommitAt':
-          return applySimple(FormModel.commitAt(spec, event.path, event.next, event.on));
-        case 'CheckStarted':
-          return applySimple(FormModel.checkStarted(event.id, event.value));
-        case 'CheckSettled':
-          return applySimple(FormModel.checkSettled(event.id, event.value, event.issue));
-        case 'CheckFailed':
-          return applySimple(FormModel.checkFailed(event.id, event.value));
-      }
+      const decided = decideCommand(spec, prev, event);
+      if (Result.isFailure(decided)) return Result.fail(decided.failure);
+      const { next, fact, outcome } = decided.success;
+      if (next !== prev) publish(next, fact, event);
+      return Result.succeed(outcome);
     };
 
     const dispatchSync = (
@@ -464,10 +304,19 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
 
     const apply = (event: FormEvent): Effect.Effect<FormOutcome, FormAlreadySeeded> =>
       Effect.suspend(() => {
-        if (batcher.isFlushing) {
-          return Effect.succeed(FormOutcome.Applied());
+        if (!batcher.isFlushing) {
+          return Effect.fromResult(batcher.run(() => applyEventInner(event)));
         }
-        return Effect.fromResult(batcher.run(() => applyEventInner(event)));
+        return Effect.callback<FormOutcome, FormAlreadySeeded>((resume) => {
+          let cancelled = false;
+          batcher.enqueue(() => {
+            if (cancelled) return;
+            resume(Effect.fromResult(applyEventInner(event)));
+          });
+          return Effect.sync(() => {
+            cancelled = true;
+          });
+        });
       });
 
     const binding: FieldBinding = {
@@ -497,13 +346,17 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
         )
       );
 
-    const triggers = (check: AsyncCheck<I, unknown>) =>
-      model.changes.pipe(
+    const triggers = (check: AsyncCheck<I, unknown>) => {
+      let lastTree: Tree | undefined;
+      return model.changes.pipe(
         Stream.mapEffect((m) =>
-          Option.match(FormModel.input(m), {
+          Option.match(m.draft, {
             onNone: () => Effect.succeedNone,
-            onSome: (input) =>
-              Effect.try({
+            onSome: (d) => {
+              if (d.tree === lastTree) return Effect.succeedNone;
+              lastTree = d.tree;
+              const input = d.tree.value;
+              return Effect.try({
                 try: () => ({ m, input, value: check.select(input) }),
                 catch: (error) => error,
               }).pipe(
@@ -513,7 +366,8 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
                     Effect.as(Option.none())
                   )
                 )
-              ),
+              );
+            },
           })
         ),
         Stream.filterMap((selected) =>
@@ -528,6 +382,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
             ] as const
         )
       );
+    };
 
     const watch = (check: AsyncCheck<I, unknown>) =>
       triggers(check).pipe(
@@ -537,7 +392,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
         Effect.forkScoped
       );
 
-    yield* Effect.addFinalizer(() => Effect.sync(() => updateSync(FormModel.stopChecks)));
+    yield* Effect.addFinalizer(() => Effect.sync(() => batcher.run(() => applyLifecycle('ChecksStopped'))));
 
     const watchRows = (check: RowCheck<I, unknown, unknown>) =>
       Effect.gen(function* () {
@@ -670,17 +525,11 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
           if (FormModel.isChecking(spec, m)) return Result.succeed(Option.none<O>());
           return Result.match(FormModel.decide(spec, m), {
             onFailure: (error) => {
-              if (error._tag === 'FormInvalid') {
-                const next = FormModel.submitRefused(m);
-                if (next !== m) publish(next);
-              }
+              if (error._tag === 'FormInvalid') applyLifecycle('SubmitRefused');
               return Result.fail(error);
             },
             onSuccess: (value) => {
-              if (claiming) {
-                const next = FormModel.saveStarted(m);
-                if (next !== m) publish(next);
-              }
+              if (claiming) applyLifecycle('SaveClaimed');
               return Result.succeed(Option.some(value));
             },
           });
@@ -712,7 +561,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
               notifyPlugins(plugins, batcher.guard, (p) => p.onSubmit?.(value));
             }
             return restore(Effect.suspend(() => save(value))).pipe(
-              Effect.onExit(() => Effect.sync(() => updateSync(FormModel.saveEnded)))
+              Effect.onExit(() => Effect.sync(() => batcher.run(() => applyLifecycle('SaveEnded'))))
             );
           })
         )
@@ -759,8 +608,55 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
     };
   });
 
+const sameSet = (a: ReadonlySet<number>, b: ReadonlySet<number>): boolean => {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  for (const value of a) {
+    if (!b.has(value)) return false;
+  }
+  return true;
+};
+
+const pathStream = <A>(
+  binding: FieldBinding,
+  path: FormPath,
+  topics: ReadonlyArray<PathTopic>,
+  read: (m: FormModel<unknown>) => A,
+  equals: (a: A, b: A) => boolean
+): Stream.Stream<A> =>
+  Stream.callback<A>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        let last = read(binding.current());
+        Queue.offerUnsafe(queue, last);
+        const onChange = () => {
+          const next = read(binding.current());
+          if (!equals(last, next)) {
+            last = next;
+            Queue.offerUnsafe(queue, next);
+          }
+        };
+        const unsubs = topics.map((topic) => binding.subscribePath(path, topic, onChange));
+        return () => {
+          for (let i = 0; i < unsubs.length; i++) unsubs[i]!();
+        };
+      }),
+      (leave) => Effect.sync(leave)
+    )
+  );
+
+const VALUE_TOPICS: ReadonlyArray<PathTopic> = ['value'];
+const READING_TOPICS: ReadonlyArray<PathTopic> = ['value', 'initial', 'status', 'issues'];
+const LIST_READING_TOPICS: ReadonlyArray<PathTopic> = [
+  'value',
+  'initial',
+  'rowKeys',
+  'status',
+  'issues',
+];
+
 /**
- * Streams a field's value over time; dies if the field belongs to no form.
+ * Streams a field's value over time via `PathNotifier`; dies if the field belongs to no form.
  *
  * @stability experimental
  * @category combinators
@@ -769,12 +665,13 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
 export const changes = <A>(field: FieldApi<A>): Stream.Stream<Option.Option<A>> => {
   const binding = field[BindingKey];
   return binding._tag === 'Form'
-    ? binding.model.changes.pipe(
-        Stream.map(
-          (m) =>
-            Option.flatMap(FormModel.valueAt(m, field.path), Result.getSuccess) as Option.Option<A>
-        ),
-        Stream.changes
+    ? pathStream(
+        binding,
+        field.path,
+        VALUE_TOPICS,
+        (m) =>
+          Option.flatMap(FormModel.valueAt(m, field.path), Result.getSuccess) as Option.Option<A>,
+        Equal.equals
       )
     : Stream.die(new Error('Form.changes: the field belongs to no form'));
 };
@@ -791,6 +688,9 @@ export interface FieldReading<A> {
   readonly initial: Option.Option<A>;
   readonly blocked: boolean;
 }
+
+const sameFieldReading = <A>(a: FieldReading<A>, b: FieldReading<A>): boolean =>
+  a.blocked === b.blocked && Equal.equals(a.input, b.input) && Equal.equals(a.initial, b.initial);
 
 const readingIn = <A>(
   binding: FieldBinding,
@@ -817,7 +717,8 @@ export const reading = <A>(field: FieldApi<A>): Effect.Effect<FieldReading<A>> =
 };
 
 /**
- * Streams a field's snapshot on every model change.
+ * Streams a field's snapshot via `PathNotifier`, waking only when this field's value, baseline,
+ * status, or issues change.
  *
  * @stability experimental
  * @category combinators
@@ -826,7 +727,13 @@ export const reading = <A>(field: FieldApi<A>): Effect.Effect<FieldReading<A>> =
 export const readings = <A>(field: FieldApi<A>): Stream.Stream<FieldReading<A>> => {
   const binding = field[BindingKey];
   return binding._tag === 'Form'
-    ? binding.model.changes.pipe(Stream.map((m) => readingIn<A>(binding, field.path, m)))
+    ? pathStream(
+        binding,
+        field.path,
+        READING_TOPICS,
+        (m) => readingIn<A>(binding, field.path, m),
+        sameFieldReading
+      )
     : Stream.die(new Error('Form.readings: the field belongs to no form'));
 };
 
@@ -840,6 +747,9 @@ export const readings = <A>(field: FieldApi<A>): Stream.Stream<FieldReading<A>> 
 export interface ListReading<A> extends FieldReading<ReadonlyArray<A>> {
   readonly blockedRows: ReadonlySet<number>;
 }
+
+const sameListReading = <A>(a: ListReading<A>, b: ListReading<A>): boolean =>
+  sameFieldReading(a, b) && sameSet(a.blockedRows, b.blockedRows);
 
 const listReadingIn = <A>(
   binding: FieldBinding,
@@ -875,7 +785,8 @@ const listReadingIn = <A>(
 };
 
 /**
- * Streams a list field's snapshot on every model change.
+ * Streams a list field's snapshot via `PathNotifier`, waking only when this list's value,
+ * baseline, row keys, status, or issues change.
  *
  * @stability experimental
  * @category combinators
@@ -886,7 +797,13 @@ export const listReadings = <A>(
 ): Stream.Stream<ListReading<A>> => {
   const binding = field[BindingKey];
   return binding._tag === 'Form'
-    ? binding.model.changes.pipe(Stream.map((m) => listReadingIn<A>(binding, field.path, m)))
+    ? pathStream(
+        binding,
+        field.path,
+        LIST_READING_TOPICS,
+        (m) => listReadingIn<A>(binding, field.path, m),
+        sameListReading
+      )
     : Stream.die(new Error('Form.listReadings: the field belongs to no form'));
 };
 

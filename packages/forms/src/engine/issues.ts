@@ -8,6 +8,7 @@
  */
 import { Option, Predicate } from 'effect';
 import type { FormIssue } from '../errors.ts';
+import type { GroupNode } from '../schema/nodes.ts';
 import { getOrMake } from '../memo.ts';
 import { Checks } from './checks.ts';
 import { Draft, type Rejected } from './draft.ts';
@@ -48,6 +49,7 @@ export interface Analysis<O> {
 
 const EMPTY_FOUND: ReadonlyArray<Found> = [];
 const EMPTY_ISSUES: ReadonlyArray<FormIssue> = [];
+const EMPTY_PENDING_PATHS: ReadonlyArray<FormPath> = [];
 const EMPTY_PENDING: ReadonlySet<PathKey> = new Set();
 const EMPTY_MAP: ReadonlyMap<PathKey, ReadonlyArray<Found>> = new Map();
 
@@ -129,7 +131,7 @@ const checksLayerOf = <I, O>(spec: FormSpec<I, O>, checks: Checks, d: Draft<I>):
     })
   );
 };
-const emptyChecksLayer: ChecksLayer = { issues: EMPTY_ISSUES, pending: [] };
+const emptyChecksLayer: ChecksLayer = { issues: EMPTY_ISSUES, pending: EMPTY_PENDING_PATHS };
 
 // Layer 4: combined analysis, reusing the last analysis for the same spec when all layers match.
 const analyses = new WeakMap<object, WeakMap<object, Analysis<unknown>>>();
@@ -370,6 +372,31 @@ export const serverIssuePaths = (issues: ReadonlyArray<FormIssue>): Set<PathKey>
   return dirty;
 };
 
+const pendingChecks = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): ReadonlyArray<FormPath> =>
+  Option.match(m.draft, {
+    onNone: () => EMPTY_PENDING_PATHS,
+    onSome: (d) => checksLayerOf(spec, m.checks, d).pending,
+  });
+
+const dirtyCache = new WeakMap<Tree, WeakMap<Tree, WeakMap<GroupNode, boolean>>>();
+
+const isDirty = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): boolean =>
+  Option.match(m.draft, {
+    onNone: () => false,
+    onSome: (d) =>
+      d.tree === d.initial
+        ? false
+        : getOrMake(
+            getOrMake(
+              getOrMake(dirtyCache, d.tree, () => new WeakMap<Tree, WeakMap<GroupNode, boolean>>()),
+              d.initial,
+              () => new WeakMap<GroupNode, boolean>()
+            ),
+            spec.root,
+            () => Draft.isDirty(spec.root, d)
+          ),
+  });
+
 export const Issues = {
   analysisOf,
   issues,
@@ -377,4 +404,6 @@ export const Issues = {
   visibleIssuesAt,
   isCheckingAt,
   isBlockedAt,
+  pendingChecks,
+  isDirty,
 };

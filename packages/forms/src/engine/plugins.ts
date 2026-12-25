@@ -4,6 +4,7 @@
  * @stability experimental
  * @since 0.1.0
  */
+import type { FormFact } from './facts.ts';
 import type { FormModel } from './model.ts';
 
 /**
@@ -34,6 +35,8 @@ export interface FormPlugin<I = unknown, O = unknown> {
   readonly name?: string;
   /** Called synchronously before applying an event. */
   readonly onEvent?: (event: FormPluginEvent) => void;
+  /** Called synchronously after a command or lifecycle transition emits an accepted `FormFact`. */
+  readonly onFact?: (fact: FormFact, before: FormModel<I>, after: FormModel<I>) => void;
   /** Called synchronously after a transition changes the model (`before !== after`). */
   readonly onTransition?: (
     before: FormModel<I>,

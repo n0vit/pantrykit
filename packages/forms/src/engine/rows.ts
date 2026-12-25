@@ -6,10 +6,10 @@
 import { Array as Arr, Option } from 'effect';
 import type { GroupNode, UnionNode } from '../schema/nodes.ts';
 import { type Draft, locateIn, withTree } from './draft.ts';
-import type { FormPath, RowKey } from './path.ts';
+import { type FormPath, type RowKey, rowKeyNumber, type RowTarget } from './path.ts';
 import { DraftTree, type RowsTree } from './tree.ts';
 
-export type RowTarget = { readonly before: RowKey } | { readonly toEnd: true };
+export type { RowTarget };
 
 const listAt = <I>(
   root: GroupNode,
@@ -117,4 +117,31 @@ const moveRow =
       Option.getOrElse(() => d)
     );
 
-export const DraftRows = { addRow, removeRow, removeRows, moveRow };
+const addRowWithKey =
+  (
+    root: GroupNode,
+    listPath: FormPath,
+    key: RowKey,
+    row: unknown,
+    options: { readonly before?: RowKey } = {}
+  ) =>
+  <I>(d: Draft<I>): Draft<I> =>
+    Option.match(listAt(root, d, listPath), {
+      onNone: () => d,
+      onSome: ({ list, element }) => {
+        if (list.keys.includes(key)) return d;
+        const position =
+          options.before === undefined
+            ? Option.some(list.keys.length)
+            : Arr.findFirstIndex(list.keys, (other) => other === options.before);
+        const counter = { next: Math.max(d.nextRow, rowKeyNumber(key) + 1) };
+        const added = [key, DraftTree.row(element, row, counter)] as const;
+        return position.pipe(
+          Option.flatMap((at) => Arr.insertAt(rowsOf(list), at, added)),
+          Option.flatMap((rows) => withList(d, listPath, rows, counter.next)),
+          Option.getOrElse(() => d)
+        );
+      },
+    });
+
+export const DraftRows = { addRow, addRowWithKey, removeRow, removeRows, moveRow };

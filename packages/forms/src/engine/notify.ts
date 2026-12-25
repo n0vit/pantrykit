@@ -17,7 +17,9 @@ import {
   FormPath,
   type PathKey,
   pathKey,
+  pathKeyPrefixes,
   pathPrefixesOf,
+  type PathTopic,
   rootPathKey,
   type RowKey,
   Segment,
@@ -25,7 +27,16 @@ import {
 import type { FormSpec } from './spec.ts';
 import type { RowsTree, Tree } from './tree.ts';
 
-export type PathTopic = 'value' | 'initial' | 'rejected' | 'rowKeys' | 'status' | 'issues';
+export type { PathTopic };
+
+const expandPrefixes = (keys: Iterable<PathKey>): Set<PathKey> => {
+  const expanded = new Set<PathKey>();
+  for (const key of keys) {
+    const prefixes = pathKeyPrefixes(key);
+    for (let i = 0; i < prefixes.length; i++) expanded.add(prefixes[i]!);
+  }
+  return expanded;
+};
 
 type Listener = () => void;
 
@@ -392,7 +403,7 @@ export class PathNotifier<I, O> {
       if (hasChecks && before.checks !== after.checks) {
         const pendingDiff = diffPendingUnder(this.spec, before, after);
         if (pendingDiff.size > 0) {
-          this.topics.status.collectExact(pendingDiff, toCall);
+          this.topics.status.collectExact(expandPrefixes(pendingDiff), toCall);
         }
         const underDiff = diffAnalysisUnder(this.spec, before, after);
         if (underDiff.size > 0) {
@@ -471,7 +482,9 @@ export class PathNotifier<I, O> {
       }
       if (hasChecks && (before.checks !== after.checks || treeChanged)) {
         const pendingDiff = diffPendingUnder(this.spec, before, after);
-        if (pendingDiff.size > 0) this.topics.status.collectExact(pendingDiff, toCall);
+        if (pendingDiff.size > 0) {
+          this.topics.status.collectExact(expandPrefixes(pendingDiff), toCall);
+        }
       }
     }
 
