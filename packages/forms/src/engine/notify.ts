@@ -6,8 +6,6 @@
  * Each topic (`value`, `initial`, `rejected`, `rowKeys`, `status`, `issues`) indexes listeners
  * both by exact `PathKey` and by every ancestor `PathKey`, so notifying a path or an entire
  * subtree runs in `O(depth + affected subscribers)` rather than scanning all mounted fields.
- *
- * @internal
  */
 import { Option, Predicate } from 'effect';
 import { diffAnalysisUnder, diffPendingUnder, serverIssuePaths } from './issues.ts';

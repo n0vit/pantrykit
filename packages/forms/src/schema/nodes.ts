@@ -90,11 +90,9 @@ export interface Built {
   readonly node: FormNode;
 }
 
-/** @internal */
 export const someValue = (input: unknown): unknown =>
   Option.isOption(input) ? Option.getOrUndefined(input) : undefined;
 
-/** @internal */
 export const isSomeOf = (value: unknown): value is Option.Some<unknown> =>
   Option.isOption(value) && Option.isSome(value);
 
@@ -103,15 +101,12 @@ export const isEmptyList = (input: unknown): boolean => Array.isArray(input) && 
 /** @internal */
 export const isNoneInput = (input: unknown): boolean => Option.isOption(input) && Option.isNone(input);
 
-/** @internal */
 export const read = (value: unknown, key: PropertyKey): unknown =>
   Predicate.isObject(value) ? Reflect.get(value, key) : undefined;
 
-/** @internal */
 export const arrayOf = (value: unknown): ReadonlyArray<unknown> =>
   Array.isArray(value) ? value : [];
 
-/** @internal */
 export const findMember = (union: UnionNode, value: unknown): Option.Option<GroupNode> => {
   const tag = read(value, '_tag');
   for (let i = 0; i < union.members.length; i++) {
@@ -121,7 +116,6 @@ export const findMember = (union: UnionNode, value: unknown): Option.Option<Grou
   return Option.none();
 };
 
-/** @internal */
 export const selectMember = (union: UnionNode, value: unknown): GroupNode => {
   const tag = read(value, '_tag');
   for (let i = 0; i < union.members.length; i++) {
@@ -131,7 +125,6 @@ export const selectMember = (union: UnionNode, value: unknown): GroupNode => {
   return union.members[0].group;
 };
 
-/** @internal */
 export const groupOf = (node: FormNode, value: unknown): Option.Option<GroupNode> =>
   node._tag === 'Group'
     ? Option.some(node)
@@ -139,7 +132,6 @@ export const groupOf = (node: FormNode, value: unknown): Option.Option<GroupNode
       ? Option.some(selectMember(node, value))
       : Option.none();
 
-/** @internal */
 export const insideOption = (node: FormNode): Option.Option<GroupNode | UnionNode> =>
   node._tag === 'OptionalGroup'
     ? Option.some<GroupNode | UnionNode>(node.group)
@@ -153,8 +145,6 @@ const isPrimitive = (value: unknown): boolean =>
 /**
  * Checks whether two arrays hold the same members with the same multiplicities, ignoring order.
  * Uses a direct scan for tiny arrays and `Hash.hash`-bucketed counting (`O(N)`) for larger ones.
- *
- * @internal
  */
 export const sameMembers = (a: unknown, b: unknown): boolean => {
   const left = arrayOf(a);
@@ -240,7 +230,6 @@ export const sameMembers = (a: unknown, b: unknown): boolean => {
   return buckets.size === 0;
 };
 
-/** @internal */
 export const sameInput = (node: FormNode, a: unknown, b: unknown): boolean => {
   if (a === b || Equal.equals(a, b)) return true;
   switch (node._tag) {
@@ -282,7 +271,6 @@ export const sameInput = (node: FormNode, a: unknown, b: unknown): boolean => {
   }
 };
 
-/** @internal */
 export const isRequiredNode = (node: FormNode): boolean =>
   (node._tag === 'Value' || node._tag === 'Pick' || node._tag === 'OptionalGroup') && node.required;
 

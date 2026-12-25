@@ -1,7 +1,5 @@
 /**
  * Draft state combining the current `DraftTree`, baseline `initial` tree, and `Marks` trie.
- *
- * @internal
  */
 import { Array as Arr, Equal, Option, Order, Predicate, Result } from 'effect';
 import type { FieldIssue, FormIssue } from '../errors.ts';

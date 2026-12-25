@@ -1,7 +1,5 @@
 /**
  * Row list transitions (`addRow`, `removeRow`, `removeRows`, `moveRow`) preserving row keys.
- *
- * @internal
  */
 import { Array as Arr, Option } from 'effect';
 import type { GroupNode, UnionNode } from '../schema/nodes.ts';

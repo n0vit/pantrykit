@@ -1,7 +1,5 @@
 /**
  * Runtime Schema AST inspection helpers used by `FormSchema` builders and validators.
- *
- * @internal
  */
 import { Array as Arr, Function as Fn, HashSet, Match, Option, Predicate, Schema, SchemaAST } from 'effect';
 import type { ListLength } from './nodes.ts';

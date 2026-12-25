@@ -3,6 +3,7 @@ import {
   Deferred,
   type Duration,
   Effect,
+  Fiber,
   HashMap,
   Option,
   Ref,
@@ -17,7 +18,7 @@ import { atomsOf } from '../atoms.ts';
 import { Form } from '../engine/engine.ts';
 import { FormModel, FormSpec } from '../engine/model.ts';
 import { FormSchema } from '../schema/index.ts';
-import { Persist } from './persist.ts';
+import { makeRunner, Persist } from './persist.ts';
 
 const Related = Schema.Struct({ id: Schema.String, name: Schema.String });
 
@@ -738,6 +739,198 @@ describe('Persist.field', () => {
 
       expect(yield* Ref.get(written)).toStrictEqual(['a', 'ab']);
       expect(FormModel.isDirty(productSpec, yield* form.model.get)).toBe(false);
+    })
+  );
+});
+
+describe('Wave 1 Persist interruption, defect, retry, and runner-key regressions', () => {
+  it.effect('releases list inFlight capacity and Saving status when flush is interrupted', () =>
+    Effect.gen(function* () {
+      const Bounded = Schema.Struct({
+        related: Schema.Array(Related).check(Schema.isMaxLength(2)),
+        brand: Schema.String,
+      }).pipe(
+        FormSchema.fromStruct((f) => ({
+          ...f,
+          related: f.related.pipe(FormSchema.rows({ id: heldIdOf })),
+        }))
+      );
+      const form = yield* Form.make(Bounded);
+      yield* form.source({ related: [{ id: 'a', name: 'A' }], brand: 'B' });
+      const list = form.field('related');
+      const gate = yield* Deferred.make<void>();
+      const added: Array<string> = [];
+
+      const persist = yield* Persist.list(form, list, {
+        row: RelatedRow,
+        policy: 'submit',
+        write: {
+          add: (row) =>
+            Effect.sync(() => void added.push(row.id)).pipe(
+              Effect.andThen(row.id === 'b' ? Deferred.await(gate) : Effect.void)
+            ),
+        },
+      });
+
+      yield* form.edit(list, [
+        { id: Option.some('a'), name: Option.some('A') },
+        { id: Option.some('b'), name: Option.some('B') },
+      ]);
+      const f1 = yield* persist.flush.pipe(Effect.forkChild);
+      yield* settle;
+      yield* Fiber.interrupt(f1);
+
+      expect(HashMap.get(yield* SubscriptionRef.get(persist.status), 'b')).toStrictEqual(
+        Option.none()
+      );
+
+      yield* form.edit(list, [
+        { id: Option.some('a'), name: Option.some('A') },
+        { id: Option.some('c'), name: Option.some('C') },
+      ]);
+      const res = yield* persist.flush;
+      expect(res.done).toStrictEqual(['c']);
+      expect(added).toStrictEqual(['b', 'c']);
+    })
+  );
+
+  it.effect('runs list retry after an in-flight failing write finishes', () =>
+    Effect.gen(function* () {
+      const form = yield* Form.make(Product);
+      yield* form.source({ related: [{ id: 'a', name: 'A' }], brand: 'B' });
+      const list = form.field('related');
+      const gate = yield* Deferred.make<void>();
+      let calls = 0;
+
+      const persist = yield* Persist.list(form, list, {
+        row: RelatedRow,
+        policy: 'submit',
+        write: {
+          update: () => {
+            calls++;
+            return calls === 1
+              ? Deferred.await(gate).pipe(Effect.andThen(Effect.fail('first-fail' as const)))
+              : Effect.void;
+          },
+        },
+      });
+
+      yield* form.edit(list, [{ id: Option.some('a'), name: Option.some('A2') }]);
+      const flushFiber = yield* persist.flush.pipe(Effect.forkChild);
+      yield* settle;
+      const retryFiber = yield* persist.retry('a').pipe(Effect.forkChild);
+      yield* settle;
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(flushFiber);
+      yield* Fiber.join(retryFiber);
+
+      expect(calls).toBe(2);
+      expect(FormModel.isDirty(productSpec, yield* form.model.get)).toBe(false);
+    })
+  );
+
+  it.effect('recovers Persist.field after a throwing defect and keeps persisting later edits', () =>
+    Effect.gen(function* () {
+      const form = yield* Form.make(Product);
+      yield* form.source({ related: [], brand: 'A' });
+      const brand = form.field('brand');
+      const saved: Array<string> = [];
+
+      const persist = yield* Persist.field(form, brand, {
+        write: (value) => {
+          const v = text(value);
+          if (v === 'boom') {
+            throw new Error('sync defect');
+          }
+          return Effect.sync(() => void saved.push(v));
+        },
+      });
+
+      yield* form.edit(brand, Option.some('boom'));
+      yield* settle;
+      expect(yield* SubscriptionRef.get(persist.status)).toStrictEqual(Option.none());
+
+      yield* form.edit(brand, Option.some('ok'));
+      yield* settle;
+      expect(saved).toStrictEqual(['ok']);
+      expect(FormModel.isDirty(productSpec, yield* form.model.get)).toBe(false);
+    })
+  );
+
+  it.effect('does not suppress writing A again when A fails after moving to B and returning to A', () =>
+    Effect.gen(function* () {
+      const form = yield* Form.make(Product);
+      yield* form.source({ related: [], brand: 'init' });
+      const brand = form.field('brand');
+      const gate = yield* Deferred.make<void>();
+      let aCalls = 0;
+
+      yield* Persist.field(form, brand, {
+        write: (value) => {
+          const v = text(value);
+          if (v === 'A') {
+            aCalls++;
+            return aCalls === 1
+              ? Deferred.await(gate).pipe(Effect.andThen(Effect.fail('transient' as const)))
+              : Effect.void;
+          }
+          return Effect.void;
+        },
+      });
+
+      yield* form.edit(brand, Option.some('A'));
+      yield* settle;
+      yield* form.edit(brand, Option.some('B'));
+      yield* Deferred.succeed(gate, undefined);
+      yield* settle;
+
+      // Return to A: the stale failure for A must NOT suppress retrying A.
+      yield* form.edit(brand, Option.some('A'));
+      yield* settle;
+      expect(aCalls).toBe(2);
+    })
+  );
+
+  it.effect('runs Persist.field retry after an in-flight failure and isolates runner keys by field path', () =>
+    Effect.gen(function* () {
+      const Two = Schema.Struct({ a: Schema.String, b: Schema.String }).pipe(
+        FormSchema.fromStruct((f) => f)
+      );
+      const form = yield* Form.make(Two);
+      yield* form.source({ a: 'init', b: 'init' });
+      const fieldA = form.field('a');
+      const fieldB = form.field('b');
+      const runner = makeRunner();
+      const gateA = yield* Deferred.make<void>();
+      const bDone = yield* Deferred.make<void>();
+      let aCalls = 0;
+
+      const persistA = yield* Persist.field(form, fieldA, {
+        runner,
+        write: () => {
+          aCalls++;
+          return aCalls === 1
+            ? Deferred.await(gateA).pipe(Effect.andThen(Effect.fail('fail-once' as const)))
+            : Effect.void;
+        },
+      });
+      yield* Persist.field(form, fieldB, {
+        runner,
+        write: () => Deferred.succeed(bDone, undefined).pipe(Effect.asVoid),
+      });
+
+      yield* form.edit(fieldA, Option.some('a1'));
+      yield* settle;
+      // fieldB shares the same runner and must NOT block on fieldA's in-flight write.
+      yield* form.edit(fieldB, Option.some('b1'));
+      yield* Deferred.await(bDone);
+
+      // Retry fieldA while its first failing write is still running.
+      const retryFiber = yield* persistA.retry.pipe(Effect.forkChild);
+      yield* settle;
+      yield* Deferred.succeed(gateA, undefined);
+      yield* Fiber.join(retryFiber);
+      expect(aCalls).toBe(2);
     })
   );
 });

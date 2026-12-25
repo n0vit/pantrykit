@@ -150,8 +150,8 @@ const modelSliceAtom = <A>(
   byValue(
     Atom.readable<A>((get) => {
       let current = read(binding.current());
-      const unsub = binding.model.subscribe((m) => {
-        const next = read(m);
+      const unsub = binding.model.subscribe(() => {
+        const next = read(binding.current());
         if (!Equal.equals(current, next)) {
           current = next;
           get.setSelf(next);
@@ -343,10 +343,15 @@ export const rowEditsOf = (list: FieldRef): RowEdits => {
     handleKey(list),
     (): RowEdits => ({
       add: (row, options) => {
-        const outcome = applyNow(binding, FormEvent.AddRow({ list: list.path, row, options, on }));
-        const key = Option.flatMap(outcome, (value) =>
-          value._tag === 'RowAdded' ? value.key : Option.none()
+        const outcome = applyNow(
+          binding,
+          FormEvent.AddRow({ list: list.path, row, options, on }),
+          { refuseLater: true }
         );
+        if (Option.isNone(outcome)) {
+          throw new Error('rows.add: cannot add a row synchronously while another form write is flushing');
+        }
+        const key = outcome.value._tag === 'RowAdded' ? outcome.value.key : Option.none();
         return Option.getOrThrowWith(
           key,
           () => new Error('rows.add: the list is not loaded or does not exist')

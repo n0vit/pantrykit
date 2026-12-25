@@ -220,6 +220,21 @@ export const FormsDemo = ({ form }: { readonly form: FormApi<ItemInput, ItemOutp
   fs.writeFileSync(path.join(tmpDir, 'check-data.tsx'), dataCheckSource);
   fs.writeFileSync(path.join(tmpDir, 'check-forms.tsx'), formsCheckSource);
   execFileSync(tscBin, ['-p', path.join(tmpDir, 'tsconfig.json')], { stdio: 'inherit' });
+
+  // Strict check of @pantrykit/forms emitted declarations with skipLibCheck disabled.
+  const formsStrictTsconfig = {
+    ...consumerTsconfig,
+    compilerOptions: {
+      ...consumerTsconfig.compilerOptions,
+      skipLibCheck: false,
+    },
+    include: ['check-forms.tsx'],
+  };
+  fs.writeFileSync(
+    path.join(tmpDir, 'tsconfig.forms-strict.json'),
+    JSON.stringify(formsStrictTsconfig, null, 2)
+  );
+  execFileSync(tscBin, ['-p', path.join(tmpDir, 'tsconfig.forms-strict.json')], { stdio: 'inherit' });
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

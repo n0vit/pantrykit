@@ -240,7 +240,6 @@ export const pathKeyPrefixes = (key: PathKey): ReadonlyArray<PathKey> => {
   return prefixes;
 };
 
-/** @internal */
 export type RowKeyAt = (list: FormPath, index: number) => Option.Option<RowKey>;
 
 const memberOwning = (

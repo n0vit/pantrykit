@@ -1,4 +1,4 @@
-import { Deferred, Effect, Fiber, Option, Schema, SchemaTransformation } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Schema, SchemaTransformation } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
@@ -536,6 +536,164 @@ describe('Persist custom Runner and concurrent races', () => {
         yield* Fiber.awaitAll([f1, f2, f3]);
         expect(order).toEqual(['A1:start', 'B:start', 'A1:end', 'A2']);
       })
+    );
+  });
+});
+
+describe('Wave 1 regression tests (Batcher, re-entrancy, rows.add)', () => {
+  it('suspends submit during pending async check without busy-spinning and commits cleanly after wake', async () => {
+    let checkSelectCalls = 0;
+    const gate = await Effect.runPromise(Deferred.make<void>());
+    const specCheck = {
+      id: 'title-check',
+      path: FormPath.of(Segment.Key({ key: 'title' })),
+      debounce: '10 millis' as const,
+      select: (input: typeof DocForm.Encoded) => {
+        checkSelectCalls++;
+        return input.title;
+      },
+      run: () => Deferred.await(gate).pipe(Effect.as(Option.none())),
+    };
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const form = yield* Form.make(DocForm, { checks: [specCheck] });
+          const registry = AtomRegistry.make();
+          const submitAtom = submitStateOf(form);
+          const unsub = registry.subscribe(submitAtom, () => {}, { immediate: true });
+
+          yield* form.source(makeDoc(0, 'Hello'));
+          yield* Effect.sleep('25 millis');
+
+          // Fork submit while check is in flight; `submit` commits inside save (verifies waiter wakes after depth--).
+          const submitFiber = yield* form
+            .submit((value) => form.commit(value).pipe(Effect.as(value)))
+            .pipe(Effect.forkChild);
+          yield* Effect.sleep('40 millis');
+
+          // If untilChecked spun, checkSelectCalls / CPU would explode; check stays cleanly Running.
+          expect(registry.get(submitAtom)._tag).toBe('Checking');
+          expect(checkSelectCalls).toBeLessThan(10);
+
+          yield* Deferred.succeed(gate, undefined);
+          const saved = yield* Fiber.join(submitFiber);
+          expect(saved.title).toBe('Hello');
+          expect(registry.get(submitAtom)._tag).toBe('Clean');
+          unsub();
+          registry.dispose();
+        })
+      )
+    );
+  });
+
+  it('queues re-entrant submit/decide from a model listener in contiguous fact revision order', async () => {
+    const facts: Array<{ readonly tag: string; readonly rev: number }> = [];
+    const seenRevisions: Array<number> = [];
+    let triggered = false;
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const form = yield* Form.make(DocForm, {
+            plugins: [{ onFact: (fact) => facts.push({ tag: fact._tag, rev: fact.revision }) }],
+          });
+          const registry = AtomRegistry.make();
+          const submitAtom = submitStateOf(form);
+          const unsubAtom = registry.subscribe(submitAtom, () => {}, { immediate: true });
+
+          let decideFiber: Fiber.Fiber<DocValue, unknown> | undefined;
+          const unsub = form.model.subscribe((m) => {
+            seenRevisions.push(m.revision);
+            if (!triggered && Option.isSome(m.draft)) {
+              triggered = true;
+              decideFiber = Effect.runFork(form.decide);
+            }
+          });
+
+          yield* form.seed({ ...FormSchema.empty(DocForm), title: Option.none() });
+          unsub();
+          if (decideFiber !== undefined) {
+            const exit = yield* Fiber.await(decideFiber);
+            expect(Exit.isFailure(exit)).toBe(true);
+          }
+
+          expect(facts.map((f) => f.tag)).toEqual(['Seeded', 'SubmitRefused']);
+          expect(facts.map((f) => f.rev)).toEqual([1, 2]);
+          expect(seenRevisions).toEqual([1, 2]);
+          expect(registry.get(submitAtom)._tag).toBe('Invalid');
+          unsubAtom();
+          registry.dispose();
+        })
+      )
+    );
+  });
+
+  it('fails queued apply() with a defect instead of hanging when a transition callback throws', async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const form = yield* Form.make(DocForm);
+          const title = form.field('title');
+          let fiber: Fiber.Fiber<void, never> | undefined;
+          let fired = false;
+
+          const unsub = form.model.subscribe((m) => {
+            if (!fired && Option.isSome(m.draft)) {
+              fired = true;
+              fiber = Effect.runFork(
+                form.commitAt(title, () => {
+                  throw new Error('commitAt boom');
+                })
+              );
+            }
+          });
+
+          yield* form.source(makeDoc(0, 'Hello'));
+          unsub();
+          expect(fiber).toBeDefined();
+          const exit = yield* Fiber.await(fiber!);
+          expect(Exit.isFailure(exit)).toBe(true);
+          if (Exit.isFailure(exit)) {
+            expect(Cause.hasDies(exit.cause)).toBe(true);
+          }
+        })
+      )
+    );
+  });
+
+  it('refuses re-entrant rows.add without queueing or mutating the list after flush', async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const form = yield* Form.make(DocForm);
+          const items = form.field('items');
+          const rowEdits = rowEditsOf(items);
+          let caught: unknown;
+          let fired = false;
+
+          const unsub = form.model.subscribe((m) => {
+            if (!fired && Option.isSome(m.draft)) {
+              fired = true;
+              try {
+                rowEdits.add(
+                  { id: Option.some('new-1'), name: Option.some('New'), note: Option.some('') },
+                  {}
+                );
+              } catch (error) {
+                caught = error;
+              }
+            }
+          });
+
+          yield* form.source(makeDoc(1, 'Hello'));
+          unsub();
+
+          expect(caught).toBeInstanceOf(Error);
+          expect(String(caught)).toMatch(/flushing/i);
+          expect(FormModel.rowKeys(form.model.current(), items.path)).toHaveLength(1);
+        })
+      )
     );
   });
 });

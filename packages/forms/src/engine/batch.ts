@@ -1,8 +1,6 @@
 /**
  * Synchronous transition batcher with re-entrancy queue, `refuseLater`, exception isolation,
  * and waiter notifications for `submit`/`decide` check settling.
- *
- * @internal
  */
 import { Effect } from 'effect';
 
@@ -34,6 +32,7 @@ export class Batcher {
    */
   run<A>(work: () => A): A {
     this.depth++;
+    let ready: Array<Waiter> | undefined;
     try {
       return work();
     } finally {
@@ -49,12 +48,17 @@ export class Batcher {
           for (const waiter of Array.from(this.waiters)) {
             if (waiter.done()) {
               this.waiters.delete(waiter);
-              waiter.wake();
+              (ready ??= []).push(waiter);
             }
           }
         }
       } finally {
         this.depth--;
+      }
+      if (this.depth === 0 && ready !== undefined) {
+        for (let i = 0; i < ready.length; i++) {
+          this.guard(ready[i]!.wake);
+        }
       }
     }
   }
@@ -66,18 +70,20 @@ export class Batcher {
 
   /** Suspends until `done()` returns true, with zero Stream or Queue allocation. */
   waitUntil(done: () => boolean): Effect.Effect<void> {
-    if (done()) return Effect.void;
-    return Effect.callback<void>((resume) => {
-      if (done()) {
-        resume(Effect.void);
-        return;
-      }
-      const waiter: Waiter = {
-        done,
-        wake: () => resume(Effect.void),
-      };
-      this.waiters.add(waiter);
-      return Effect.sync(() => void this.waiters.delete(waiter));
+    return Effect.suspend(() => {
+      if (done()) return Effect.void;
+      return Effect.callback<void>((resume) => {
+        if (done()) {
+          resume(Effect.void);
+          return;
+        }
+        const waiter: Waiter = {
+          done,
+          wake: () => resume(Effect.void),
+        };
+        this.waiters.add(waiter);
+        return Effect.sync(() => void this.waiters.delete(waiter));
+      });
     });
   }
 }

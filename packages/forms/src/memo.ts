@@ -1,7 +1,5 @@
 /**
  * WeakMap/Map cache helper shared by form modules.
- *
- * @internal
  */
 export const getOrMake = <K, V>(
   cache: { get(key: K): V | undefined; set(key: K, value: V): unknown },

@@ -1,7 +1,5 @@
 /**
  * Structural DraftTree with persistent row keys and `O(N)` Map-indexed keyed list pairing.
- *
- * @internal
  */
 import { Array as Arr, Equal, Match, Option, Predicate, Record as Rec } from 'effect';
 import { getOrMake } from '../memo.ts';

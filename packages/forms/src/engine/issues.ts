@@ -3,8 +3,6 @@
  * rejected text on `draft.marks`, checks on `(spec, draft.tree, checks)`, and server issues
  * directly on `submit.serverIssues`. Non-value transitions like `Touch` or `SaveStarted` reuse
  * the previous `Analysis` without re-validating or rebuilding the index.
- *
- * @internal
  */
 import { Option, Predicate } from 'effect';
 import type { FormIssue } from '../errors.ts';

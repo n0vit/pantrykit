@@ -22,7 +22,6 @@ import { Draft } from './draft.ts';
 import { FormPath, Segment } from './path.ts';
 import type { FormSpec } from './spec.ts';
 
-/** @internal */
 export type Origin = 'Seed' | 'Source';
 
 /**
@@ -36,7 +35,6 @@ export type SourceStatus =
   | { readonly _tag: 'Live' }
   | { readonly _tag: 'Failed'; readonly error: unknown };
 
-/** @internal */
 export interface Sync {
   readonly origin: Origin;
   readonly source: SourceStatus;

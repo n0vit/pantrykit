@@ -1,7 +1,5 @@
 /**
  * Async check state map with per-`DraftTree` cached row check instances.
- *
- * @internal
  */
 import { Array as Arr, Equal, Option, Result } from 'effect';
 import type { FieldIssue, FormIssue } from '../errors.ts';

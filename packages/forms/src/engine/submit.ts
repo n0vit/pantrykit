@@ -1,7 +1,5 @@
 /**
  * Submission slice (`saving`, `serverIssues`, `attempted`) and commit transitions.
- *
- * @internal
  */
 import { Array as Arr, Option, pipe } from 'effect';
 import type { FormIssue } from '../errors.ts';

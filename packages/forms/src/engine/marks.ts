@@ -1,7 +1,5 @@
 /**
  * Immutable trie storing `edited`, `touched`, and `rejected` marks with subtree summary flags.
- *
- * @internal
  */
 import { Array as Arr, Option } from 'effect';
 import { type FormPath, type Segment, segmentKey } from './path.ts';

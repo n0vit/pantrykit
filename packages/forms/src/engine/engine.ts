@@ -269,6 +269,14 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
       if (decision.next !== model.current()) publish(decision.next, decision.fact);
     };
 
+    const dispatchLifecycle = (kind: LifecycleEventKind): void => {
+      if (batcher.isFlushing) {
+        batcher.enqueue(() => applyLifecycle(kind));
+        return;
+      }
+      batcher.run(() => applyLifecycle(kind));
+    };
+
     const applyEventInner = (
       event: FormEvent
     ): Result.Result<FormOutcome, FormAlreadySeeded> => {
@@ -282,6 +290,27 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
       if (next !== prev) publish(next, fact, event);
       return Result.succeed(outcome);
     };
+
+    const runQueued = <A, E>(work: () => Result.Result<A, E>): Effect.Effect<A, E> =>
+      Effect.suspend(() => {
+        if (!batcher.isFlushing) {
+          return Effect.fromResult(batcher.run(work));
+        }
+        return Effect.callback<A, E>((resume) => {
+          let cancelled = false;
+          batcher.enqueue(() => {
+            if (cancelled) return;
+            try {
+              resume(Effect.fromResult(work()));
+            } catch (error) {
+              resume(Effect.die(error));
+            }
+          });
+          return Effect.sync(() => {
+            cancelled = true;
+          });
+        });
+      });
 
     const dispatchSync = (
       event: FormEvent,
@@ -303,21 +332,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
     };
 
     const apply = (event: FormEvent): Effect.Effect<FormOutcome, FormAlreadySeeded> =>
-      Effect.suspend(() => {
-        if (!batcher.isFlushing) {
-          return Effect.fromResult(batcher.run(() => applyEventInner(event)));
-        }
-        return Effect.callback<FormOutcome, FormAlreadySeeded>((resume) => {
-          let cancelled = false;
-          batcher.enqueue(() => {
-            if (cancelled) return;
-            resume(Effect.fromResult(applyEventInner(event)));
-          });
-          return Effect.sync(() => {
-            cancelled = true;
-          });
-        });
-      });
+      runQueued(() => applyEventInner(event));
 
     const binding: FieldBinding = {
       _tag: 'Form',
@@ -392,7 +407,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
         Effect.forkScoped
       );
 
-    yield* Effect.addFinalizer(() => Effect.sync(() => batcher.run(() => applyLifecycle('ChecksStopped'))));
+    yield* Effect.addFinalizer(() => Effect.sync(() => dispatchLifecycle('ChecksStopped')));
 
     const watchRows = (check: RowCheck<I, unknown, unknown>) =>
       Effect.gen(function* () {
@@ -515,26 +530,25 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
 
     const untilChecked = batcher.waitUntil(() => !FormModel.isChecking(spec, model.current()));
 
-    const decided = (claiming: boolean): Effect.Effect<Option.Option<O>, FormNotReady | FormInvalid | FormSaving> =>
-      Effect.suspend(() => {
-        const result = batcher.run(() => {
-          const m = model.current();
-          if (claiming && FormModel.isSaving(m)) {
-            return Result.fail<FormNotReady | FormInvalid | FormSaving>(new FormSaving());
-          }
-          if (FormModel.isChecking(spec, m)) return Result.succeed(Option.none<O>());
-          return Result.match(FormModel.decide(spec, m), {
-            onFailure: (error) => {
-              if (error._tag === 'FormInvalid') applyLifecycle('SubmitRefused');
-              return Result.fail(error);
-            },
-            onSuccess: (value) => {
-              if (claiming) applyLifecycle('SaveClaimed');
-              return Result.succeed(Option.some(value));
-            },
-          });
+    const decided = (
+      claiming: boolean
+    ): Effect.Effect<Option.Option<O>, FormNotReady | FormInvalid | FormSaving> =>
+      runQueued(() => {
+        const m = model.current();
+        if (claiming && FormModel.isSaving(m)) {
+          return Result.fail<FormNotReady | FormInvalid | FormSaving>(new FormSaving());
+        }
+        if (FormModel.isChecking(spec, m)) return Result.succeed(Option.none<O>());
+        return Result.match(FormModel.decide(spec, m), {
+          onFailure: (error) => {
+            if (error._tag === 'FormInvalid') applyLifecycle('SubmitRefused');
+            return Result.fail(error);
+          },
+          onSuccess: (value) => {
+            if (claiming) applyLifecycle('SaveClaimed');
+            return Result.succeed(Option.some(value));
+          },
         });
-        return Effect.fromResult(result);
       });
 
     const whenChecked = (
@@ -561,7 +575,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
               notifyPlugins(plugins, batcher.guard, (p) => p.onSubmit?.(value));
             }
             return restore(Effect.suspend(() => save(value))).pipe(
-              Effect.onExit(() => Effect.sync(() => batcher.run(() => applyLifecycle('SaveEnded'))))
+              Effect.onExit(() => Effect.sync(() => dispatchLifecycle('SaveEnded')))
             );
           })
         )
