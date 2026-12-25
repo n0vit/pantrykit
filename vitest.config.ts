@@ -19,6 +19,6 @@ export default defineConfig({
     environment: 'happy-dom',
     pool: 'threads',
     isolate: false,
-    include: ['{src,packages/*/src}/**/*.test.{ts,tsx}'],
+    include: ['{src,packages/*/src,examples}/**/*.test.{ts,tsx}'],
   },
 });

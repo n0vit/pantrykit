@@ -27,6 +27,6 @@
       "@pantrykit/data/react": ["./packages/data/src/react.ts"]
     }
   },
-  "include": ["src", "packages/data/src", "packages/data/test", "vitest.config.ts", "vitest.docs.ts"],
+  "include": ["src", "packages/data/src", "packages/data/test", "examples", "vitest.config.ts", "vitest.docs.ts"],
   "exclude": ["node_modules", "dist", "packages/*/dist", "packages/*/ai-docs"]
 }

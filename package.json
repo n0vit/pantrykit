@@ -18,6 +18,8 @@
     "typecheck": "tsc --noEmit && npm -w @pantrykit/data run typecheck",
     "test": "vitest run",
     "doctest": "vitest run --config vitest.docs.ts",
+    "example": "vite examples/pantry",
+    "example:script": "node examples/pantry/script.ts",
     "validate": "npm run build && npm run typecheck && npm run check:dist && npm run test && npm run doctest"
   },
   "devDependencies": {
