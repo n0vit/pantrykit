@@ -106,7 +106,7 @@ yield* todoEvents.reopen()`,
       {
         name: 'Data.pull',
         sig: 'Data.pull(label, {\n  open: (key) => Stream<A, E>,\n  tags?, seeds?, staleTime?, gcTime?, use?\n}): Pull<Self, K, A, E>',
-        text: 'Pull-driven accumulating stream (built on Stream.toPull) stored in cache as { items, done }. Supports read/pull/refresh, tags, per-chunk seeds, optimistic edits, retry (without retrying Cause.Done), and automatic Scope cleanup on invalidation, GC, or shutdown.',
+        text: 'Pull-driven accumulating stream (built on Stream.toPull) stored in cache as { items, done }. Supports read/pull/refresh, tags, per-chunk seeds, optimistic edits, retry (re-opens and replays on chunk failure without retrying Cause.Done), and automatic Scope cleanup on invalidation, GC, or shutdown. Revalidation re-pulls the loaded chunk count.',
         example: `export const dishFeed = Data.pull('dishFeed', {
   open: (search: string) =>
     Stream.paginate(0, (page) =>
@@ -142,7 +142,7 @@ const second = yield* dishFeed.pull('')`,
       {
         name: 'Data.mutationStream',
         sig: 'Data.mutationStream(label, { run: (input) => Stream<P, E>, invalidates, dedupe?, ... })',
-        text: 'A write whose run returns a Stream of progress items; carries the full mutation surface (serial, dedupe, optimistic, seeds, invalidates). Calling .start(input) tracks progress in run.state and resolves run.join with Option<lastItem>.',
+        text: 'A write whose run returns a Stream of progress items; carries the full mutation surface (serial, dedupe, optimistic, seeds, invalidates). Calling .start(input) tracks progress in run.state and resolves run.join with Option<lastItem>. Late dedupe joiners receive only subsequent elements.',
         example: `export const importTodos = Data.mutationStream('importTodos', {
   run: (file: File) => rpc.Import(file),
   dedupe: () => 'import', // overlapping triggers share one active stream

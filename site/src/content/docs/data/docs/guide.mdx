@@ -44,7 +44,7 @@ export const dishFeed = Data.pull('dishFeed', {
 ```
 
 In React, `const { items, done, pulling, pull, refresh } = usePull(dishFeed, search, { keepPrevious: true })`
-subscribes to the cached feed and appends the next chunk on demand.
+subscribes to the cached feed and appends the next chunk on demand. Revalidation re-opens the stream and re-pulls the loaded chunk count, so keep `staleTime` generous and tags narrow for long feeds.
 
 ## Seeded rows
 
@@ -119,6 +119,7 @@ When a mutation or streaming mutation is idempotent or singleton-like (such as s
 - **`dedupe: (input) => key`**: derives a custom key such as `() => 'import'` or `(item) => item.id`.
 - **Composes with `serial`**: joining an unsettled `Queued` or `Running` flight returns that same `Run` without duplicating optimistic edits or inserting a second queue entry.
 - **Ref-counted cancellation**: when multiple Effect `op(input)` calls or streams join the same flight, interrupting one caller leaves the run alive for the remaining callers; `.start()` detaches it for the service lifetime.
+- **Late `mutationStream` joiners**: a consumer joining an in-flight stream receives only elements emitted after it joins, while `run.join` still resolves with `Option<lastItem>`. Use plain data or Effect `Equal` keys (avoid `URLSearchParams` or classes with `#private` fields).
 
 Once a run settles (`Success`, `Failure`, or `Interrupted`), the slot clears immediately so the next call starts fresh.
 
