@@ -1,0 +1,234 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import TodoSoFar from '../../components/explain/TodoSoFar.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { customPlugin, pluginsService } from '../../samples/sections.ts';
+
+const shipped: ReadonlyArray<Group> = [
+  {
+    label: 'Cache & request plugins (Host / Hooks)',
+    items: [
+      {
+        name: 'Plugins.retry',
+        sig: 'Plugins.retry({ times?, schedule?, while? }): Api.Plugin',
+        text: 'Wraps query fetches with Effect.retry using a count, schedule, or error predicate. Leaves mutations alone, because retrying a write belongs explicitly inside run.',
+        example: `export const getTodo = Data.query('getTodo', {
+  fetch: (id: TodoId) => http.todos.get({ params: { id } }),
+  use: [
+    Plugins.retry({
+      times: 2,
+      while: (err) => err._tag === 'Unavailable',
+    }),
+  ],
+})`,
+      },
+      {
+        name: 'Plugins.poll',
+        sig: 'Plugins.poll(interval: Duration.Input): Api.Plugin',
+        text: 'Refreshes watched entries periodically on Effect’s clock and stops automatically when the last subscriber leaves. Deterministic under TestClock.',
+        example: `export const getStats = Data.query('getStats', {
+  fetch: http.stats.get,
+  use: [Plugins.poll('15 seconds')],
+})`,
+      },
+      {
+        name: 'Plugins.persist',
+        sig: 'Plugins.persist({ schema, id }): Api.Plugin<K, V, PersistStore>',
+        text: 'Hydrates entries synchronously from PersistStore on creation (marked stale unless seeded) and cleans up invalidated seeded rows. Adding it puts PersistStore in Data.layer’s requirements. PersistStore.layerLocalStorage validates window.localStorage eagerly on layer initialization and fails fast outside a browser or when storage is blocked; use PersistStore.layerMemory in Node or tests.',
+        example: `export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {
+  tags: (id) => [Todo.at(id)],
+  use: [Plugins.persist({ schema: TodoSchema, id: (id) => \`todo:\${id}\` })],
+})
+
+// Provide storage once at app startup:
+const layer = Data.layer.pipe(Layer.provide(Plugins.PersistStore.layerLocalStorage))`,
+      },
+      {
+        name: 'Plugins.focusRefetch',
+        sig: 'Plugins.focusRefetch(signal?: Stream<unknown>): Api.Plugin',
+        text: 'Refetches stale watched entries whenever the browser tab becomes visible again (windowFocus), or whenever a custom Stream<unknown> emits. The default windowFocus fails fast when Data.layer initializes outside a browser; pass a custom signal such as Stream.never in non-browser environments.',
+        example: `export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  plugins: [Plugins.focusRefetch()], // or Plugins.focusRefetch(myWakeSignal)
+}) {}`,
+      },
+      {
+        name: 'Plugins.log',
+        sig: 'Plugins.log(write: (entry: LogEntry) => void): Api.Plugin',
+        text: 'Observes Asked, Answered, Written, Invalidated and Swept cache events in a human-readable LogEntry format for devtools panels, telemetry, or tests.',
+        example: `const events: Array<Plugins.LogEntry> = []
+
+export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  plugins: [Plugins.log((entry) => events.push(entry))],
+}) {}`,
+      },
+      {
+        name: 'Plugins.reactivityBridge',
+        sig: 'Plugins.reactivityBridge(table: () => ReadonlyArray<[key, targets]>): Api.Plugin<..., Reactivity>',
+        text: 'Bridges legacy Effect Reactivity keys with Data targets in both directions: invalidating an old key marks matching queries stale, and Data invalidations emit the bridged key.',
+        example: `export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  plugins: [
+    Plugins.reactivityBridge(() => [
+      ['legacy-todos', [TodoList, Todo]],
+    ]),
+  ],
+}) {}`,
+      },
+    ],
+  },
+  {
+    label: 'Run-journal plugins (Data.runs)',
+    items: [
+      {
+        name: 'Plugins.notices',
+        sig: 'Plugins.notices(Data, { when, keepSuccess? }): Effect<Notices<Meta>, never, S | Scope>',
+        text: 'Produces a Subscribable list of active and failed run notices for toasts. Automatically hides runs while UI shows them (showsRun), collapses retries onto one notice id, and expires successes after keepSuccess.',
+        example: `export const ToastsLive = Layer.effect(
+  Toasts,
+  Plugins.notices(Data, {
+    when: (run) => run.meta.toast !== null,
+    keepSuccess: '3 seconds',
+  }),
+)`,
+      },
+      {
+        name: 'Plugins.guardUnload',
+        sig: 'Plugins.guardUnload(Data, blocks?): Effect<void, never, S | Scope>',
+        text: 'Attaches a browser beforeunload prompt while any active run matches blocks (defaulting to every active run), preventing accidental tab closes mid-write. Fails fast when attached outside a browser.',
+        example: `export const AppLayer = Layer.mergeAll(
+  Data.layer,
+  Layer.effectDiscard(
+    Plugins.guardUnload(Data, (run) => run.meta.toast !== null),
+  ),
+)`,
+      },
+    ],
+  },
+];
+
+const interfaceTree: ReadonlyArray<Group> = [
+  {
+    label: 'Api.Plugin & Hooks',
+    items: [
+      {
+        name: 'query / mutation',
+        sig: 'query(call: { op, key }, fetch): Effect<A, E, R>\nmutation(call: { op, input, run }, exec): Effect<A, E, R>',
+        text: 'Around-interceptors wrapping every query fetch or mutation execution (inside its lane, before sending). Any service R used inside the hook automatically flows into Data.layer.',
+        example: `const pauseOffline: Api.Plugin<unknown, unknown, Connection> = {
+  name: 'pauseOffline',
+  setup: (host) => ({
+    query: (_call, fetch) => Connection.use((c) => c.waitOnline).pipe(Effect.andThen(fetch)),
+    mutation: (_call, exec) => Connection.use((c) => c.waitOnline).pipe(Effect.andThen(exec)),
+  }),
+}`,
+      },
+      {
+        name: 'created / watched',
+        sig: 'created(entry: EntryView): void\nwatched(entry: EntryView): Effect<void, never, R>',
+        text: 'created runs synchronously the moment an entry is allocated (ideal for host.restore). watched forks an Effect while an entry has at least one listener and interrupts it when the last listener leaves.',
+        example: `setup: (host) => ({
+  created: (entry) => {
+    const raw = localStorage.getItem(entry.op.label)
+    if (raw !== null) host.restore(entry, JSON.parse(raw))
+  },
+  watched: (entry) =>
+    host.refresh(entry).pipe(Effect.delay('30 seconds'), Effect.forever),
+})`,
+      },
+      {
+        name: 'event',
+        sig: 'event(e: EngineEvent): void',
+        text: 'Fires after a batch settles with Asked, Answered, Written, Invalidated or Swept. Per-operation plugins receive events scoped to their own op.',
+        example: `setup: () => ({
+  event: (e) => {
+    if (e._tag === 'Answered' && !e.accepted) {
+      console.debug(\`Dropped stale answer for \${e.entry.op.label}\`)
+    }
+    if (e._tag === 'Invalidated') {
+      console.debug(\`\${e.entries.length} entries marked stale\`)
+    }
+  },
+})`,
+      },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — Plugins: retry, persist, poll and custom rules"
+  description="One Plugin interface powers all cache plugins and lets your app add offline queues, telemetry or storage without touching the engine."
+>
+  <DataNav current="plugins" />
+
+  <section class="section" style="padding-block:24px 0">
+    <div class="wrap"><TodoSoFar on="plugins" /></div>
+  </section>
+
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">Step 3 of 3 · Plugins</span>
+        <h1>Behavior from the outside, <em>not baked into the engine</em>.</h1>
+        <p class="lede">
+          Put a plugin in <code>plugins</code> on the service to apply it across every operation, or in
+          <code>use</code> on a single query or mutation. Every shipped plugin — and your app's own
+          <code>offline</code> queue — uses the exact same <code>Api.Plugin</code> type.
+        </p>
+      </div>
+      <Snippet code={pluginsService} label="service.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Shipped in @pantrykit/data/plugins</span>
+        <h2>Eight plugins ready to compose.</h2>
+        <p>None run in <code>Data.layerTest</code>, so unit tests stay free of timers and browser storage.</p>
+      </div>
+      <ApiTree id="shipped" root="import * as Plugins from '@pantrykit/data/plugins'" caption="plugins/*" groups={shipped} />
+      <article class="card" id="run-meta" style="margin-top:20px">
+        <span class="eyebrow">Run metadata</span>
+        <h3>How plugins read <code>meta</code></h3>
+        <p>
+          <code>Api.service</code> declares the typed default shape of <code>meta</code> (for example <code>toast: null</code>).
+          Each mutation can override it in its declaration, and callers can override it per call in <code>.start(input, meta)</code>.
+          Run-journal plugins such as <code>Plugins.notices</code> and <code>Plugins.guardUnload</code> — as well as custom <code>mutation</code> hooks — read <code>run.meta</code> to decide which runs show toasts, block tab close, or emit telemetry.
+        </p>
+      </article>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap grid two" style="align-items:start">
+      <div>
+        <span class="eyebrow">Write your own</span>
+        <h2 style="font-size:var(--pk-step-3)">Typed service dependencies included.</h2>
+        <p class="lede">A plugin needing extra Effect services (like <code>Connection</code> or <code>PersistStore</code>) says so in <code>Api.Plugin&lt;K, V, R&gt;</code>; TypeScript makes sure your service's <code>R</code> includes it.</p>
+        <div style="margin-top:20px">
+          <ApiTree id="hooks" root="setup(host): Hooks" caption="Api.Plugin" groups={interfaceTree} />
+        </div>
+      </div>
+      <Snippet code={customPlugin} label="plugins/offline.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card sage">
+        <span class="eyebrow">See everything together</span>
+        <h3>All together: the live todo app</h3>
+        <p>Queries, seeded rows, optimistic edits, serial lanes, <code>Plugins.notices</code> and React hooks running together in your browser.</p>
+        <a class="more" href="/data/together/">Open All together →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>

@@ -1,0 +1,66 @@
+---
+title: Testing
+description: Test the real cache, Effect-clock timing, optimistic rollbacks and React hooks without a server.
+---
+
+Every service exposes three layers:
+
+- `Data.layer`: real operations, real plugins, requires `R`.
+- `Data.layerWith(...fakes)`: keeps plugins and unreplaced operations, swaps selected ones via `Api.fake`.
+- `Data.layerTest(...fakes)`: runs the real cache alone with no backend services (`R = never`) and no plugins (no background polling, storage or focus timers). Any called operation without a fake fails loudly naming itself; pass `Api.real(op)` for derived queries whose sources are faked.
+
+## Unit tests in Effect
+
+Because sweeps and `staleTime` follow Effect's `Clock`, deterministic timing tests work directly
+under `@effect/vitest`'s `TestClock`:
+
+```ts
+import { it } from '@effect/vitest';
+import { Api } from '@pantrykit/data';
+import { Effect } from 'effect';
+import { expect } from 'vitest';
+
+it.effect('a fresh note is read once', () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const layer = Data.layerTest(
+      Api.fake(getNote, (id) => Effect.sync(() => ({ id, text: `Note #${++calls}` })))
+    );
+
+    const program = Effect.gen(function* () {
+      expect(yield* getNote.read(7)).toEqual({ id: 7, text: 'Note #1' });
+      expect(yield* getNote.read(7)).toEqual({ id: 7, text: 'Note #1' });
+      expect(calls).toBe(1);
+    }).pipe(Effect.provide(layer));
+
+    yield* program;
+  })
+);
+```
+
+## Component tests in React
+
+Use `replaceLayer(Data.layerTest(...))` from `bind(Data, runtime)` inside `RegistryProvider`:
+
+```tsx
+render(
+  <RegistryProvider
+    initialValues={[
+      replaceLayer(Data.layerTest(Api.fake(getNote, () => Effect.succeed({ id: 7, text: 'Buy oat milk' })))),
+    ]}
+  >
+    <NoteView id={7} />
+  </RegistryProvider>
+);
+```
+
+## Catch declaration drift
+
+Run `Api.drift(Data, modules)` in CI to verify every label matches its exported identifier and no
+query duplicates an existing contract endpoint:
+
+```ts
+it('declarations have not drifted', () => {
+  expect(Api.drift(Data, [notes])).toEqual([]);
+});
+```

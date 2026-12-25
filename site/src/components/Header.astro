@@ -1,0 +1,25 @@
+---
+interface Props { section: 'kit' | 'data' | 'brand' }
+const { section } = Astro.props;
+const links = [
+  { href: '/data/', label: 'Data', current: section === 'data' },
+  { href: '/#forms', label: 'Forms', soon: true },
+  { href: '/data/docs/', label: 'Docs' },
+];
+---
+<header class="site-header">
+  <div class="wrap bar">
+    <a class="brand" href="/">
+      <img src="/brand/pantrykit-mark.svg" alt="" width="30" height="30" />
+      <span>pantry<b>kit</b></span>
+    </a>
+    <nav aria-label="Main">
+      {links.map((l) => (
+        <a href={l.href} aria-current={l.current ? 'page' : undefined}>
+          {l.label}{l.soon && <small>soon</small>}
+        </a>
+      ))}
+      <a class="gh" href="https://github.com/n0vit/pantrykit">GitHub</a>
+    </nav>
+  </div>
+</header>

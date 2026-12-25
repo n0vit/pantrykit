@@ -1,0 +1,84 @@
+---
+/** The section switcher every Pantry Data page shows under the header. */
+export type DataSection = 'overview' | 'api' | 'runs' | 'plugins' | 'together';
+
+interface Props {
+  readonly current: DataSection;
+}
+const { current } = Astro.props;
+
+const sections: ReadonlyArray<readonly [DataSection, string, string]> = [
+  ['overview', 'Overview', '/data/'],
+  ['api', 'API', '/data/api/'],
+  ['runs', 'Runs', '/data/runs/'],
+  ['plugins', 'Plugins', '/data/plugins/'],
+  ['together', 'All together', '/data/together/'],
+];
+---
+<nav class="data-nav" aria-label="Pantry Data sections">
+  <div class="wrap">
+    <ul>
+      {sections.map(([id, label, href]) => (
+        <li>
+          <a href={href} aria-current={id === current ? 'page' : undefined} class={id === 'together' ? 'together' : undefined}>
+            {label}
+          </a>
+        </li>
+      ))}
+    </ul>
+  </div>
+</nav>
+
+<script>
+  // On a narrow screen the switcher scrolls; start it at the current section.
+  const current = document.querySelector<HTMLElement>('.data-nav a[aria-current="page"]');
+  const list = current?.closest('ul');
+  if (current && list && list.scrollWidth > list.clientWidth) {
+    list.scrollLeft = current.offsetLeft - (list.clientWidth - current.offsetWidth) / 2;
+  }
+</script>
+
+<style>
+  .data-nav {
+    position: sticky;
+    top: 64px;
+    z-index: 9;
+    background: color-mix(in srgb, var(--pk-bg) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--pk-line);
+  }
+  ul {
+    position: relative;
+    display: flex;
+    gap: 4px;
+    margin: 0;
+    padding: 8px 0;
+    list-style: none;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 14px;
+    border-radius: 99px;
+    white-space: nowrap;
+    text-decoration: none;
+    font-size: var(--pk-step--1);
+    font-weight: 600;
+    color: var(--pk-text-muted);
+  }
+  a:hover {
+    color: var(--pk-text);
+    background: var(--pk-surface-sage);
+  }
+  a[aria-current='page'] {
+    background: var(--pk-accent);
+    color: var(--pk-accent-text);
+  }
+  a.together:not([aria-current='page']) {
+    box-shadow: inset 0 0 0 1.5px var(--pk-apricot);
+    color: var(--pk-text);
+  }
+</style>

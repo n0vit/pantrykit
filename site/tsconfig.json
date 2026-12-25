@@ -1,0 +1,15 @@
+{
+  "extends": "astro/tsconfigs/strict",
+  "include": [".astro/types.d.ts", "**/*"],
+  "exclude": ["dist"],
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "react",
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@pantrykit/data": ["../packages/data/src/index.ts"],
+      "@pantrykit/data/plugins": ["../packages/data/src/plugins/index.ts"],
+      "@pantrykit/data/react": ["../packages/data/src/react.ts"]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+---
+import { Code } from 'astro:components';
+interface Props { code: string; lang?: 'ts' | 'tsx' | 'bash'; label?: string }
+const { code, lang = 'ts', label } = Astro.props;
+---
+<figure class="snippet">
+  {label && <figcaption>{label}</figcaption>}
+  <Code code={code.trim()} lang={lang} theme="github-dark-dimmed" />
+</figure>

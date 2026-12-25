@@ -1,0 +1,132 @@
+---
+title: Declaring operations
+description: The six operation kinds, typed contracts, derived queries, pull streams, optimistic edits and drift checks.
+---
+
+## Six operations
+
+| Word | Function | Extra requirements |
+| --- | --- | --- |
+| `Data.query` | `fetch: (key) => Effect` | nothing |
+| `Data.seeded` | none: `seeds`, `set` and `update` fill it | nothing |
+| `Data.live` | `open: (key) => Stream` | nothing |
+| `Data.pull` | `open: (key) => Stream` | nothing |
+| `Data.mutation` | `run: (input) => Effect` | `invalidates` |
+| `Data.mutationStream` | `run: (input) => Stream` | `invalidates` |
+
+`Data.live` is intentionally not named `queryStream`: unlike `Data.mutationStream` (which shares
+`mutation`'s full write contract), a live subscription has no `.read()`, no `staleTime`, no tags and
+never appears in `invalidates`. It pushes every event while watched (even equal consecutive values)
+and reconnects via `.reopen()`.
+
+## Pull streams (`Data.pull` and `usePull`)
+
+For forward infinite feeds or streaming RPCs pulled chunk by chunk, declare `Data.pull` with
+`open: (key) => Stream<A, E, R>` (for example via `Stream.paginate`). Unlike `Data.live`, a pull
+entry accumulates chunks into `{ items, done }` inside the cache with full support for `staleTime`,
+`gcTime`, `tags`, per-chunk `seeds`, optimistic edits, `Plugins.retry` (without retrying end-of-stream
+`Cause.Done`), and automatic `Scope` cleanup on invalidation, GC, or shutdown:
+
+```ts
+export const dishFeed = Data.pull('dishFeed', {
+  open: (search: string) =>
+    Stream.paginate(0, (page) =>
+      http.dishes.list({ query: { search, page } }).pipe(
+        Effect.map(({ rows, total }) => [
+          rows,
+          (page + 1) * PAGE_SIZE < total ? Option.some(page + 1) : Option.none(),
+        ] as const),
+      ),
+    ),
+  tags: () => [DishList],
+  seeds: (rows) => rows.map((row) => dishRow.entry(row.id, row)),
+});
+```
+
+In React, `const { items, done, pulling, pull, refresh } = usePull(dishFeed, search, { keepPrevious: true })`
+subscribes to the cached feed and appends the next chunk on demand. Revalidation re-opens the stream and re-pulls the loaded chunk count, so keep `staleTime` generous and tags narrow for long feeds.
+
+## Seeded rows
+
+When a list query or mutation already receives full records and there is no standalone detail
+endpoint, declare a `Data.seeded` entry. Populate it with `seeds` so row reads resolve straight
+from cache with no extra request (and fail with `Api.NotCached` when missing; invalidating a
+seeded row removes it):
+
+```ts
+export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {
+  tags: (id) => [Todo.at(id)],
+});
+
+export const listTodos = Data.query('listTodos', {
+  fetch: http.todos.list,
+  tags: () => [TodoList],
+  seeds: (rows) => rows.map((t) => todoRow.entry(t.id, t)),
+});
+```
+
+## Contracts from HttpApi and RpcGroup
+
+```ts
+export const http = Api.http(PantryHttp);
+export const rpc = Api.rpc(PantryRpc);
+
+export const listDishes = Data.query('listDishes', {
+  fetch: http.dishes.list,
+  tags: () => [DishList],
+});
+
+export const dishEvents = Data.live('dishEvents', {
+  open: () => rpc.KitchenEvents(undefined),
+});
+```
+
+Contract helpers cache client instances per transport/protocol in `ClientCache`, so every operation in
+a service shares one built client.
+
+## Derived queries and stacked optimistic edits
+
+When a query's `fetch` calls `.read()` on other queries, the engine records the versions (`epoch`) it
+read. Whenever a source invalidates or receives an optimistic edit, the derived query recomputes and
+carries the same staleness lifetime — with no tags needed on the derived query.
+
+Write `optimistic` edits as transformations over what is currently cached (`edit` / `editAll`) rather
+than snapshots captured in a closure, so overlapping writes fold cleanly and failures roll back
+only the failed write's own edit:
+
+```ts
+export const addServings = Data.mutation('addServings', {
+  run: ({ id, by }: { id: string; by: number }) => http.dishes.addServings({ params: { id }, payload: { by } }),
+  optimistic: ({ id, by }) => [getDish.edit(id, (dish) => ({ ...dish, servings: Math.max(1, dish.servings + by) }))],
+  invalidates: ({ id }) => [getDish.at(id), DishList],
+});
+```
+
+## Serial lanes (queues)
+
+Every mutation call creates its own `Run`. By default calls run concurrently, or you can route them through a strict FIFO lane with `serial`:
+
+- **Value key (`string | number | tuple`)**: creates a private queue scoped to that single mutation (for example `serial: () => 'import'` or `(t) => t.id`).
+- **Tag key (`Todo.at(id)` or bare `Api.tag`)**: creates a shared queue across every mutation returning that tag, so `saveTodo` and `toggleTodo` for todo #7 serialize while todo #9 runs in parallel.
+
+Queued runs apply their optimistic edits immediately, wait until the preceding write finishes settling `seeds` and `invalidates`, automatically bypass deadlock on nested writes inside the same fiber, and roll back only the failed write's own edit if an attempt fails. Default and per-call `meta` on mutations is consumed by [Plugins](/data/docs/plugins/#run-metadata).
+
+## In-flight deduplication (`dedupe`)
+
+When a mutation or streaming mutation is idempotent or singleton-like (such as starting a background import), pass `dedupe` to join an unsettled in-flight `Run` instead of queueing another copy:
+
+- **`dedupe: true`**: compares inputs structurally using Effect's `Equal`/`Hash` rules (supporting primitives, objects, arrays, and tuples).
+- **`dedupe: (input) => key`**: derives a custom key such as `() => 'import'` or `(item) => item.id`.
+- **Composes with `serial`**: joining an unsettled `Queued` or `Running` flight returns that same `Run` without duplicating optimistic edits or inserting a second queue entry.
+- **Ref-counted cancellation**: when multiple Effect `op(input)` calls or streams join the same flight, interrupting one caller leaves the run alive for the remaining callers; `.start()` detaches it for the service lifetime.
+- **Late `mutationStream` joiners**: a consumer joining an in-flight stream receives only elements emitted after it joins, while `run.join` still resolves with `Option<lastItem>`. Use plain data or Effect `Equal` keys (avoid `URLSearchParams` or classes with `#private` fields).
+
+Once a run settles (`Success`, `Failure`, or `Interrupted`), the slot clears immediately so the next call starts fresh.
+
+## Keeping declarations honest
+
+In your test suite, assert `Api.drift(Data, modules)` returns `[]`. It catches:
+
+- A label string that does not match the exported variable name.
+- An operation nobody exported, or belonging to another service.
+- Two queries given the same bare contract function directly.

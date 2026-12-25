@@ -1,0 +1,581 @@
+---
+import DataNav from '../../components/DataNav.astro';
+import ApiTree, { type Group } from '../../components/explain/ApiTree.astro';
+import Snippet from '../../components/Snippet.astro';
+import Marketing from '../../layouts/Marketing.astro';
+import { apiContracts, apiEffect, apiReact, apiSeeded, apiTodos } from '../../samples/sections.ts';
+
+const declarations: ReadonlyArray<Group> = [
+  {
+    label: 'The service & tags',
+    items: [
+      {
+        name: 'Api.service',
+        sig: "class Data extends Api.service<Data, R>()('Name', {\n  staleTime, gcTime, meta?, plugins?\n}) {}",
+        text: 'Creates the typed service owning one cache, run journal and service policy. Any Effect requirement in R (such as your API client or PersistStore) flows into Data.layer.',
+        link: { label: 'How plugins read meta →', href: '/data/plugins/#run-meta' },
+        example: `export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  // Default run metadata; narrowed or overridden per call
+  meta: { toast: null as { readonly doing: string; readonly done: string } | null },
+  plugins: [Plugins.focusRefetch()],
+}) {}`,
+      },
+      {
+        name: 'Api.tag',
+        sig: 'Api.tag<K>(label): Tag<K>\nApi.tag(label): EntryTag',
+        text: 'Names a shared fact across queries so writes invalidate by domain rather than listing every endpoint. Typed keys accept branded Schema IDs via .at(id); bare tags match all keys.',
+        example: `export const Todo = Api.tag<TodoId>('Todo') // keyed by branded TodoId
+export const TodoList = Api.tag('TodoList') // unkeyed tag
+
+// Tag entries in a query, then invalidate one row or every row:
+tags: (id) => [Todo.at(id)]
+invalidates: (t) => [Todo.at(t.id), TodoList]
+// Bare keyed tag matches every Todo.at(*) entry:
+yield* Data.invalidate([Todo])`,
+      },
+      {
+        name: 'staleTime / gcTime',
+        sig: 'staleTime: Duration.Input  // how long an answer stays fresh\ngcTime: Duration.Input     // idle time before sweeping unused entries',
+        text: 'Service-wide defaults running strictly on Effect’s clock (controllable in tests with TestClock). Individual queries or live streams can override them per operation.',
+        example: `export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+}) {}
+
+export const inboxCount = Data.query('inboxCount', {
+  fetch: () => TodosClient.use((c) => c.unreadCount),
+  // Override for fast-changing data:
+  staleTime: '5 seconds',
+  gcTime: '30 seconds',
+})`,
+      },
+    ],
+  },
+  {
+    label: 'Six operations',
+    items: [
+      {
+        name: 'Data.query',
+        sig: 'Data.query(label, {\n  fetch: (key) => Effect,\n  refetch?, tags?, seeds?, staleTime?, gcTime?, use?\n})',
+        text: 'Cached pull read. Queries whose fetch calls .read() on other queries track those dependencies automatically, propagating staleness and optimistic edits without extra tags.',
+        example: `export const listTodos = Data.query('listTodos', {
+  fetch: http.todos.list,
+  tags: () => [TodoList],
+})
+
+// Derived query: calls listTodos.read() and updates whenever it changes
+export const openCount = Data.query('openCount', {
+  fetch: () => Effect.map(listTodos.read(), (rows) => rows.filter((r) => !r.done).length),
+})
+
+// Optional delta fetch when a previous value already exists:
+// refetch: (prev, key) => TodosClient.use((c) => c.since(key, prev.cursor))`,
+      },
+      {
+        name: 'Data.seeded',
+        sig: 'Data.seeded<K, V>(label, { tags?, use? }): Query<Self, K, V, NotCached>',
+        text: 'A row with no endpoint of its own: populated via seeds, set or update. Reading an absent row fails with Api.NotCached, and invalidating removes the entry instead of refetching.',
+        example: `export const todoRow = Data.seeded<TodoId, TodoRow>('todoRow', {
+  tags: (id) => [Todo.at(id)],
+})
+
+export const listTodos = Data.query('listTodos', {
+  fetch: http.todos.list,
+  tags: () => [TodoList],
+  seeds: (rows) => rows.map((t) => todoRow.entry(t.id, t)),
+})
+
+const todo = yield* todoRow.read(id).pipe(
+  Effect.catchTag('NotCached', () => Effect.succeed(fallback)),
+)`,
+      },
+      {
+        name: 'Data.live',
+        sig: 'Data.live(label, { open: (key) => Stream, gcTime?, use? }): Live<Self, K, V, E>',
+        text: 'Push subscription (SSE, streaming RPC, WebSocket), open only while watched and closed when the last listener leaves. Not a queryStream: no .read(), no staleTime, never invalidated, and emits equal consecutive events.',
+        example: `export const todoEvents = Data.live('todoEvents', {
+  open: () => rpc.TodoEvents(undefined),
+  gcTime: '10 seconds',
+})
+
+// Reconnect manually without clearing existing listeners:
+yield* todoEvents.reopen()`,
+      },
+      {
+        name: 'Data.pull',
+        sig: 'Data.pull(label, {\n  open: (key) => Stream<A, E>,\n  tags?, seeds?, staleTime?, gcTime?, use?\n}): Pull<Self, K, A, E>',
+        text: 'Pull-driven accumulating stream (built on Stream.toPull) stored in cache as { items, done }. Supports read/pull/refresh, tags, per-chunk seeds, optimistic edits, retry (re-opens and replays on chunk failure without retrying Cause.Done), and automatic Scope cleanup on invalidation, GC, or shutdown. Revalidation re-pulls the loaded chunk count.',
+        example: `export const dishFeed = Data.pull('dishFeed', {
+  open: (search: string) =>
+    Stream.paginate(0, (page) =>
+      http.dishes.list({ query: { search, page } }).pipe(
+        Effect.map(({ rows, total }) => [
+          rows,
+          (page + 1) * PAGE_SIZE < total ? Option.some(page + 1) : Option.none(),
+        ] as const),
+      ),
+    ),
+  tags: () => [DishList],
+  seeds: (rows) => rows.map((row) => dishRow.entry(row.id, row)),
+})
+
+// Load chunk 1, then append chunk 2 on demand:
+const first = yield* dishFeed.read('')
+const second = yield* dishFeed.pull('')`,
+      },
+      {
+        name: 'Data.mutation',
+        sig: 'Data.mutation(label, {\n  run, invalidates, optimistic?, seeds?, serial?, dedupe?, awaitRefetch?, meta?, use?\n})',
+        text: 'A write returning an Effect. invalidates is required on every write (return [] when nothing changed) and receives both input and Option<answer> so failures can still invalidate. Set dedupe: true or (input) => key to share an unsettled in-flight run across repeated calls with ref-counted cancellation.',
+        link: { label: 'How plugins read meta →', href: '/data/plugins/#run-meta' },
+        example: `export const saveTodo = Data.mutation('saveTodo', {
+  run: (t: TodoRow) => http.todos.save({ params: { id: t.id }, payload: t }),
+  serial: (t) => Todo.at(t.id),
+  optimistic: (t) => [getTodo.edit(t.id, () => t)],
+  invalidates: (t) => [Todo.at(t.id), TodoList],
+  // Return [] explicitly if a mutation changes no cached reads:
+  // invalidates: () => []
+})`,
+      },
+      {
+        name: 'Data.mutationStream',
+        sig: 'Data.mutationStream(label, { run: (input) => Stream<P, E>, invalidates, dedupe?, ... })',
+        text: 'A write whose run returns a Stream of progress items; carries the full mutation surface (serial, dedupe, optimistic, seeds, invalidates). Calling .start(input) tracks progress in run.state and resolves run.join with Option<lastItem>. Late dedupe joiners receive only subsequent elements.',
+        example: `export const importTodos = Data.mutationStream('importTodos', {
+  run: (file: File) => rpc.Import(file),
+  dedupe: () => 'import', // overlapping triggers share one active stream
+  invalidates: () => [TodoList],
+})
+
+const run = yield* importTodos.start(file)
+// run.state.current(): { _tag: 'Running', progress: Option.some(42) }
+const lastProgress = yield* run.join // Option<number>`,
+      },
+    ],
+  },
+  {
+    label: 'Contracts & checks',
+    items: [
+      {
+        name: 'Api.http / Api.rpc',
+        sig: 'Api.http(HttpApi)\nApi.rpc(RpcGroup)',
+        text: 'Exposes HttpApi endpoints and RpcGroup procedures as plain typed functions usable straight in fetch, open or run. Client instances are built once per transport/protocol in ClientCache.',
+        example: `export const http = Api.http(TodosHttp)
+export const rpc = Api.rpc(TodosRpc)
+
+export const listTodos = Data.query('listTodos', { fetch: http.todos.list })
+export const todoEvents = Data.live('todoEvents', { open: () => rpc.TodoEvents(undefined) })`,
+      },
+      {
+        name: 'Api.drift',
+        sig: 'Api.drift(Data, modules): ReadonlyArray<DriftIssue>',
+        text: 'Test helper verifying declarations match module exports: label strings match variable names, every op belongs to Data, nothing is unexported, and no two queries reuse the same contract endpoint.',
+        example: `import * as todos from '../app/data/todos.ts'
+import * as kitchen from '../app/data/kitchen.ts'
+
+expect(Api.drift(Data, [todos, kitchen])).toEqual([])`,
+      },
+    ],
+  },
+  {
+    label: 'Layers',
+    items: [
+      {
+        name: '.layer / .layerWith',
+        sig: 'Data.layer: Layer<Data, never, R>\nData.layerWith(...fakes: Fake<Data>[]): Layer<Data, never, R>',
+        text: 'Data.layer runs real handlers, backend clients and plugins. Data.layerWith swaps individual operations via Api.fake while keeping all other handlers and plugins live.',
+        example: `const LiveLayer = Data.layer.pipe(Layer.provide(AppLive))
+
+// Override only one query against a real environment:
+const StubbedLayer = Data.layerWith(
+  Api.fake(getTodo, (id) => Effect.succeed({ id, title: 'Preview', done: false })),
+).pipe(Layer.provide(AppLive))`,
+      },
+      {
+        name: '.layerTest',
+        sig: 'Data.layerTest(...fakes: Fake<Data>[]): Layer<Data>',
+        text: 'Builds the real cache engine without backend services or plugins (no background timers or storage). Use Api.fake for mocked sources/writes and Api.real for derived queries; calling an unfaked op fails naming itself.',
+        example: `const TestLayer = Data.layerTest(
+  Api.fake(listTodos, () => Effect.succeed(sampleTodos)),
+  Api.real(openCount), // keeps real derived query logic
+  Api.fake(saveTodo, (t) => Effect.succeed(t)),
+)`,
+      },
+    ],
+  },
+];
+
+const handle: ReadonlyArray<Group> = [
+  {
+    label: 'Read & watch',
+    items: [
+      {
+        name: 'read / refresh',
+        sig: 'op.read(key): Effect<V, E, S>\nop.refresh(key): Effect<V, E, S>',
+        text: 'read returns a fresh cached value immediately, or fetches once and deduplicates concurrent callers. refresh bypasses staleTime, supersedes any in-flight request, and asks the server again.',
+        example: `const todo = yield* getTodo.read(todoId)    // fetches on miss or when stale
+const again = yield* getTodo.read(todoId)   // fresh: instant cache hit
+const latest = yield* getTodo.refresh(todoId) // always asks the server`,
+      },
+      {
+        name: 'peek',
+        sig: 'op.peek(key): Effect<Option<V>, never, S>',
+        text: 'Reads whatever the cache currently shows for a key (including active optimistic overlays) without starting a request or resetting timers. Returns Option.none() if nothing is stored yet.',
+        example: `const cached = yield* getTodo.peek(todoId)
+if (Option.isSome(cached)) {
+  yield* saveTodo({ ...cached.value, done: true })
+}`,
+      },
+      {
+        name: 'watch / watchFrom',
+        sig: 'op.watch(key): Stream<AsyncResult<V, E>, never, S>\nop.watchFrom(keys, { keepPrevious? }?): Stream<AsyncResult<V, E>, never, S | R>',
+        text: 'Subscribes to every entry transition (initial load, optimistic edits, invalidation refetches, errors). watchFrom tracks a Stream of keys: Option.none() emits Initial without fetching, and keepPrevious keeps prior data while loading the next key.',
+        example: `// Fixed key: stays subscribed until the stream ends
+yield* getTodo.watch(todoId).pipe(
+  Stream.runForEach((res) => Effect.log(AsyncResult.isSuccess(res) ? res.value.title : 'loading')),
+)
+
+// Changing key stream: Option.none() pauses, keepPrevious avoids loading flicker
+const detailStream = getTodo.watchFrom(selectedTodoIdStream, { keepPrevious: true })`,
+      },
+    ],
+  },
+  {
+    label: 'Cache & invalidation',
+    items: [
+      {
+        name: 'set / update',
+        sig: 'op.set(key, value): Effect<void, never, S>\nop.update(key, (prev) => next): Effect<void, never, S>',
+        text: 'Writes a known confirmed value straight into the cache (for example from a WebSocket push); update transforms the entry only if present. If an optimistic write touches that entry meanwhile, the engine schedules a refetch once it ends.',
+        example: `// Push message arrives with a full TodoRow:
+yield* getTodo.set(event.todo.id, event.todo)
+
+// Patch an existing cached entry without refetching:
+yield* getTodo.update(event.id, (prev) => ({ ...prev, done: true }))`,
+      },
+      {
+        name: 'entry / edit / editAll',
+        sig: 'op.entry(key, value): Seed<S>\nop.edit(key, (prev) => next): OptimisticEdit<S>\nop.editAll((prev) => next): OptimisticEdit<S>',
+        text: 'Typed constructors used inside declarations. entry writes a fresh value during seeds; edit patches one key optimistically while editAll transforms every currently loaded key (such as all list filter pages) and rolls back cleanly on failure.',
+        example: `export const saveTodo = Data.mutation('saveTodo', {
+  run: (t: TodoRow) => http.todos.save({ params: { id: t.id }, payload: t }),
+  optimistic: (t) => [
+    getTodo.edit(t.id, () => t),
+    listTodos.editAll((rows) => rows.map((r) => (r.id === t.id ? t : r))),
+  ],
+  seeds: (saved) => [getTodo.entry(saved.id, saved)],
+  invalidates: (t) => [Todo.at(t.id), TodoList],
+})`,
+      },
+      {
+        name: 'at / where / Data.invalidate',
+        sig: 'op.at(key) / tag.at(key)  // one entry or keyed tag\nop.where(pred)            // loaded keys matching predicate\nop / tag                  // every loaded key\nData.invalidate(targets, { awaitRefetch? }?): Effect<void, never, S>',
+        text: 'Builds typed invalidation targets for mutation invalidates or external events via Data.invalidate. Watched entries refetch immediately, unwatched ones mark stale until next read, and awaitRefetch: true waits for active refetches to finish.',
+        example: `// 1) Inside a mutation (targeted row, tag, or predicate over query keys):
+invalidates: (t) => [
+  Todo.at(t.id),
+  listTodos.where((q) => q.projectId === t.projectId),
+  getTodo.at(t.id),
+]
+
+// 2) Manual invalidation (e.g. WebSocket news):
+yield* Data.invalidate([Todo.at(event.id), TodoList])
+
+// 3) Wait until active watched refetches settle:
+yield* Data.invalidate([TodoList], { awaitRefetch: true })`,
+      },
+    ],
+  },
+  {
+    label: 'Mutations',
+    items: [
+      {
+        name: 'call / start / active',
+        sig: 'saveTodo(input): Effect<A, E, S>\nsaveTodo.start(input, meta?): Effect<Run<I, A, E, P, Meta>, never, S>\nsaveTodo.active: Effect<Subscribable<ReadonlyArray<Run>>, never, S>',
+        text: 'Calling saveTodo(input) runs inside the caller’s fiber and cancels with it; saveTodo.start(input, meta?) detaches onto the service so the write survives unmount and returns a Run handle. saveTodo.active observes every queued or running call of this mutation.',
+        link: { label: 'How plugins read meta →', href: '/data/plugins/#run-meta' },
+        example: `// Runs in the caller's fiber (interrupts if caller cancels):
+const saved = yield* saveTodo(nextTodo)
+
+// Detached run: survives unmount, exposes state/cancel/retry/join:
+const run = yield* saveTodo.start(nextTodo, { toast: { doing: 'Saving…', done: 'Saved' } })
+const confirmed = yield* run.join
+
+// Inspect currently queued/running calls for this mutation:
+const running = (yield* saveTodo.active).current()`,
+      },
+    ],
+  },
+];
+
+const hooks: ReadonlyArray<Group> = [
+  {
+    label: 'Queries & mutations',
+    items: [
+      {
+        name: 'useQuery',
+        sig: 'useQuery(op, key?, { keepPrevious? }?): AsyncResult<V, E | RE>\n// Pass Option.none() (or Option.fromUndefinedOr(id)) to pause',
+        text: 'Subscribes a component to any query, seeded row or live stream and stays up to date across optimistic edits and invalidations. Pass Option.none() to skip fetching while an ID is missing, and keepPrevious: true to keep prior data visible (with waiting: true) during key changes.',
+        example: `function TodoDetail({ id }: { id?: TodoId }) {
+  const result = useQuery(getTodo, Option.fromUndefinedOr(id), { keepPrevious: true })
+
+  return AsyncResult.match(result, {
+    onInitial: () => <p>Pick a todo</p>,
+    onFailure: () => <p>Could not load</p>,
+    onSuccess: ({ value: todo, waiting }) => (
+      <div style={{ opacity: waiting ? 0.6 : 1 }}>{todo.title}</div>
+    ),
+  })
+}`,
+      },
+      {
+        name: 'usePull',
+        sig: 'usePull(op, key?, { keepPrevious? }?): {\n  result: AsyncResult<PullData<A>, E | RE>\n  items: ReadonlyArray<A>; done: boolean; pulling: boolean\n  pull: () => Promise<Exit<PullData<A>, E | RE>>\n  refresh: () => Promise<Exit<PullData<A>, E | RE>>\n}',
+        text: 'Subscribes a component to a Data.pull feed and exposes accumulated items, done, pulling, pull, and refresh. Pass Option.none() to pause fetching and keepPrevious: true to avoid flicker when switching filter keys.',
+        example: `function DishFeed({ search }: { search: string }) {
+  const feed = usePull(dishFeed, search, { keepPrevious: true })
+
+  return (
+    <>
+      <ul>{feed.items.map((d) => <li key={d.id}>{d.name}</li>)}</ul>
+      <button disabled={feed.done || feed.pulling} onClick={() => void feed.pull()}>
+        {feed.done ? 'All loaded' : feed.pulling ? 'Loading…' : 'Load more'}
+      </button>
+    </>
+  )
+}`,
+      },
+      {
+        name: 'useMutation',
+        sig: 'useMutation(op, { cancelOnUnmount?, showsRun? }?): {\n  start: (input, meta?) => Promise<Exit<A, E | RE>>\n  run?: Run; state: RunResult<A, E | RE, P>; pending: boolean\n}',
+        text: 'Starts runs that outlive component unmount by default (set cancelOnUnmount: true for dialogs/searches); start never rejects and resolves with Effect Exit. state starts at Idle and tracks Queued | Running | Success | Failure | Interrupted; showsRun: true tells Plugins.notices that UI renders status inline and promotes it to a toast on unmount.',
+        link: { label: 'How Plugins.notices reads meta →', href: '/data/plugins/#run-meta' },
+        example: `function SaveButton({ todo }: { todo: TodoRow }) {
+  const save = useMutation(saveTodo, { showsRun: true })
+  const run = useEffectRunner()
+
+  const onSave = async () => {
+    const exit = await save.start(todo, { toast: { doing: 'Saving…', done: 'Saved' } })
+    if (Exit.isSuccess(exit)) closeDrawer()
+  }
+
+  return (
+    <>
+      <button disabled={save.pending} onClick={onSave}>
+        {save.pending ? 'Saving…' : 'Save'}
+      </button>
+      {RunResult.isFailure(save.state) && (
+        <button onClick={() => save.run && void run(save.run.retry)}>Retry</button>
+      )}
+    </>
+  )
+}`,
+      },
+    ],
+  },
+  {
+    label: 'Effect Atoms',
+    items: [
+      {
+        name: 'atomOf / atomFrom',
+        sig: 'atomOf(op, key?): Atom<AsyncResult<V, E | RE>>\natomFrom(op, keyAtom, { keepPrevious? }?): Atom<AsyncResult<V, E | RE>>',
+        text: 'Creates stable Effect Atoms backed by the shared cache so you can compose derived atoms or read with useAtomValue. Use atomOf for a fixed key, and declare atomFrom once at module scope to follow a changing keyAtom reactively.',
+        example: `const search = Atom.make('')
+const page = Atom.make(0)
+
+// Follow a composite key atom; keeps prior page visible while loading the next:
+export const todosPage = atomFrom(
+  listTodos,
+  Atom.make((get) => ({ search: get(search), page: get(page) })),
+  { keepPrevious: true },
+)
+
+// Compose derived atoms directly over a cached entry:
+export const openCountAtom = Atom.make((get) =>
+  AsyncResult.map(get(atomOf(listTodos)), (rows) => rows.filter((r) => !r.done).length),
+)`,
+      },
+    ],
+  },
+  {
+    label: 'Runs, effects & tests',
+    items: [
+      {
+        name: 'useRuns / useActive',
+        sig: 'useRuns(): ReadonlyArray<Run>\nuseActive(mutation): ReadonlyArray<Run<I, A, E, P, Meta>>',
+        text: 'Reads live queued and running mutations in React — useRuns across the entire service, and useActive scoped to one mutation — regardless of whether they were started from Effect code or another component.',
+        example: `function ActivityBadge() {
+  const runs = useRuns()
+  const imports = useActive(importTodos)
+
+  if (runs.length === 0) return <span>All saved</span>
+  return (
+    <span>
+      Saving {runs.length}{imports.length > 0 && \` (\${imports.length} importing)\`}
+    </span>
+  )
+}`,
+      },
+      {
+        name: 'useEffectRunner / useSubscribable',
+        sig: 'useEffectRunner(): <A, E>(eff: Effect<A, E, R | Self>) => Promise<Exit<A, E | RE>>\nuseSubscribable<A>(eff: Effect<Subscribable<A>, never, R | Self>, initial: A): A',
+        text: 'useEffectRunner executes any Effect against the shared runtime from DOM event handlers without throwing. useSubscribable bridges any service or plugin Subscribable (such as Plugins.notices) into React state, returning initial until the runtime is built.',
+        example: `function Controls() {
+  const run = useEffectRunner()
+  const notices = useSubscribable(noticesList, [])
+
+  return (
+    <>
+      <button onClick={() => void run(Data.invalidate([TodoList]))}>Refresh</button>
+      <button onClick={() => void run(todoEvents.reopen())}>Reconnect</button>
+      <span>{notices.length} notices</span>
+    </>
+  )
+}`,
+      },
+      {
+        name: 'replaceLayer',
+        sig: 'replaceLayer(layer): Atom.InitialValue',
+        text: 'Builds an Atom initial value that swaps the runtime’s service layer inside <RegistryProvider>. Each test or Storybook story gets an isolated cache and clean fakes without mutating module globals.',
+        example: `render(
+  <RegistryProvider
+    initialValues={[
+      replaceLayer(
+        Data.layerTest(Api.fake(getTodo, (id) => Effect.succeed({ id, title: 'Milk', done: false }))),
+      ),
+    ]}
+  >
+    <TodoDetail id={todoId} />
+  </RegistryProvider>,
+)`,
+      },
+    ],
+  },
+];
+---
+<Marketing
+  section="data"
+  title="Pantry Data — API: service, operations, tags and contracts"
+  description="Declare queries, seeded rows, live subscriptions and mutations as plain values on a typed Effect service."
+>
+  <DataNav current="api" />
+
+  <section class="hero">
+    <div class="wrap">
+      <span class="eyebrow">Step 1 of 3 · API</span>
+      <h1>Declare each operation <em>once</em>.</h1>
+      <p class="lede">
+        Every operation is an exported constant created by one of six words on your service.
+        No group builders, no string keys, and no second atom tree to maintain.
+      </p>
+      <p class="lede" style="font-size:var(--pk-step-0)">The next pages build on this exact service: <a href="/data/runs/">Runs</a> tracks its mutations, and <a href="/data/plugins/">Plugins</a> layers behaviors around it.</p>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap api-file">
+      <Snippet code={apiTodos} label="todos.ts" />
+      <div class="api-points">
+        <article class="card sage">
+          <h3>Typed values, not strings</h3>
+          <p><code>Api.tag&lt;TodoId&gt;('Todo')</code> and <code>listTodos</code> are typed by the service — branded Schema IDs plug straight in, so passing a plain number or another service's tag is a compile error.</p>
+        </article>
+        <article class="card">
+          <h3>Indexed invalidation &amp; derived queries</h3>
+          <p>Queries calling <code>.read()</code> on other queries depend on them automatically — including optimistic edits and staleness.</p>
+        </article>
+        <article class="card peach">
+          <h3>Stacked optimistic overlays</h3>
+          <p>Concurrent edits stack over the last confirmed server value. If one fails, only its own edit rolls back.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Declaring</span>
+        <h2>One shape, six words.</h2>
+        <p>Every declaration takes a label (verified by <code>Api.drift</code>) and one options object.</p>
+      </div>
+      <ApiTree id="declarations" root="class Data extends Api.service<Data, R>()(...)" caption="service.ts" groups={declarations} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Seeded rows</span>
+        <h2>Skip the detail fetch with <code>Data.seeded</code>.</h2>
+        <p>When a list query already returns full rows and there is no separate single-row endpoint, declare a <code>Data.seeded</code> entry. Queries and mutations populate it via <code>seeds</code>; reading a row hits cache with no extra request, and invalidating forgets it.</p>
+      </div>
+      <Snippet code={apiSeeded} label="seeded.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Contracts &amp; streams</span>
+        <h2>HttpApi, RpcGroup, live and streaming writes.</h2>
+        <p>Drop contract endpoints straight into <code>fetch</code>, <code>open</code> or <code>run</code> — schema changes become compile errors at the declaration.</p>
+      </div>
+      <Snippet code={apiContracts} label="contracts.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Two ways in</span>
+        <h2>The same operations in Effect and in React.</h2>
+        <p>Import <code>getTodo</code> and <code>saveTodo</code> in a workflow or a React component alike — both share one cache.</p>
+      </div>
+      <div class="grid two">
+        <Snippet code={apiEffect} label="In Effect" />
+        <Snippet code={apiReact} lang="tsx" label="In React" />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Handles &amp; hooks</span>
+        <h2>Everything an operation and <code>bind</code> expose.</h2>
+      </div>
+      <ApiTree id="handle" root="getTodo / saveTodo" caption="in Effect" groups={handle} />
+      <div style="margin-top:24px">
+        <ApiTree id="hooks" root="bind(Data, runtime)" caption="in React" groups={hooks} />
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <article class="card sage">
+        <span class="eyebrow">Next · step 2 of 3</span>
+        <h3>Runs &amp; notices: writes that outlive the button</h3>
+        <p>See how <code>serial</code> lanes, <code>Data.runs</code> and <code>Plugins.notices</code> turn mutations into tracked runs and toasts.</p>
+        <a class="more" href="/data/runs/">Go to Runs →</a>
+      </article>
+    </div>
+  </section>
+</Marketing>
+
+<style>
+  .hero .lede { max-width: 62ch; }
+  .api-file {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: clamp(20px, 3vw, 32px);
+    align-items: start;
+  }
+  .api-points { display: grid; gap: 16px; }
+  @media (max-width: 960px) {
+    .api-file { grid-template-columns: minmax(0, 1fr); }
+  }
+</style>

@@ -1,0 +1,233 @@
+---
+/**
+ * A method or a builder drawn as a tree: the root, its branches grouped, and one detail panel.
+ * Picking a branch shows its signature, a one-line caption and a short example. Plain buttons and
+ * a small script, so it needs no hydration.
+ */
+import { Code } from 'astro:components';
+
+export interface Branch {
+  readonly name: string;
+  readonly sig: string;
+  readonly text: string;
+  readonly link?: { readonly label: string; readonly href: string };
+  readonly example?: string;
+}
+export interface Group {
+  readonly label: string;
+  readonly items: ReadonlyArray<Branch>;
+}
+interface Props {
+  readonly id: string;
+  readonly root: string;
+  readonly caption?: string;
+  readonly groups: ReadonlyArray<Group>;
+}
+const { id, root, caption, groups } = Astro.props;
+const all = groups.flatMap((g) => g.items);
+---
+<div class="api-tree" data-api-tree>
+  <div class="tree">
+    <div class="root">
+      <code>{root}</code>
+      {caption && <span>{caption}</span>}
+    </div>
+    <ul class="groups">
+      {groups.map((group, g) => (
+        <li class="group">
+          <span class="group-label">{group.label}</span>
+          <ul class="branches">
+            {group.items.map((item, i) => {
+              const n = groups.slice(0, g).reduce((sum, x) => sum + x.items.length, 0) + i;
+              return (
+                <li>
+                  <button
+                    type="button"
+                    aria-pressed={n === 0 ? 'true' : 'false'}
+                    aria-controls={`${id}-${n}`}
+                  >
+                    <code>{item.name}</code>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </li>
+      ))}
+    </ul>
+  </div>
+  <div class="detail" aria-live="polite">
+    {all.map((item, n) => (
+      <div class="panel" id={`${id}-${n}`} hidden={n !== 0}>
+        <p class="sig"><code>{item.sig}</code></p>
+        <p class="text">
+          {item.text}
+          {item.link && <> <a class="branch-link" href={item.link.href}>{item.link.label}</a></>}
+        </p>
+        {item.example && <Code code={item.example.trim()} lang="tsx" theme="github-dark-dimmed" />}
+      </div>
+    ))}
+  </div>
+</div>
+
+<script>
+  for (const tree of document.querySelectorAll<HTMLElement>('[data-api-tree]')) {
+    const buttons = Array.from(tree.querySelectorAll<HTMLButtonElement>('button[aria-controls]'));
+    const pick = (chosen: HTMLButtonElement) => {
+      for (const button of buttons) {
+        const on = button === chosen;
+        button.setAttribute('aria-pressed', String(on));
+        const panel = tree.querySelector<HTMLElement>(`#${button.getAttribute('aria-controls')}`);
+        if (panel) panel.hidden = !on;
+      }
+    };
+    for (const button of buttons) {
+      button.addEventListener('click', () => pick(button));
+      button.addEventListener('keydown', (event) => {
+        const at = buttons.indexOf(button);
+        const step = event.key === 'ArrowDown' || event.key === 'ArrowRight' ? 1 : event.key === 'ArrowUp' || event.key === 'ArrowLeft' ? -1 : 0;
+        if (step === 0) return;
+        event.preventDefault();
+        const next = buttons[(at + step + buttons.length) % buttons.length];
+        if (next) {
+          next.focus();
+          pick(next);
+        }
+      });
+    }
+  }
+</script>
+
+<style>
+  .api-tree {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: 16px;
+    padding: clamp(16px, 3vw, 28px);
+    border-radius: var(--pk-radius-l);
+    background: var(--pk-surface);
+    box-shadow: inset 0 0 0 1px var(--pk-line);
+    align-items: start;
+  }
+  @media (max-width: 760px) {
+    .api-tree {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  .root {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 10px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: var(--pk-forest);
+    color: var(--pk-cream);
+    max-width: 100%;
+  }
+  .root code {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .root span {
+    font-size: 0.78rem;
+    opacity: 0.8;
+  }
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .groups {
+    margin-left: 18px;
+    border-left: 2px solid var(--pk-line);
+    padding-top: 10px;
+  }
+  .group {
+    position: relative;
+    padding: 4px 0 8px 18px;
+  }
+  .group::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 15px;
+    width: 12px;
+    border-top: 2px solid var(--pk-line);
+  }
+  .group-label {
+    display: block;
+    margin-bottom: 6px;
+    font: 600 0.72rem/1.4 var(--pk-font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--pk-text-muted);
+  }
+  .branches {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  button {
+    min-height: 34px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 99px;
+    background: var(--pk-surface-sage);
+    color: var(--pk-text);
+    cursor: pointer;
+  }
+  button code {
+    font-size: 0.8rem;
+  }
+  button:hover {
+    box-shadow: inset 0 0 0 1.5px var(--pk-accent);
+  }
+  button[aria-pressed='true'] {
+    background: var(--pk-apricot);
+    color: #2a1a08;
+  }
+  .detail {
+    min-width: 0;
+    border-radius: var(--pk-radius);
+    background: var(--pk-code-bg);
+    color: var(--pk-code-text);
+    padding: 16px 18px;
+    min-height: 100%;
+  }
+  .sig {
+    margin: 0 0 10px;
+    color: #f0b477;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .sig code {
+    font-size: 0.82rem;
+  }
+  .text {
+    margin: 0 0 12px;
+    color: #d5dfd9;
+    font-size: var(--pk-step--1);
+    line-height: 1.55;
+  }
+  .branch-link {
+    color: #9fe0be;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    white-space: nowrap;
+  }
+  .branch-link:hover {
+    color: #c8f2db;
+  }
+  .detail :global(pre) {
+    margin: 0;
+    padding: 12px;
+    border-radius: 8px;
+    background: rgb(0 0 0 / 0.22) !important;
+    font-size: 0.78rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+</style>

@@ -1,0 +1,91 @@
+---
+title: Quick start
+description: Declare a data service, queries and mutations, then read them from Effect and React.
+---
+
+## Install
+
+```bash
+npm i @pantrykit/data effect
+```
+
+`effect` 4 is a peer dependency. Add `react` and `@effect/atom-react` when using `@pantrykit/data/react`.
+
+> **Stability & AI docs:** In `0.1.x`, every public export is tagged `@stability experimental` (matching Effect's JSDoc stability convention). The published package also includes `AGENTS.md`, `CLAUDE.md`, `LLMS.md`, and type-checked examples under `ai-docs/src/` inside `node_modules/@pantrykit/data`.
+
+## Declare the service and tags
+
+The second type argument of `Api.service` lists every Effect service your operations may use.
+`staleTime` and `gcTime` live here once as defaults for the whole service.
+
+```ts
+import { Api } from '@pantrykit/data';
+
+export const Note = Api.tag<NoteId>('Note'); // branded ID from Schema.brand
+
+export class Data extends Api.service<Data, NotesClient>()('Notes', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+}) {}
+```
+
+## Declare queries and mutations
+
+Every operation is an exported constant with a label and one options object. `invalidates` is
+required on every write so nothing forgets to declare what changed.
+
+```ts
+export const getNote = Data.query('getNote', {
+  fetch: (id: NoteId) => NotesClient.use((c) => c.get(id)),
+  tags: (id) => [Note.at(id)],
+});
+
+export const saveNote = Data.mutation('saveNote', {
+  run: (note: NoteRow) => NotesClient.use((c) => c.save(note)),
+  optimistic: (note) => [getNote.edit(note.id, () => note)],
+  invalidates: (note) => [Note.at(note.id)],
+});
+```
+
+## Use from Effect
+
+Provide `Data.layer` with your backend clients and use the exported operations directly:
+
+```ts
+import { Effect, Layer } from 'effect';
+
+const NotesLive = Data.layer.pipe(Layer.provide(NotesClientLive));
+
+const program = Effect.gen(function* () {
+  const note = yield* getNote.read(noteId); // asks the server
+  yield* getNote.read(noteId); // fresh for a minute: answered from cache
+  yield* saveNote({ ...note, text: 'Buy oat milk' }); // marks Note.at(7) stale
+});
+```
+
+## Bind to React
+
+Call `bind(Data, runtime)` once per app to build typed hooks over the exact same operations:
+
+```tsx
+import { bind } from '@pantrykit/data/react';
+import { Atom, AsyncResult } from 'effect/reactivity';
+
+export const runtime = Atom.runtime(NotesLive);
+export const { useQuery, useMutation } = bind(Data, runtime);
+
+function NoteView({ id }: { id: NoteId }) {
+  const result = useQuery(getNote, id);
+  const save = useMutation(saveNote, { showsRun: true });
+
+  return AsyncResult.match(result, {
+    onInitial: () => <p>Loading…</p>,
+    onFailure: () => <p>Could not load</p>,
+    onSuccess: ({ value: note }) => (
+      <button disabled={save.pending} onClick={() => void save.start({ ...note, text: 'Done' })}>
+        {note.text}
+      </button>
+    ),
+  });
+}
+```
