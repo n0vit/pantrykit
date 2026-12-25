@@ -11,11 +11,11 @@
     "url": "git+https://github.com/n0vit/pantrykit.git"
   },
   "scripts": {
-    "ai-docs": "node scripts/ai-docgen.mjs packages/data/ai-docs/src -o packages/data/LLMS.md && node scripts/ai-docgen.mjs packages/forms/ai-docs/src -o packages/forms/LLMS.md && node scripts/copy-ai-docs.mjs",
-    "ai-docs:check": "node scripts/ai-docgen.mjs packages/data/ai-docs/src -o packages/data/LLMS.md --check && node scripts/ai-docgen.mjs packages/forms/ai-docs/src -o packages/forms/LLMS.md --check && node scripts/copy-ai-docs.mjs --check",
-    "build": "npm -w @pantrykit/data run build && npm -w @pantrykit/forms run build && npm run ai-docs",
+    "ai-docs": "node scripts/ai-docgen.mjs packages/data/ai-docs/src -o packages/data/LLMS.md && node scripts/ai-docgen.mjs packages/forms/ai-docs/src -o packages/forms/LLMS.md && node scripts/ai-docgen.mjs packages/pantrykit/ai-docs/src -o packages/pantrykit/LLMS.md && node scripts/copy-ai-docs.mjs",
+    "ai-docs:check": "node scripts/ai-docgen.mjs packages/data/ai-docs/src -o packages/data/LLMS.md --check && node scripts/ai-docgen.mjs packages/forms/ai-docs/src -o packages/forms/LLMS.md --check && node scripts/ai-docgen.mjs packages/pantrykit/ai-docs/src -o packages/pantrykit/LLMS.md --check && node scripts/copy-ai-docs.mjs --check",
+    "build": "npm -w @pantrykit/data run build && npm -w @pantrykit/forms run build && npm -w pantrykit run build && npm run ai-docs",
     "check:dist": "node scripts/check-dist-types.mjs",
-    "typecheck": "tsc --noEmit && npm -w @pantrykit/data run typecheck && npm -w @pantrykit/forms run typecheck",
+    "typecheck": "tsc --noEmit && npm -w @pantrykit/data run typecheck && npm -w @pantrykit/forms run typecheck && npm -w pantrykit run typecheck",
     "test": "vitest run",
     "doctest": "vitest run --config vitest.docs.ts",
     "example": "vite examples/pantry",
