@@ -332,6 +332,7 @@ import { bind } from '@pantrykit/data/react';
 import { Form } from '@pantrykit/forms';
 import { Persist } from '@pantrykit/forms/persist';
 import { useTextField } from '@pantrykit/forms/react';
+import { FormTest } from '@pantrykit/forms/testing';
 
 class S extends Api.service()('Smoke', {
   staleTime: '1 minute',
@@ -350,6 +351,7 @@ assert.equal(typeof RunResult.match, 'function');
 assert.equal(typeof Form.make, 'function');
 assert.equal(typeof Persist.field, 'function');
 assert.equal(typeof useTextField, 'function');
+assert.equal(typeof FormTest.make, 'function');
 
 const out = await Effect.runPromise(
   Effect.gen(function* () {
