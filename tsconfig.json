@@ -24,9 +24,22 @@
     "paths": {
       "@pantrykit/data": ["./packages/data/src/index.ts"],
       "@pantrykit/data/plugins": ["./packages/data/src/plugins/index.ts"],
-      "@pantrykit/data/react": ["./packages/data/src/react.ts"]
+      "@pantrykit/data/react": ["./packages/data/src/react.ts"],
+      "@pantrykit/forms": ["./packages/forms/src/index.ts"],
+      "@pantrykit/forms/persist": ["./packages/forms/src/persist/index.ts"],
+      "@pantrykit/forms/react": ["./packages/forms/src/react.ts"],
+      "@pantrykit/forms/testing": ["./packages/forms/src/testing/index.ts"]
     }
   },
-  "include": ["src", "packages/data/src", "packages/data/test", "examples", "vitest.config.ts", "vitest.docs.ts"],
+  "include": [
+    "src",
+    "packages/data/src",
+    "packages/data/test",
+    "packages/forms/src",
+    "packages/forms/test",
+    "examples",
+    "vitest.config.ts",
+    "vitest.docs.ts"
+  ],
   "exclude": ["node_modules", "dist", "packages/*/dist", "packages/*/ai-docs"]
 }
