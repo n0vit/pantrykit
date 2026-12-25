@@ -18,7 +18,7 @@ import * as React from 'react';
 import type { Result } from './engine/engine.ts';
 import { follow, type FollowOptions, keeping } from './follow.ts';
 import type { Subscribable } from './observable.ts';
-import type { Core, Source } from './service.ts';
+import type { Core, Pull, PullData, Source } from './service.ts';
 import type { WriteOp } from './engine/model.ts';
 import { idle, isSettled, type RunResult, type RunState } from './write/runResult.ts';
 import type { Run } from './write/runs.ts';
@@ -28,6 +28,22 @@ type KeyOf<K> = K | Option.Option<K>;
 type KeyArgs<K, O> = [K] extends [void]
   ? [key?: KeyOf<K>, options?: O]
   : [key: KeyOf<K>, options?: O];
+
+/**
+ * Return value of `usePull`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface UsePull<A, E> {
+  readonly result: AsyncResult.AsyncResult<PullData<A>, E>;
+  readonly items: ReadonlyArray<A>;
+  readonly done: boolean;
+  readonly pulling: boolean;
+  readonly pull: () => Promise<Exit.Exit<PullData<A>, E>>;
+  readonly refresh: () => Promise<Exit.Exit<PullData<A>, E>>;
+}
 
 /**
  * Options passed to `useMutation`.
@@ -175,6 +191,41 @@ export const bind = <Self, Meta, RR, RE>(
       last.current = { source, result: shown };
     });
     return shown;
+  };
+
+  /** Subscribes to a `Data.pull` entry and exposes `items`, `done`, `pulling`, `pull`, and `refresh`. */
+  const usePull = <K, A, E>(
+    source: Pull<Self, K, A, E>,
+    ...[key, options]: KeyArgs<K, FollowOptions>
+  ): UsePull<A, E | RE> => {
+    const registry = React.useContext(RegistryContext);
+    const result = (useQuery as (...args: ReadonlyArray<unknown>) => AsyncResult.AsyncResult<PullData<A>, E | RE>)(
+      source,
+      key,
+      options
+    );
+    const wanted: Option.Option<unknown> = Option.isOption(key) ? key : Option.some(key);
+    const wantedRef = React.useRef(wanted);
+    wantedRef.current = wanted;
+    const pull = React.useCallback((): Promise<Exit.Exit<PullData<A>, E | RE>> => {
+      const current = wantedRef.current;
+      if (Option.isNone(current)) return Promise.resolve(Exit.succeed({ items: [], done: true }));
+      return Effect.runPromiseExit(inRuntime(registry, source.pull(current.value as K)));
+    }, [registry, source]);
+    const refresh = React.useCallback((): Promise<Exit.Exit<PullData<A>, E | RE>> => {
+      const current = wantedRef.current;
+      if (Option.isNone(current)) return Promise.resolve(Exit.succeed({ items: [], done: true }));
+      return Effect.runPromiseExit(inRuntime(registry, source.refresh(current.value as K)));
+    }, [registry, source]);
+    const data = Option.getOrUndefined(AsyncResult.value(result));
+    return {
+      result,
+      items: data?.items ?? [],
+      done: data?.done ?? false,
+      pulling: result.waiting,
+      pull,
+      refresh,
+    };
   };
 
   const inRuntime = <A, E, R extends RR | Self>(
@@ -350,6 +401,7 @@ export const bind = <Self, Meta, RR, RE>(
 
   return {
     useQuery,
+    usePull,
     useMutation,
     useRuns,
     useActive,

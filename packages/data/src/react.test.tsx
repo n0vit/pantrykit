@@ -1,7 +1,7 @@
 import { RegistryProvider } from '@effect/atom-react';
 import { describe, expect, it } from '@effect/vitest';
 import { act, cleanup, render } from '@testing-library/react';
-import { Context, Deferred, Effect, Exit, Layer, Option } from 'effect';
+import { Context, Deferred, Effect, Exit, Layer, Option, Stream } from 'effect';
 import { AsyncResult, Atom } from 'effect/reactivity';
 import * as React from 'react';
 import { afterEach } from 'vitest';
@@ -357,5 +357,77 @@ describe('react', () => {
     expect(await p1).toEqual(Exit.succeed(7));
     expect(await p2).toEqual(Exit.succeed(7));
     expect(mutation.state._tag).toBe('Success');
+  });
+
+  it('usePull accumulates chunks, handles refresh, Option.none pause, and keepPrevious', async () => {
+    class Data extends Api.service<Data>()('Data', policy) {}
+    let calls = 0;
+    const feed = Data.pull('feed', {
+      open: (tag: string) =>
+        Stream.paginate(0, (page) =>
+          Effect.sync(() => {
+            calls++;
+            if (page === 0) return [[`${tag}-0`], Option.some(1)];
+            return [[`${tag}-1`], Option.none()];
+          })
+        ),
+    });
+    const hooks = bind(Data, Atom.runtime(Data.layer));
+    let pulled!: ReturnType<typeof hooks.usePull<string, string, never>>;
+    const View = ({ tag }: { readonly tag: Option.Option<string> }) => {
+      pulled = hooks.usePull(feed, tag, { keepPrevious: true });
+      return (
+        <div>
+          <span data-testid="items">{pulled.items.join(',')}</span>
+          <span data-testid="done">{String(pulled.done)}</span>
+        </div>
+      );
+    };
+    const view = render(app(<View tag={Option.some('a')} />));
+    await settle();
+    expect(pulled.items).toEqual(['a-0']);
+    expect(pulled.done).toBe(false);
+    expect(calls).toBe(1);
+
+    await act(async () => {
+      await pulled.pull();
+    });
+    await settle();
+    expect(pulled.items).toEqual(['a-0', 'a-1']);
+    expect(pulled.done).toBe(false);
+
+    await act(async () => {
+      await pulled.pull();
+    });
+    await settle();
+    expect(pulled.done).toBe(true);
+
+    await act(async () => {
+      await pulled.refresh();
+    });
+    await settle();
+    expect(pulled.items).toEqual(['a-0', 'a-1']);
+    expect(pulled.done).toBe(false);
+    await act(async () => {
+      await pulled.pull();
+    });
+    await settle();
+    expect(pulled.done).toBe(true);
+
+    // Pausing with Option.none() does not call the server.
+    const beforePause = calls;
+    view.rerender(app(<View tag={Option.none()} />));
+    await settle();
+    await act(async () => {
+      const exit = await pulled.pull();
+      expect(exit).toEqual(Exit.succeed({ items: [], done: true }));
+    });
+    expect(calls).toBe(beforePause);
+
+    // Switching back with keepPrevious keeps items visible during transition.
+    view.rerender(app(<View tag={Option.some('b')} />));
+    await settle();
+    expect(pulled.items).toEqual(['b-0']);
+    expect(pulled.done).toBe(false);
   });
 });

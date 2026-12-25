@@ -44,7 +44,7 @@ try {
     include: ['check.tsx'],
   };
 
-  const checkSource = `import { Effect, Option } from 'effect';
+  const checkSource = `import { Effect, Option, Stream } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { Api, RunResult } from '@pantrykit/data';
 import * as Plugins from '@pantrykit/data/plugins';
@@ -57,6 +57,10 @@ const Item = Api.tag<string>('Item');
 const getItem = A.query('getItem', {
   fetch: (id: string) => Effect.succeed({ id }),
   tags: (id) => [Item.at(id)],
+});
+const itemFeed = A.pull('itemFeed', {
+  open: (prefix: string) => Stream.make(prefix),
+  tags: (prefix) => [Item.at(prefix)],
 });
 const otherItem = B.query('otherItem', { fetch: (id: string) => Effect.succeed({ id }) });
 
@@ -76,6 +80,7 @@ A.mutation('badDedupe', { run: (_id: string) => Effect.void, dedupe: (n: number)
 export const hooks = bind(A, Atom.runtime(A.layer));
 export const UseDemo = () => {
   const q = hooks.useQuery(getItem, '1');
+  const feed = hooks.usePull(itemFeed, 'p');
   const m = hooks.useMutation(saveItem);
   const label = RunResult.match(m.state, {
     onIdle: () => 'idle',
@@ -86,6 +91,8 @@ export const UseDemo = () => {
     onInterrupted: () => 'cancelled',
   });
   void q;
+  void feed.items;
+  void feed.pull;
   void Plugins.retry({ times: 1 });
   return <span>{label}</span>;
 };

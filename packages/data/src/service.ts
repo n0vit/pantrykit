@@ -1,6 +1,6 @@
 /**
  * Declaring operations. One service owns the cache; every operation is an exported constant made by
- * one of five words of that service, each taking a label and one object:
+ * one of six words of that service, each taking a label and one object:
  *
  *     export class Data extends Api.service<Data, DishClient>()('Data', { staleTime: '30 seconds', gcTime: '5 minutes' }) {}
  *
@@ -198,6 +198,75 @@ export interface Query<S, K, V, E> extends Source<S, K, V, E>, Target<S> {
 }
 
 /**
+ * Accumulated value stored in a `Data.pull` cache entry.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface PullData<A> {
+  readonly items: ReadonlyArray<A>;
+  readonly done: boolean;
+}
+
+/**
+ * Pull-driven accumulating stream operation (`Data.pull`), combining `Stream.toPull` with cache
+ * staleness, tags, `seeds`, optimistic edits, and GC.
+ *
+ * **Example** (Paginating chunks on demand)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option, Stream } from 'effect';
+ * import { Api } from '@pantrykit/data';
+ *
+ * class Data extends Api.service<Data>()('Data', { staleTime: '1 minute', gcTime: '5 minutes' }) {}
+ * const feed = Data.pull('feed', {
+ *   open: (prefix: string) =>
+ *     Stream.paginate(0, (page) =>
+ *       Effect.succeed([
+ *         [`${prefix}-${page}`],
+ *         page < 1 ? Option.some(page + 1) : Option.none(),
+ *       ])
+ *     ),
+ * });
+ *
+ * await Effect.runPromise(
+ *   Effect.gen(function* () {
+ *     const first = yield* feed.read('item');
+ *     const second = yield* feed.pull('item');
+ *     const end = yield* feed.pull('item');
+ *     return { first: first.items, second: second.items, done: end.done };
+ *   }).pipe(Effect.provide(Data.layer))
+ * ); // => { first: ['item-0'], second: ['item-0', 'item-1'], done: true }
+ * ```
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Pull<S, K, A, E> extends Source<S, K, PullData<A>, E>, Target<S> {
+  readonly '~function': (key: K) => Stream.Stream<A, E>;
+  /** Reads the accumulated value from cache while fresh, or opens the stream and pulls the first chunk. */
+  readonly read: (key: K) => Effect.Effect<PullData<A>, E, S>;
+  /** Pulls the next chunk from the open stream and appends it to `items` (no-op when `done` and fresh). */
+  readonly pull: (key: K) => Effect.Effect<PullData<A>, E, S>;
+  /** Closes the open stream, re-opens it, and re-pulls the previously loaded chunk count. */
+  readonly refresh: (key: K) => Effect.Effect<PullData<A>, E, S>;
+  /** Replaces the cached accumulated value; closes any open stream when `value.done` is `true`. */
+  readonly set: (key: K, value: PullData<A>) => Effect.Effect<void, never, S>;
+  /** Updates the cached accumulated value in place without closing an open stream unless `done` becomes `true`. */
+  readonly update: (key: K, f: (value: PullData<A>) => PullData<A>) => Effect.Effect<void, never, S>;
+  /** The entry, as a target. */
+  readonly at: (key: K) => Target<S>;
+  /** The entries whose key `accepts` takes, as a target. */
+  readonly where: (accepts: (key: K) => boolean) => Target<S>;
+  /** An optimistic overlay edit on one entry, for `optimistic`. */
+  readonly edit: (key: K, change: (value: PullData<A>) => PullData<A>) => OptimisticEdit<S>;
+  /** An optimistic overlay edit on every loaded entry, for `optimistic`. */
+  readonly editAll: (change: (value: PullData<A>) => PullData<A>) => OptimisticEdit<S>;
+}
+
+/**
  * Live push-stream operation (`Data.live`), kept open while observed and closed when the last subscriber leaves.
  *
  * @stability experimental
@@ -289,6 +358,21 @@ export interface QueryDeclaration<S, R, K, V, E> extends Partial<CachePolicy> {
 export interface SeededDeclaration<K, V, R> {
   readonly tags?: (key: K) => ReadonlyArray<EntryTag>;
   readonly use?: ReadonlyArray<Plugin<K, V, R>>;
+}
+
+/**
+ * Declaration shape accepted by `Data.pull`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface PullDeclaration<S, R, K, A, E> extends Partial<CachePolicy> {
+  readonly open: (key: K) => Stream.Stream<A, E, R>;
+  readonly tags?: (key: NoInfer<K>) => ReadonlyArray<EntryTag>;
+  /** Newly pulled items this chunk fills into other entries. */
+  readonly seeds?: (items: ReadonlyArray<NoInfer<A>>, key: NoInfer<K>) => ReadonlyArray<Seed<S>>;
+  readonly use?: ReadonlyArray<Plugin<NoInfer<K>, PullData<NoInfer<A>>, R>>;
 }
 
 /**
@@ -433,6 +517,10 @@ export interface ServiceClass<Self, R, Id extends string, Meta>
     label: string,
     declaration: LiveDeclaration<R | Self, K, V, E> & KeyRule<K>
   ) => Live<Self, K, V, E>;
+  readonly pull: <K = void, A = unknown, E = never>(
+    label: string,
+    declaration: PullDeclaration<Self, R | Self, K, A, E> & KeyRule<K>
+  ) => Pull<Self, K, A, E>;
   readonly mutation: <I = void, A = unknown, E = never>(
     label: string,
     declaration: MutationDeclaration<Self, R | Self, I, A, E, Meta>
@@ -699,6 +787,26 @@ export const service =
           ...source(op),
           reopen: (key: unknown) =>
             Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).refresh(op, key)),
+        };
+      }
+      static pull(label: string, declaration: PullDeclaration<any, any, any, any, any>) {
+        const { open, tags, seeds, use } = declaration;
+        const op = declare<SourceOp>({
+          kind: 'pull',
+          id: nextId(),
+          label,
+          fetch: open,
+          staleMs: millis(declaration.staleTime ?? options.staleTime),
+          gcMs: millis(declaration.gcTime ?? options.gcTime),
+          tags: tags && ((key) => tags(key).map((tag) => tag['~address'])),
+          seeds: seeds && ((value, key) => seeds(value, key).map((seed) => seed['~seed'])),
+          use: use ?? [],
+        });
+        const { entry: _, ...rest } = query(op);
+        return {
+          ...rest,
+          pull: (key: unknown) =>
+            Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).pullIn(op, key, ctx)),
         };
       }
       static mutation(label: string, declaration: MutationDeclaration<any, any, any, any, any, any>) {

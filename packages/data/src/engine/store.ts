@@ -119,7 +119,7 @@ export class CacheIndex {
 
   revoke(target: Address): void {
     // Only seeded entries and tags are checked by `wasRevoked`; regular queries never restore over invalidation.
-    if (target.kind === 'query' || target.kind === 'live') return;
+    if (target.kind === 'query' || target.kind === 'live' || target.kind === 'pull') return;
     let known = this.revoked.get(target.id);
     if (known === undefined) {
       this.revoked.set(target.id, (known = { all: false, keys: new KeyMap(), predicates: undefined }));

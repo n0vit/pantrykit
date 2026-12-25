@@ -10,6 +10,7 @@ import { RunResult } from '@pantrykit/data';
 import { bind } from '@pantrykit/data/react';
 import { Data, TodoClient, type TodoId } from '../fixtures/todos.ts';
 import { todoRow } from '../01_basics/10_seeded-and-derived.ts';
+import { todoFeed } from '../01_basics/25_pull-streams.ts';
 import { importBatch, saveTodo } from '../02_mutations/01_serial-dedupe-and-runs.ts';
 
 // `Data.layer` lives inside the AtomRuntime so each `<RegistryProvider>` owns an isolated cache.
@@ -17,6 +18,7 @@ export const runtime = Atom.runtime(Data.layer.pipe(Layer.provide(TodoClient.lay
 
 export const {
   useQuery,
+  usePull,
   useMutation,
   useRuns,
   useActive,
@@ -38,6 +40,7 @@ export const TodoPanel = ({ id }: { readonly id: TodoId | undefined }) => {
   const save = useMutation(saveTodo, { showsRun: true });
   const importing = useMutation(importBatch, { cancelOnUnmount: false });
   const activeRuns = useRuns();
+  const feed = usePull(todoFeed, '');
 
   const saveLabel = RunResult.matchWithError(save.state, {
     onIdle: () => 'Save',
@@ -63,6 +66,9 @@ export const TodoPanel = ({ id }: { readonly id: TodoId | undefined }) => {
       </button>
       <button type="button" onClick={() => void importing.start(5)}>
         {RunResult.isRunning(importing.state) ? 'Importing…' : 'Import 5'}
+      </button>
+      <button type="button" disabled={feed.done || feed.pulling} onClick={() => void feed.pull()}>
+        {feed.done ? 'All loaded' : `Load more (${feed.items.length})`}
       </button>
     </section>
   );

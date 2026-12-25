@@ -1,4 +1,4 @@
-import { type Cause, Deferred, Equal, type Exit, type Fiber, Option } from 'effect';
+import { type Cause, Deferred, type Effect, Equal, type Exit, type Fiber, Option, type Scope } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import type { Address, EntryView, SourceOp } from './model.ts';
 
@@ -29,6 +29,12 @@ export type Done =
 
 export const SUPERSEDED: Done = { _tag: 'Superseded' };
 
+/** An open pull-stream session held by a `pull` cache entry until exhausted, reset, or swept. */
+export interface PullSession {
+  readonly scope: Scope.Closeable;
+  readonly nextChunk: Effect.Effect<Option.Option<ReadonlyArray<unknown>>, unknown, any>;
+}
+
 export interface Flight {
   readonly asked: number;
   readonly done: Deferred.Deferred<Done>;
@@ -38,6 +44,7 @@ export interface Flight {
   /** The requests it is waiting for, to find a query that waits for itself. */
   readonly waitsFor: Set<Flight>;
   readonly entry: Entry;
+  readonly pullMore?: boolean | undefined;
   waiters: number;
   fiber?: Fiber.Fiber<unknown, unknown>;
 }
@@ -63,8 +70,11 @@ export class Entry implements EntryView {
   freshUntil = -Infinity;
   idleSince = 0;
   flight: Flight | undefined;
-  /** Live connections still closing. The next one waits for all of them. */
+  /** Live connections or pull-stream scopes still closing. The next one waits for all of them. */
   closing: Array<Fiber.Fiber<unknown, unknown>> | undefined = undefined;
+  /** Open pull-stream handle and number of chunks pulled in the current session. */
+  pull: PullSession | undefined = undefined;
+  pullChunks = 0;
   reads: ReadonlyMap<Entry, number> = EMPTY_MAP;
   /** The entries made from this one, or being made. */
   readonly readers = new Set<Entry>();

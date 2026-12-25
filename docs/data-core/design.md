@@ -12,13 +12,14 @@ Of the three candidates (PR #1's engine, an engine on AtomRegistry, a small engi
 
 ## Declaring: one shape
 
-A service owns the cache. An operation is an exported constant made by one of five words, each taking a label and **one object**.
+A service owns the cache. An operation is an exported constant made by one of six words, each taking a label and **one object**.
 
 | Word | Function | Required besides it |
 | --- | --- | --- |
 | `Data.query` | `fetch: (key) => Effect` | nothing |
 | `Data.seeded` | none: others fill it | nothing |
 | `Data.live` | `open: (key) => Stream` | nothing |
+| `Data.pull` | `open: (key) => Stream` | nothing |
 | `Data.mutation` | `run: (input) => Effect` | `invalidates` |
 | `Data.mutationStream` | `run: (input) => Stream` | `invalidates` |
 
@@ -117,7 +118,7 @@ Each imports only what is under it. The Effect consumer needs nothing of `react.
 
 - Invalidations that come faster than the server answers keep an entry waiting, since each one starts the request again. It shows its old value meanwhile. Gather a burst of events (`Stream.groupedWithin`) before `invalidate`.
 - `watch` gives the state now and every change after it. What a live source says before the listener is there is seen as its last value only.
-- No infinite query, as in PR #1, and no server rendering.
+- Forward infinite feeds are supported via `Data.pull` + `usePull` (pull-driven `Stream.toPull` with accumulation into `{ items, done }`). Bidirectional window pagination and server rendering are not built in.
 - A seeded row has no server to settle a doubt: of two overlapping writes without edits the answer that came last stays.
 - A persisted row nobody opened before it was invalidated is known to be wrong only until the page closes: the store cannot say which saved keys a tag means.
 - One sweep a second, so `gcTime` is exact to a second.

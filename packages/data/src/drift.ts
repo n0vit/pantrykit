@@ -48,7 +48,7 @@ export const drift = (
   const asks = new Map<unknown, string>();
   for (const op of declared) {
     if (!exported.has(op.id)) problems.push(`${op.label} is not exported`);
-    if (op.kind !== 'query') continue;
+    if (op.kind !== 'query' && op.kind !== 'pull') continue;
     const first = asks.get(op.fetch);
     if (first === undefined) asks.set(op.fetch, op.label);
     else problems.push(`${op.label} fetches what ${first} does`);

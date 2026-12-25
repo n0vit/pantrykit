@@ -27,6 +27,10 @@ const Dish = Api.tag<string>('Dish');
 const getDish = Data.query('getDish', { fetch: (id: string) => Client.use((c) => c.get(id)), tags: (id) => [Dish.at(id)] });
 const getOther = Other.query('getOther', { fetch: (id: string) => Effect.succeed(id) });
 const feed = Data.live('feed', { open: (id: string) => Stream.make(id) });
+const pagedFeed = Data.pull('pagedFeed', {
+  open: (id: string) => Stream.make(id),
+  tags: (id) => [Dish.at(id)],
+});
 
 const contract = HttpApi.make('Shop').add(
   HttpApiGroup.make('dishes').add(
@@ -106,6 +110,12 @@ export const declarations = () => {
   rename.start('1', { tost: 'saved' });
   // @ts-expect-error a subscription has no single answer
   feed.read('1');
+  // @ts-expect-error Data.pull takes a Stream, not an Effect
+  Data.pull('badPull', { open: () => Effect.succeed(1) });
+  // @ts-expect-error Data.pull fake must return a Stream
+  Api.fake(pagedFeed, () => Effect.succeed('x'));
+  // @ts-expect-error Data.pull has no entry() seed helper
+  pagedFeed.entry('1', { items: ['1'], done: true });
   // @ts-expect-error a fake answers what the operation does
   Api.fake(getDish, () => Effect.succeed({ nme: '' }));
   // @ts-expect-error a fake of another service
@@ -140,6 +150,10 @@ export const declarations = () => {
 
 describe('declarations', () => {
   it('are listed by their service, with their kind', () => {
-    expect(Data.operations().map((op) => `${op.kind}:${op.label}`)).toEqual(['query:getDish', 'live:feed']);
+    expect(Data.operations().map((op) => `${op.kind}:${op.label}`)).toEqual([
+      'query:getDish',
+      'live:feed',
+      'pull:pagedFeed',
+    ]);
   });
 });

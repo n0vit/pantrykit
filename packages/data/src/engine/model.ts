@@ -47,8 +47,9 @@ export interface SourceOp {
    * - `query`: an answer that goes stale and is asked for again.
    * - `seeded`: a row with no endpoint; others fill it, and invalidating forgets it.
    * - `live`: a subscription, open while someone listens.
+   * - `pull`: a pull-driven stream that accumulates chunks on demand into `{ items, done }`.
    */
-  readonly kind: 'query' | 'seeded' | 'live';
+  readonly kind: 'query' | 'seeded' | 'live' | 'pull';
   readonly id: number;
   /** For people: logs, traces, devtools. Two operations may share one. */
   readonly label: string;
