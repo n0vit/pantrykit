@@ -4,6 +4,9 @@
   "description": "Effect-first schema-driven form engine, fine-grained atoms, React hooks, and incremental persistence",
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
   "homepage": "https://pantrykit-357.pages.dev/forms/",
   "repository": {
     "type": "git",
