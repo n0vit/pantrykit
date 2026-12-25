@@ -1,60 +1,28 @@
 {
-  "name": "@pantrykit/core",
-  "version": "0.0.0",
+  "name": "pantrykit-workspace",
   "private": true,
-  "description": "Effect-first query service, execution manager and place model for React apps",
   "type": "module",
   "license": "MIT",
-  "sideEffects": false,
+  "workspaces": [
+    "packages/*"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/n0vit/pantrykit.git"
   },
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./react": {
-      "types": "./dist/react.d.ts",
-      "import": "./dist/react.js"
-    },
-    "./test": {
-      "types": "./dist/test.d.ts",
-      "import": "./dist/test.js"
-    }
-  },
-  "files": [
-    "dist",
-    "src",
-    "!src/**/*.test.ts",
-    "!src/**/*.test.tsx"
-  ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
-    "typecheck": "tsc --noEmit",
+    "ai-docs": "node scripts/ai-docgen.mjs packages/data/ai-docs/src -o packages/data/LLMS.md && node scripts/copy-ai-docs.mjs",
+    "ai-docs:check": "node scripts/ai-docgen.mjs packages/data/ai-docs/src -o packages/data/LLMS.md --check && node scripts/copy-ai-docs.mjs --check",
+    "build": "npm -w @pantrykit/data run build && npm run ai-docs",
+    "check:dist": "node scripts/check-dist-types.mjs",
+    "typecheck": "tsc --noEmit && npm -w @pantrykit/data run typecheck",
     "test": "vitest run",
-    "validate": "npm run typecheck && npm run build && npm run test"
-  },
-  "peerDependencies": {
-    "@effect/atom-react": "^4.1.5",
-    "effect": "^4.1.5",
-    "react": "^19.2.8",
-    "vitest": "^5.0.5"
-  },
-  "peerDependenciesMeta": {
-    "@effect/atom-react": {
-      "optional": true
-    },
-    "react": {
-      "optional": true
-    },
-    "vitest": {
-      "optional": true
-    }
+    "doctest": "vitest run --config vitest.docs.ts",
+    "validate": "npm run build && npm run typecheck && npm run check:dist && npm run test && npm run doctest"
   },
   "devDependencies": {
     "@effect/atom-react": "4.1.5",
+    "@effect/doctest": "4.1.5",
     "@effect/vitest": "4.1.5",
     "@testing-library/dom": "10.4.1",
     "@testing-library/react": "16.3.2",

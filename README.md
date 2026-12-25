@@ -1,17 +1,22 @@
-# @pantrykit/core
+# PantryKit
 
-Effect-first query service, execution manager and place model for React apps: cached reads, audited mutations, tracked runs with toasts, and windows or pages that own state.
+Effect-first building blocks for application state and data fetching.
 
-Three entry points: `@pantrykit/core` (no React), `@pantrykit/core/react` (places and their hosts) and `@pantrykit/core/test` (a test API and test helpers).
+## Packages
+
+- [`@pantrykit/data`](./packages/data) — Effect-first data core, tracked runs (`Run` / `RunResult`), FIFO `serial` lanes, opt-in `dedupe`, plugins, and React bindings.
 
 ## Develop
 
 ```bash
 npm install
-npm run typecheck   # tsc over src and tests
-npm run test        # vitest, happy-dom
-npm run build       # JS and .d.ts into dist/
-npm run validate    # all three
+npm run build       # compile packages/data and regenerate AI docs
+npm run typecheck   # tsc over workspace + packages/data/ai-docs
+npm run check:dist  # verify built .d.ts and "use client" directive
+npm run test        # vitest suite
+npm run doctest     # runnable JSDoc examples via @effect/doctest
+npm run validate    # all checks above
+npm run ai-docs     # regenerate LLMS.md, AGENTS.md and CLAUDE.md
 ```
 
-Requires Node 24. `effect` 4 is a peer dependency; `react`, `@effect/atom-react` and `vitest` are optional peers, needed only by the `react` and `test` entry points.
+Requires Node 24+. See [docs/data-core/guide.md](./docs/data-core/guide.md) and [docs/data-core/design.md](./docs/data-core/design.md).

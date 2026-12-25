@@ -1,0 +1,921 @@
+/**
+ * Declaring operations. One service owns the cache; every operation is an exported constant made by
+ * one of six words of that service, each taking a label and one object:
+ *
+ *     export class Data extends Api.service<Data, DishClient>()('Data', { staleTime: '30 seconds', gcTime: '5 minutes' }) {}
+ *
+ *     export const getDish = Data.query('getDish', {
+ *       fetch: (id: DishId) => DishClient.use((client) => client.get(id)),
+ *     });
+ *     export const renameDish = Data.mutation('renameDish', {
+ *       run: ({ id, name }: Rename) => DishClient.use((client) => client.rename(id, name)),
+ *       invalidates: ({ id }) => [getDish.at(id)],
+ *     });
+ *
+ * Keys and inputs are compared by value, so `listDishes.read({ page: 1 })` finds the same entry each
+ * time. An operation used as a target means every key; `.at(key)` and `.where(...)` mean fewer.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
+import {
+  Context,
+  Duration,
+  Effect,
+  Layer,
+  Option,
+  Queue,
+  Schema,
+  Stream,
+} from 'effect';
+import type { AsyncResult } from 'effect/reactivity';
+import { ClientCache } from './contract.ts';
+import { type Engine, makeEngine } from './engine/engine.ts';
+import {
+  type Address,
+  type AnyOp,
+  type Edit,
+  nextId,
+  type Plugin,
+  type SeedWrite,
+  type SourceOp,
+  type WriteOp,
+} from './engine/model.ts';
+import { follow, type FollowOptions } from './follow.ts';
+import type { Subscribable } from './observable.ts';
+import type { Run, Runs } from './write/runs.ts';
+import { makeWriter, Within, type Writer } from './write/writer.ts';
+
+// ---- values an operation is described with -------------------------------------------------------
+
+/**
+ * Cache invalidation target owned by service `S` (or an untagged/service-wide `EntryTag`).
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Target<out S = never> {
+  readonly '~address': Address;
+  readonly '~service': S;
+}
+/**
+ * An entry value payload produced by `seeds` to pre-populate or confirm another cached entry.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Seed<out S = never> {
+  readonly '~seed': SeedWrite;
+  readonly '~service': S;
+}
+/**
+ * An optimistic overlay edit over a cached entry, active until its write is confirmed or rolled back.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface OptimisticEdit<out S = never> {
+  readonly '~edit': Edit;
+  readonly '~service': S;
+}
+
+/**
+ * Ordering key returned by a mutation's `serial` selector: an `EntryTag` shares one FIFO queue
+ * across mutations, while plain values isolate a FIFO queue to that single mutation.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export type Lane = EntryTag | string | number | ReadonlyArray<string | number>;
+
+/**
+ * Concrete tag address attached to cache entries via `tags` or returned from `serial` / `invalidates`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface EntryTag extends Target {
+  readonly '~tag': true;
+}
+/**
+ * Parameterized tag factory; use `.at(key)` for a specific key or pass the tag itself to invalidate every key.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Tag<in K> extends Target {
+  readonly at: (key: K) => EntryTag;
+}
+
+/**
+ * Creates an invalidation and queue-sharing tag across multiple queries and mutations.
+ *
+ * **Example** (Declaring keyed and unkeyed tags)
+ *
+ * ```ts import.meta.vitest
+ * import { Api } from '@pantrykit/data';
+ *
+ * const Todo = Api.tag<number>('Todo');
+ * const TodoList = Api.tag('TodoList');
+ *
+ * Todo.at(7)['~address'].label // => 'Todo'
+ * TodoList['~address'].label // => 'TodoList'
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
+ */
+export const tag = <K = never>(label: string): [K] extends [never] ? EntryTag : Tag<K> => {
+  const id = nextId();
+  const at = (key: Option.Option<unknown>) => ({ '~tag': true, '~address': { id, label, key } });
+  return { ...at(Option.none()), at: (key: K) => at(Option.some(key)) } as never;
+};
+
+// ---- operations ----------------------------------------------------------------------------------
+
+type Result<V, E> = AsyncResult.AsyncResult<V, E>;
+
+/**
+ * Base read/watch interface shared by `Query`, `Data.seeded`, and `Live` operations.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Source<S, K, V, E> {
+  readonly '~op': SourceOp;
+  /** Types only: whose cache, and the function a fake of it must be. */
+  readonly '~service': S;
+  readonly label: string;
+  /** The value shown now, without asking for it. */
+  readonly peek: (key: K) => Effect.Effect<Option.Option<V>, never, S>;
+  /** Every state of the entry; it is kept up to date while the stream runs. */
+  readonly watch: (key: K) => Stream.Stream<Result<V, E>, never, S>;
+  /** `watch` over a key that changes. `None` asks for nothing and gives `Initial`. */
+  readonly watchFrom: <R = never>(
+    keys: Stream.Stream<K | Option.Option<K>, never, R>,
+    options?: FollowOptions
+  ) => Stream.Stream<Result<V, E>, never, S | R>;
+}
+
+/**
+ * Cached async read operation (`Data.query` or `Data.seeded`). Usable directly as an invalidation target for every key.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Query<S, K, V, E> extends Source<S, K, V, E>, Target<S> {
+  readonly '~function': (key: K) => Effect.Effect<V, E>;
+  /** The value, from the cache while it is fresh, else from the server. */
+  readonly read: (key: K) => Effect.Effect<V, E, S>;
+  /** Always asks the server, replacing a request in flight. */
+  readonly refresh: (key: K) => Effect.Effect<V, E, S>;
+  /**
+   * Puts a value the app knows to be true, such as one a server event carried. While an optimistic
+   * write runs over the entry nobody can say whether the value has that write in it, so the entry
+   * is asked for again when the write ends instead.
+   */
+  readonly set: (key: K, value: V) => Effect.Effect<void, never, S>;
+  readonly update: (key: K, f: (value: V) => V) => Effect.Effect<void, never, S>;
+  /** The entry, as a target. */
+  readonly at: (key: K) => Target<S>;
+  /** The entries whose key `accepts` takes, as a target. */
+  readonly where: (accepts: (key: K) => boolean) => Target<S>;
+  /** The entry with a value, for `seeds`. */
+  readonly entry: (key: K, value: V) => Seed<S>;
+  /** A change of the entry, for `optimistic`. Does nothing while the entry holds no value. */
+  readonly edit: (key: K, change: (value: V) => V) => OptimisticEdit<S>;
+  /** The same change of every entry that holds a value. */
+  readonly editAll: (change: (value: V) => V) => OptimisticEdit<S>;
+}
+
+/**
+ * Accumulated value stored in a `Data.pull` cache entry.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface PullData<A> {
+  readonly items: ReadonlyArray<A>;
+  readonly done: boolean;
+}
+
+/**
+ * Pull-driven accumulating stream operation (`Data.pull`), combining `Stream.toPull` with cache
+ * staleness, tags, `seeds`, optimistic edits, and GC.
+ *
+ * Revalidating a pull entry re-opens the stream and sequentially re-pulls the loaded chunk count
+ * (keep `staleTime` long and tags narrow for long feeds). Entries restored from `persist` or filled
+ * via `set` start with chunk count 0, so their first revalidation re-pulls chunk 1.
+ *
+ * **Example** (Paginating chunks on demand)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect, Option, Stream } from 'effect';
+ * import { Api } from '@pantrykit/data';
+ *
+ * class Data extends Api.service<Data>()('Data', { staleTime: '1 minute', gcTime: '5 minutes' }) {}
+ * const feed = Data.pull('feed', {
+ *   open: (prefix: string) =>
+ *     Stream.paginate(0, (page) =>
+ *       Effect.succeed([
+ *         [`${prefix}-${page}`],
+ *         page < 1 ? Option.some(page + 1) : Option.none(),
+ *       ])
+ *     ),
+ * });
+ *
+ * await Effect.runPromise(
+ *   Effect.gen(function* () {
+ *     const first = yield* feed.read('item');
+ *     const second = yield* feed.pull('item');
+ *     const end = yield* feed.pull('item');
+ *     return { first: first.items, second: second.items, done: end.done };
+ *   }).pipe(Effect.provide(Data.layer))
+ * ); // => { first: ['item-0'], second: ['item-0', 'item-1'], done: true }
+ * ```
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Pull<S, K, A, E> extends Source<S, K, PullData<A>, E>, Target<S> {
+  readonly '~function': (key: K) => Stream.Stream<A, E>;
+  /** Reads the accumulated value from cache while fresh, or opens the stream and re-pulls the loaded chunk count. */
+  readonly read: (key: K) => Effect.Effect<PullData<A>, E, S>;
+  /** Pulls the next chunk from the open stream and appends it to `items` (no-op when `done` and fresh; pulls once more after joining an in-flight reset). */
+  readonly pull: (key: K) => Effect.Effect<PullData<A>, E, S>;
+  /** Closes the open stream, re-opens it, and re-pulls the previously loaded chunk count. */
+  readonly refresh: (key: K) => Effect.Effect<PullData<A>, E, S>;
+  /** Replaces the cached accumulated value; closes any open stream when `value.done` is `true`. */
+  readonly set: (key: K, value: PullData<A>) => Effect.Effect<void, never, S>;
+  /** Updates the cached accumulated value in place without closing an open stream unless `done` becomes `true`. */
+  readonly update: (key: K, f: (value: PullData<A>) => PullData<A>) => Effect.Effect<void, never, S>;
+  /** The entry, as a target. */
+  readonly at: (key: K) => Target<S>;
+  /** The entries whose key `accepts` takes, as a target. */
+  readonly where: (accepts: (key: K) => boolean) => Target<S>;
+  /** An optimistic overlay edit on one entry, for `optimistic`. */
+  readonly edit: (key: K, change: (value: PullData<A>) => PullData<A>) => OptimisticEdit<S>;
+  /** An optimistic overlay edit on every loaded entry, for `optimistic`. */
+  readonly editAll: (change: (value: PullData<A>) => PullData<A>) => OptimisticEdit<S>;
+}
+
+/**
+ * Live push-stream operation (`Data.live`), kept open while observed and closed when the last subscriber leaves.
+ *
+ * A failed subscription remains failed for existing watchers until `.reopen(key)` is called or the
+ * last listener leaves.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Live<S, K, V, E> extends Source<S, K, V, E> {
+  readonly '~function': (key: K) => Stream.Stream<V, E>;
+  /** Closes the subscription and opens it again, if someone listens. */
+  readonly reopen: (key: K) => Effect.Effect<void, never, S>;
+}
+
+interface Writes<S, I, A, E, P, Meta> {
+  readonly '~op': WriteOp;
+  readonly '~service': S;
+  readonly label: string;
+  /** Starts a run that outlives its starter. */
+  readonly start: (
+    input: I,
+    meta?: Partial<Meta>
+  ) => Effect.Effect<Run<I, A, E, P, Meta>, never, S>;
+  /** The queued and running calls of this mutation. */
+  readonly active: Effect.Effect<Subscribable<ReadonlyArray<Run<I, A, E, P, Meta>>>, never, S>;
+}
+/**
+ * Write operation returning an `Effect`. Calling it executes in the caller's lifetime; `.start` outlives its caller.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Mutation<S, I, A, E, Meta> extends Writes<S, I, A, E, never, Meta> {
+  readonly '~function': (input: I) => Effect.Effect<A, E>;
+  (input: I): Effect.Effect<A, E, S>;
+}
+/**
+ * Streaming write operation (`Data.mutationStream`). Pulling it consumes elements; `.start` resolves with `Option<lastItem>`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface MutationStream<S, I, P, E, Meta>
+  extends Writes<S, I, Option.Option<P>, E, P, Meta> {
+  readonly '~function': (input: I) => Stream.Stream<P, E>;
+  (input: I): Stream.Stream<P, E, S>;
+}
+
+// ---- what a declaration says ---------------------------------------------------------------------
+
+/**
+ * Service-wide and per-query cache freshness and garbage-collection lifetimes.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface CachePolicy {
+  /** How long an answer is good for. After that the next reader or listener asks again. */
+  readonly staleTime: Duration.Input;
+  /** How long an entry nobody uses is kept. */
+  readonly gcTime: Duration.Input;
+}
+
+/**
+ * Declaration shape accepted by `Data.query`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface QueryDeclaration<S, R, K, V, E> extends Partial<CachePolicy> {
+  readonly fetch: (key: K) => Effect.Effect<V, E, R>;
+  /** Used instead of `fetch` when the entry already holds a value. */
+  readonly refetch?: (previous: NoInfer<V>, key: NoInfer<K>) => Effect.Effect<NoInfer<V>, NoInfer<E>, R>;
+  readonly tags?: (key: NoInfer<K>) => ReadonlyArray<EntryTag>;
+  /** Other entries this answer fills. */
+  readonly seeds?: (value: NoInfer<V>, key: NoInfer<K>) => ReadonlyArray<Seed<S>>;
+  readonly use?: ReadonlyArray<Plugin<NoInfer<K>, NoInfer<V>, R>>;
+}
+
+/**
+ * Declaration shape accepted by `Data.seeded`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface SeededDeclaration<K, V, R> {
+  readonly tags?: (key: K) => ReadonlyArray<EntryTag>;
+  readonly use?: ReadonlyArray<Plugin<K, V, R>>;
+}
+
+/**
+ * Declaration shape accepted by `Data.pull`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface PullDeclaration<S, R, K, A, E> extends Partial<CachePolicy> {
+  readonly open: (key: K) => Stream.Stream<A, E, R>;
+  readonly tags?: (key: NoInfer<K>) => ReadonlyArray<EntryTag>;
+  /** Newly pulled items this chunk fills into other entries. */
+  readonly seeds?: (items: ReadonlyArray<NoInfer<A>>, key: NoInfer<K>) => ReadonlyArray<Seed<S>>;
+  readonly use?: ReadonlyArray<Plugin<NoInfer<K>, PullData<NoInfer<A>>, R>>;
+}
+
+/**
+ * Declaration shape accepted by `Data.live`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface LiveDeclaration<R, K, V, E> {
+  readonly open: (key: K) => Stream.Stream<V, E, R>;
+  readonly gcTime?: Duration.Input;
+  /** A `query` hook is for requests, so a subscription does not call it. */
+  readonly use?: ReadonlyArray<Plugin<NoInfer<K>, NoInfer<V>, R>>;
+}
+
+interface WriteDeclaration<S, R, I, A, Meta> {
+  /**
+   * What the write makes stale. Required, so a write that changes nothing says so: `() => []`.
+   * It runs however the write ended, since a failed one may have landed; `answer` is `None` then.
+   * Cancelling a write while still `Queued` (before anything was sent) skips `invalidates`.
+   */
+  readonly invalidates: (
+    input: NoInfer<I>,
+    answer: Option.Option<NoInfer<A>>
+  ) => ReadonlyArray<Target<S>>;
+  /** What to show while the write runs. */
+  readonly optimistic?: (input: NoInfer<I>) => ReadonlyArray<OptimisticEdit<S>>;
+  /** Entries the answer fills, which then need no refetch to confirm them. */
+  readonly seeds?: (answer: NoInfer<A>, input: NoInfer<I>) => ReadonlyArray<Seed<S>>;
+  /**
+   * Calls with an equal key while a run is unsettled join that in-flight run instead of starting a second one.
+   * Use plain data or Effect `Equal` keys (avoid `URLSearchParams` or classes with `#private` fields).
+   * A joining `mutationStream` consumer only receives elements emitted after it joins; `run.join` still
+   * resolves with `Option<lastItem>`.
+   */
+  readonly dedupe?: true | ((input: NoInfer<I>) => unknown);
+  /** Calls with an equal value wait for each other; a tag makes the lane common to every mutation that returns it. */
+  readonly serial?: (input: NoInfer<I>) => Lane;
+  /**
+   * Ends only once the watched entries it made stale have been asked for again. The write has landed
+   * by then, so a refetch that fails does not fail it. A write called by another write does not wait
+   * for what that one holds back.
+   */
+  readonly awaitRefetch?: boolean;
+  /** What subscribers of `runs` read, over the service's own `meta`. */
+  readonly meta?: Partial<Meta>;
+  readonly use?: ReadonlyArray<Plugin<NoInfer<I>, any, R>>;
+}
+/**
+ * Declaration shape accepted by `Data.mutation`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface MutationDeclaration<S, R, I, A, E, Meta> extends WriteDeclaration<S, R, I, A, Meta> {
+  readonly run: (input: I) => Effect.Effect<A, E, R>;
+}
+/**
+ * Declaration shape accepted by `Data.mutationStream`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface MutationStreamDeclaration<S, R, I, P, E, Meta>
+  extends WriteDeclaration<S, R, I, P, Meta> {
+  readonly run: (input: I) => Stream.Stream<P, E, R>;
+}
+
+/** `None` in place of a key means "ask for nothing", so a key itself is never an `Option`. */
+type KeyRule<K> = 0 extends 1 & K
+  ? unknown
+  : [Extract<K, Option.Option<any>>] extends [never]
+    ? unknown
+    : { readonly fetch: 'A key cannot be an Option. Put it in an object: { id: Option }' };
+
+/**
+ * Typed failure raised when reading a `seeded` entry that has not been populated yet.
+ *
+ * @stability experimental
+ * @category errors
+ * @since 0.1.0
+ */
+export class NotCached extends Schema.TaggedError<NotCached>()('NotCached', {
+  label: Schema.String,
+}) {}
+
+// ---- the service ---------------------------------------------------------------------------------
+
+/**
+ * Runtime service value backing a built `Api.service` layer.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface Core<Meta> {
+  readonly runs: Runs<Meta>;
+  readonly '~engine': Engine;
+  readonly '~writer': Writer;
+}
+
+/** Runs of a service that declares no `meta` take none. */
+type NoMeta = { readonly [field: string]: never };
+
+interface ServiceOptions<Meta, R> extends CachePolicy {
+  /** What a run carries when its caller says nothing. Its type is the type of every run's `meta`. */
+  readonly meta?: Meta;
+  readonly plugins?: ReadonlyArray<Plugin<unknown, any, R>>;
+}
+
+/**
+ * Test/story operation override created via `Api.fake` or `Api.real`.
+ *
+ * @stability experimental
+ * @category testing
+ * @since 0.1.0
+ */
+export interface Fake<out S> {
+  readonly op: AnyOp;
+  readonly with: (input: any) => unknown;
+  readonly '~service': S;
+}
+
+/**
+ * Public class surface returned by `Api.service`.
+ *
+ * @stability experimental
+ * @category services
+ * @since 0.1.0
+ */
+export interface ServiceClass<Self, R, Id extends string, Meta>
+  extends Context.ServiceClass<Self, Id, Core<Meta>> {
+  readonly query: <K = void, V = unknown, E = never>(
+    label: string,
+    declaration: QueryDeclaration<Self, R | Self, K, V, E> & KeyRule<K>
+  ) => Query<Self, K, V, E>;
+  /** A row with no endpoint: `seeds`, `set` and `update` fill it, and invalidating forgets it. */
+  readonly seeded: <K = never, V = never>(
+    label: string,
+    ...declaration: {} extends KeyRule<K>
+      ? [declaration?: SeededDeclaration<K, V, R | Self>]
+      : [KeyRule<K>]
+  ) => Query<Self, K, V, NotCached>;
+  readonly live: <K = void, V = unknown, E = never>(
+    label: string,
+    declaration: LiveDeclaration<R | Self, K, V, E> & KeyRule<K>
+  ) => Live<Self, K, V, E>;
+  readonly pull: <K = void, A = unknown, E = never>(
+    label: string,
+    declaration: PullDeclaration<Self, R | Self, K, A, E> & KeyRule<K>
+  ) => Pull<Self, K, A, E>;
+  readonly mutation: <I = void, A = unknown, E = never>(
+    label: string,
+    declaration: MutationDeclaration<Self, R | Self, I, A, E, Meta>
+  ) => Mutation<Self, I, A, E, Meta>;
+  readonly mutationStream: <I = void, P = unknown, E = never>(
+    label: string,
+    declaration: MutationStreamDeclaration<Self, R | Self, I, P, E, Meta>
+  ) => MutationStream<Self, I, P, E, Meta>;
+
+  /** Makes targets stale, for something no mutation of this service did. */
+  readonly invalidate: (
+    targets: ReadonlyArray<Target<Self>>,
+    options?: { readonly awaitRefetch?: boolean }
+  ) => Effect.Effect<void, never, Self>;
+  readonly runs: Effect.Effect<Runs<Meta>, never, Self>;
+  /** One layer, so everything built with it shares one cache. */
+  readonly layer: Layer.Layer<Self, never, R>;
+  /** The real layer with some operations replaced. */
+  readonly layerWith: (...fakes: ReadonlyArray<Fake<Self>>) => Layer.Layer<Self, never, R>;
+  /**
+   * The cache alone, over fakes: no backend, and no plugins, which may need services and would add
+   * their timers and storage to a test. An operation without a fake dies and says which one it is.
+   */
+  readonly layerTest: (...fakes: ReadonlyArray<Fake<Self>>) => Layer.Layer<Self>;
+  /** Every operation declared so far. */
+  readonly operations: () => ReadonlyArray<AnyOp>;
+}
+
+const millis = (input: Duration.Input) => Duration.toMillis(input);
+
+/**
+ * Defines a cache-owning data service class along with its `staleTime` / `gcTime` policy, optional
+ * default run `meta`, and service-wide `plugins`.
+ *
+ * **Example** (Declaring a service, query, and mutation with dedupe)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from 'effect';
+ * import { Api } from '@pantrykit/data';
+ *
+ * class Counter extends Api.service<Counter>()('Counter', {
+ *   staleTime: '1 minute',
+ *   gcTime: '5 minutes',
+ * }) {}
+ *
+ * let serverValue = 1;
+ * const getCount = Counter.query('getCount', { fetch: () => Effect.sync(() => serverValue) });
+ * const addCount = Counter.mutation('addCount', {
+ *   run: (by: number) => Effect.sync(() => (serverValue += by)),
+ *   dedupe: (by) => by,
+ *   invalidates: () => [getCount],
+ * });
+ *
+ * await Effect.runPromise(
+ *   Effect.gen(function* () {
+ *     yield* getCount.read();
+ *     yield* addCount(2);
+ *     return yield* getCount.read();
+ *   }).pipe(Effect.provide(Counter.layer))
+ * ); // => 3
+ * ```
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
+ */
+export const service =
+  <Self, R = never>() =>
+  <const Id extends string, Meta extends object = NoMeta>(
+    id: Id,
+    options: ServiceOptions<Meta, R> & ([{}] extends [Meta] ? unknown : { readonly meta: Meta })
+  ): ServiceClass<Self, R, Id, Meta> => {
+    const operations: Array<AnyOp> = [];
+    const declare = <O extends AnyOp>(op: O): O => {
+      operations.push(op);
+      return op;
+    };
+
+    const make = (fakes: ReadonlyArray<Fake<any>>, complete: boolean) => {
+      const replaced = new Map(fakes.map((fake) => [fake.op.id, fake.with]));
+      const functionOf = <F>(op: { readonly id: number }, declared: F): F => {
+        const fake = replaced.get(op.id) as F | undefined;
+        if (fake !== undefined) return fake;
+        if (!complete || (op as AnyOp).kind === 'seeded') return declared;
+        throw new Error(`${id}.${(op as AnyOp).label} was called and has no fake`);
+      };
+      return Effect.gen(function* () {
+        const scope = yield* Effect.scope;
+        let core: Core<Meta> | undefined;
+        const plugins = complete ? undefined : (options.plugins ?? []);
+        const engine = yield* makeEngine({
+          label: id,
+          plugins,
+          canRevoke:
+            plugins === undefined
+              ? () => false
+              : (target) => {
+                  if (target.kind === 'seeded') {
+                    return plugins.length > 0 || operations.some((op) => op.id === target.id && op.use.length > 0);
+                  }
+                  if (target.kind === undefined) {
+                    return operations.some(
+                      (op) => op.kind === 'seeded' && op.tags !== undefined && (plugins.length > 0 || op.use.length > 0)
+                    );
+                  }
+                  return false;
+                },
+          functionOf,
+          provide: (context, engine) =>
+            context.pipe(
+              Context.add(ClientCache, Option.some({ scope, services: context, http: new Map(), rpc: new Map() })),
+              // Functions read other operations of the service they belong to.
+              Context.add(Service as any, {
+                get runs() {
+                  return core!.runs;
+                },
+                get '~writer'() {
+                  return core!['~writer'];
+                },
+                '~engine': engine,
+              } as never)
+            ) as Context.Context<never>,
+        });
+        const writer = yield* makeWriter(engine, functionOf, options.meta ?? {});
+        return (core = { runs: writer.runs as Runs<Meta>, '~engine': engine, '~writer': writer });
+      });
+    };
+
+    const engineOf = (ctx: Context.Context<never>) => (Context.get(ctx, Service as any) as Core<Meta>)['~engine'];
+    const useEngine = <A>(f: (engine: Engine) => A) =>
+      (Service as any).useSync((core: Core<Meta>) => f(core['~engine']));
+    const source = (op: SourceOp) => {
+      const watchFrom = (keys: Stream.Stream<unknown>, how?: FollowOptions) =>
+        Stream.unwrap(
+          useEngine((engine) =>
+            Stream.callback<Result<any, any>>((queue) =>
+              Effect.gen(function* () {
+                const following = follow(engine, op, how, (result) => {
+                  Queue.offerUnsafe(queue, result);
+                });
+                const forget = engine.onClose(() => void Queue.endUnsafe(queue));
+                yield* Effect.addFinalizer(() =>
+                  Effect.sync(() => {
+                    forget();
+                    following.close();
+                  })
+                );
+                yield* Effect.forkScoped(
+                  Stream.runForEach(keys, (key) => Effect.sync(() => following.to(key)))
+                );
+              })
+            )
+          )
+        );
+      return {
+        '~op': op,
+        label: op.label,
+        peek: (key: unknown) => useEngine((engine) => engine.peek(op, key)),
+        watch: (key: unknown) => watchFrom(Stream.succeed(Option.some(key))),
+        watchFrom,
+      };
+    };
+    const query = (op: SourceOp) => {
+      const address = (key: Option.Option<unknown>, where?: (key: any) => boolean) => ({
+        '~address': { id: op.id, label: op.label, key, kind: op.kind, where },
+      });
+      return {
+        ...source(op),
+        ...address(Option.none()),
+        read: (key: unknown) =>
+          Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).readIn(op, key, ctx, false)),
+        refresh: (key: unknown) =>
+          Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).readIn(op, key, ctx, true)),
+        set: (key: unknown, value: unknown) => useEngine((engine) => engine.set(op, key, value)),
+        update: (key: unknown, f: (value: any) => unknown) =>
+          useEngine((engine) => engine.update(op, key, f)),
+        at: (key: unknown) => address(Option.some(key)),
+        where: (accepts: (key: any) => boolean) => address(Option.none(), accepts),
+        entry: (key: unknown, value: unknown) => ({ '~seed': { op, key, value } }),
+        edit: (key: unknown, change: any) => ({ '~edit': { op, key: Option.some(key), change } }),
+        editAll: (change: any) => ({ '~edit': { op, key: Option.none(), change } }),
+      };
+    };
+    const writeOp = (
+      kind: WriteOp['kind'],
+      label: string,
+      declaration: MutationDeclaration<any, any, any, any, any, any>
+    ): WriteOp =>
+      declare({
+        kind,
+        id: nextId(),
+        label,
+        run: declaration.run,
+        invalidates: (input, answer) =>
+          declaration.invalidates(input, answer).map((target) => target['~address']),
+        optimistic:
+          declaration.optimistic &&
+          ((input) => declaration.optimistic!(input).map((edit) => edit['~edit'])),
+        seeds:
+          declaration.seeds &&
+          ((answer, input) => declaration.seeds!(answer, input).map((seed) => seed['~seed'])),
+        serial: declaration.serial,
+        dedupe: declaration.dedupe,
+        awaitRefetch: declaration.awaitRefetch ?? false,
+        meta: declaration.meta ?? {},
+        use: declaration.use ?? [],
+      });
+    const writing = (op: WriteOp) => ({
+      '~op': op,
+      start: (input: unknown, meta?: object) =>
+        Effect.flatMap(Service as any, (core: Core<Meta>) => core['~writer'].start(op, input, meta)),
+      active: Effect.map(Service as any, ({ runs }: Core<Meta>) => activeOf(runs, op)),
+    });
+    /** The label is also the function's name, so a trace or a debugger shows it. */
+    const callable = <F extends object>(op: WriteOp, f: F) =>
+      Object.defineProperties(Object.assign(f, writing(op)), {
+        name: { value: op.label },
+        label: { value: op.label },
+      });
+
+    class Service extends Context.Service<Self, Core<Meta>>()(id) {
+      static query(label: string, declaration: QueryDeclaration<any, any, any, any, any>) {
+        const { fetch, refetch, tags, seeds, use } = declaration;
+        return query(
+          declare({
+            kind: 'query',
+            id: nextId(),
+            label,
+            fetch,
+            refetch,
+            staleMs: millis(declaration.staleTime ?? options.staleTime),
+            gcMs: millis(declaration.gcTime ?? options.gcTime),
+            tags: tags && ((key) => tags(key).map((tag) => tag['~address'])),
+            seeds: seeds && ((value, key) => seeds(value, key).map((seed) => seed['~seed'])),
+            use: use ?? [],
+          })
+        );
+      }
+      static seeded(label: string, { tags, use }: SeededDeclaration<any, any, any> = {}) {
+        return query(
+          declare({
+            kind: 'seeded',
+            id: nextId(),
+            label,
+            fetch: () => Effect.fail(new NotCached({ label })),
+            staleMs: Infinity,
+            gcMs: Infinity,
+            tags: tags && ((key) => tags(key).map((tag) => tag['~address'])),
+            use: use ?? [],
+          })
+        );
+      }
+      static live(label: string, declaration: LiveDeclaration<any, any, any, any>) {
+        const op = declare<SourceOp>({
+          kind: 'live',
+          id: nextId(),
+          label,
+          fetch: declaration.open,
+          staleMs: 0,
+          gcMs: millis(declaration.gcTime ?? options.gcTime),
+          use: declaration.use ?? [],
+        });
+        return {
+          ...source(op),
+          reopen: (key: unknown) =>
+            Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).refresh(op, key)),
+        };
+      }
+      static pull(label: string, declaration: PullDeclaration<any, any, any, any, any>) {
+        const { open, tags, seeds, use } = declaration;
+        const op = declare<SourceOp>({
+          kind: 'pull',
+          id: nextId(),
+          label,
+          fetch: open,
+          staleMs: millis(declaration.staleTime ?? options.staleTime),
+          gcMs: millis(declaration.gcTime ?? options.gcTime),
+          tags: tags && ((key) => tags(key).map((tag) => tag['~address'])),
+          seeds: seeds && ((value, key) => seeds(value, key).map((seed) => seed['~seed'])),
+          use: use ?? [],
+        });
+        const { entry: _, ...rest } = query(op);
+        return {
+          ...rest,
+          pull: (key: unknown) =>
+            Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).pullIn(op, key, ctx)),
+        };
+      }
+      static mutation(label: string, declaration: MutationDeclaration<any, any, any, any, any, any>) {
+        const op = writeOp('mutation', label, declaration);
+        return callable(op, (input: unknown) =>
+          Effect.flatMap(Service as any, (core: Core<Meta>) => core['~writer'].call(op, input))
+        );
+      }
+      static mutationStream(
+        label: string,
+        declaration: MutationStreamDeclaration<any, any, any, any, any, any>
+      ) {
+        const op = writeOp('mutationStream', label, declaration as never);
+        return callable(op, (input: unknown) =>
+          Stream.unwrap(
+            Effect.map(Service as any, (core: Core<Meta>) => core['~writer'].stream(op, input))
+          )
+        );
+      }
+      static invalidate(
+        targets: ReadonlyArray<Target<any>>,
+        how: { readonly awaitRefetch?: boolean } = {}
+      ) {
+        return Effect.contextWith((ctx: Context.Context<never>) => {
+          const engine = engineOf(ctx);
+          const addresses = targets.map((target) => target['~address']);
+          const stale = engine.invalidate(addresses);
+          return how.awaitRefetch === true
+            ? engine.settled(stale, Context.get(ctx, Within))
+            : Effect.void;
+        });
+      }
+      static readonly runs = Effect.map(Service as any, (core: Core<Meta>) => core.runs);
+      static readonly layer = Layer.effect(Service, make([], false) as never);
+      static layerWith(...fakes: ReadonlyArray<Fake<any>>) {
+        return Layer.effect(Service, make(fakes, false) as never);
+      }
+      static layerTest(...fakes: ReadonlyArray<Fake<any>>) {
+        return Layer.effect(Service, make(fakes, true) as never);
+      }
+      static operations() {
+        return operations.slice();
+      }
+    }
+    return Service as unknown as ServiceClass<Self, R, Id, Meta>;
+  };
+
+const activeOf = (runs: Runs<any>, op: WriteOp): Subscribable<ReadonlyArray<Run>> => {
+  const mine = (all: ReadonlyArray<Run>) => all.filter((run) => run.mutation.id === op.id);
+  const same = (a: ReadonlyArray<Run>, b: ReadonlyArray<Run>) =>
+    a.length === b.length && a.every((run, index) => run === b[index]);
+  let last = mine(runs.active.current());
+  const current = () => {
+    const next = mine(runs.active.current());
+    return same(last, next) ? last : (last = next);
+  };
+  return {
+    current,
+    get: Effect.sync(current),
+    subscribe: (listener) => {
+      let seen = current();
+      return runs.active.subscribe(() => {
+        const next = current();
+        if (next === seen) return;
+        seen = next;
+        listener(next);
+      });
+    },
+    changes: Stream.changesWith(Stream.map(runs.active.changes, mine), same),
+  };
+};
+
+/**
+ * Replaces an operation's fetch or write implementation inside `layerWith` or `layerTest` while keeping
+ * cache semantics, optimistic edits, lanes, and invalidations intact.
+ *
+ * @stability experimental
+ * @category testing
+ * @since 0.1.0
+ */
+export const fake = <S, F extends (input: any) => unknown>(
+  operation: { readonly '~op': AnyOp; readonly '~service': S; readonly '~function': F },
+  run: NoInfer<F>
+): Fake<S> => ({ op: operation['~op'], with: run }) as unknown as Fake<S>;
+
+/**
+ * Opts a derived or composite operation into running its real implementation inside `layerTest`.
+ *
+ * @stability experimental
+ * @category testing
+ * @since 0.1.0
+ */
+export const real = <S>(operation: {
+  readonly '~op': AnyOp;
+  readonly '~service': S;
+}): Fake<S> => {
+  const op = operation['~op'];
+  return { op, with: 'fetch' in op ? op.fetch : op.run } as unknown as Fake<S>;
+};

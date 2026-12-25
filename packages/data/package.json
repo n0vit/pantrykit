@@ -1,0 +1,83 @@
+{
+  "name": "@pantrykit/data",
+  "version": "0.1.0",
+  "description": "Effect-first data core, tracked runs, optimistic writes, plugins and React bindings",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "homepage": "https://pantrykit-357.pages.dev/data/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/n0vit/pantrykit.git",
+    "directory": "packages/data"
+  },
+  "bugs": {
+    "url": "https://github.com/n0vit/pantrykit/issues"
+  },
+  "keywords": [
+    "effect",
+    "effect-ts",
+    "data",
+    "cache",
+    "queries",
+    "mutations",
+    "optimistic-updates",
+    "react"
+  ],
+  "sideEffects": false,
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./plugins": {
+      "types": "./dist/plugins/index.d.ts",
+      "import": "./dist/plugins/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    }
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map",
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "LLMS.md",
+    "ai-docs/**/*",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ai-docs/tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "@effect/atom-react": "^4.1.5",
+    "effect": "^4.1.5",
+    "react": "^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@effect/atom-react": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  }
+}
