@@ -1,15 +1,16 @@
 ---
 title: Declaring operations
-description: The five operation kinds, typed contracts, derived queries, optimistic edits and drift checks.
+description: The six operation kinds, typed contracts, derived queries, pull streams, optimistic edits and drift checks.
 ---
 
-## Five operations
+## Six operations
 
 | Word | Function | Extra requirements |
 | --- | --- | --- |
 | `Data.query` | `fetch: (key) => Effect` | nothing |
 | `Data.seeded` | none: `seeds`, `set` and `update` fill it | nothing |
 | `Data.live` | `open: (key) => Stream` | nothing |
+| `Data.pull` | `open: (key) => Stream` | nothing |
 | `Data.mutation` | `run: (input) => Effect` | `invalidates` |
 | `Data.mutationStream` | `run: (input) => Stream` | `invalidates` |
 
@@ -17,6 +18,33 @@ description: The five operation kinds, typed contracts, derived queries, optimis
 `mutation`'s full write contract), a live subscription has no `.read()`, no `staleTime`, no tags and
 never appears in `invalidates`. It pushes every event while watched (even equal consecutive values)
 and reconnects via `.reopen()`.
+
+## Pull streams (`Data.pull` and `usePull`)
+
+For forward infinite feeds or streaming RPCs pulled chunk by chunk, declare `Data.pull` with
+`open: (key) => Stream<A, E, R>` (for example via `Stream.paginate`). Unlike `Data.live`, a pull
+entry accumulates chunks into `{ items, done }` inside the cache with full support for `staleTime`,
+`gcTime`, `tags`, per-chunk `seeds`, optimistic edits, `Plugins.retry` (without retrying end-of-stream
+`Cause.Done`), and automatic `Scope` cleanup on invalidation, GC, or shutdown:
+
+```ts
+export const dishFeed = Data.pull('dishFeed', {
+  open: (search: string) =>
+    Stream.paginate(0, (page) =>
+      http.dishes.list({ query: { search, page } }).pipe(
+        Effect.map(({ rows, total }) => [
+          rows,
+          (page + 1) * PAGE_SIZE < total ? Option.some(page + 1) : Option.none(),
+        ] as const),
+      ),
+    ),
+  tags: () => [DishList],
+  seeds: (rows) => rows.map((row) => dishRow.entry(row.id, row)),
+});
+```
+
+In React, `const { items, done, pulling, pull, refresh } = usePull(dishFeed, search, { keepPrevious: true })`
+subscribes to the cached feed and appends the next chunk on demand.
 
 ## Seeded rows
 

@@ -54,7 +54,7 @@ export const inboxCount = Data.query('inboxCount', {
     ],
   },
   {
-    label: 'Five operations',
+    label: 'Six operations',
     items: [
       {
         name: 'Data.query',
@@ -102,6 +102,28 @@ const todo = yield* todoRow.read(id).pipe(
 
 // Reconnect manually without clearing existing listeners:
 yield* todoEvents.reopen()`,
+      },
+      {
+        name: 'Data.pull',
+        sig: 'Data.pull(label, {\n  open: (key) => Stream<A, E>,\n  tags?, seeds?, staleTime?, gcTime?, use?\n}): Pull<Self, K, A, E>',
+        text: 'Pull-driven accumulating stream (built on Stream.toPull) stored in cache as { items, done }. Supports read/pull/refresh, tags, per-chunk seeds, optimistic edits, retry (without retrying Cause.Done), and automatic Scope cleanup on invalidation, GC, or shutdown.',
+        example: `export const dishFeed = Data.pull('dishFeed', {
+  open: (search: string) =>
+    Stream.paginate(0, (page) =>
+      http.dishes.list({ query: { search, page } }).pipe(
+        Effect.map(({ rows, total }) => [
+          rows,
+          (page + 1) * PAGE_SIZE < total ? Option.some(page + 1) : Option.none(),
+        ] as const),
+      ),
+    ),
+  tags: () => [DishList],
+  seeds: (rows) => rows.map((row) => dishRow.entry(row.id, row)),
+})
+
+// Load chunk 1, then append chunk 2 on demand:
+const first = yield* dishFeed.read('')
+const second = yield* dishFeed.pull('')`,
       },
       {
         name: 'Data.mutation',
@@ -309,6 +331,23 @@ const hooks: ReadonlyArray<Group> = [
 }`,
       },
       {
+        name: 'usePull',
+        sig: 'usePull(op, key?, { keepPrevious? }?): {\n  result: AsyncResult<PullData<A>, E | RE>\n  items: ReadonlyArray<A>; done: boolean; pulling: boolean\n  pull: () => Promise<Exit<PullData<A>, E | RE>>\n  refresh: () => Promise<Exit<PullData<A>, E | RE>>\n}',
+        text: 'Subscribes a component to a Data.pull feed and exposes accumulated items, done, pulling, pull, and refresh. Pass Option.none() to pause fetching and keepPrevious: true to avoid flicker when switching filter keys.',
+        example: `function DishFeed({ search }: { search: string }) {
+  const feed = usePull(dishFeed, search, { keepPrevious: true })
+
+  return (
+    <>
+      <ul>{feed.items.map((d) => <li key={d.id}>{d.name}</li>)}</ul>
+      <button disabled={feed.done || feed.pulling} onClick={() => void feed.pull()}>
+        {feed.done ? 'All loaded' : feed.pulling ? 'Loading…' : 'Load more'}
+      </button>
+    </>
+  )
+}`,
+      },
+      {
         name: 'useMutation',
         sig: 'useMutation(op, { cancelOnUnmount?, showsRun? }?): {\n  start: (input, meta?) => Promise<Exit<A, E | RE>>\n  run?: Run; state: RunResult<A, E | RE, P>; pending: boolean\n}',
         text: 'Starts runs that outlive component unmount by default (set cancelOnUnmount: true for dialogs/searches); start never rejects and resolves with Effect Exit. state starts at Idle and tracks Queued | Running | Success | Failure | Interrupted; showsRun: true tells Plugins.notices that UI renders status inline and promotes it to a toast on unmount.',
@@ -428,7 +467,7 @@ export const openCountAtom = Atom.make((get) =>
       <span class="eyebrow">Step 1 of 3 · API</span>
       <h1>Declare each operation <em>once</em>.</h1>
       <p class="lede">
-        Every operation is an exported constant created by one of five words on your service.
+        Every operation is an exported constant created by one of six words on your service.
         No group builders, no string keys, and no second atom tree to maintain.
       </p>
       <p class="lede" style="font-size:var(--pk-step-0)">The next pages build on this exact service: <a href="/data/runs/">Runs</a> tracks its mutations, and <a href="/data/plugins/">Plugins</a> layers behaviors around it.</p>
@@ -459,7 +498,7 @@ export const openCountAtom = Atom.make((get) =>
     <div class="wrap">
       <div class="section-head">
         <span class="eyebrow">Declaring</span>
-        <h2>One shape, five words.</h2>
+        <h2>One shape, six words.</h2>
         <p>Every declaration takes a label (verified by <code>Api.drift</code>) and one options object.</p>
       </div>
       <ApiTree id="declarations" root="class Data extends Api.service<Data, R>()(...)" caption="service.ts" groups={declarations} />
