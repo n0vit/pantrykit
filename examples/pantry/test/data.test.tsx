@@ -42,6 +42,9 @@ const fakes = [
   // Made from the two faked ones, so its own function will do.
   Api.real(dishes.getDishCost),
   Api.fake(dishes.getPrices, () => Effect.succeed({ leek: 10 })),
+  Api.fake(dishes.dishFeed, () =>
+    Stream.paginate(0, (page) => Effect.succeed([page === 0 ? [soup] : [stew], page === 0 ? Option.some(1) : Option.none()] as const))
+  ),
   Api.fake(kitchen.kitchenEvents, () => Stream.never),
 ];
 
@@ -150,6 +153,24 @@ describe('planner', () => {
       expect(first.state.current()._tag).toBe('Success');
     }).pipe(Effect.provide(over(Data.layerTest(...fakes, imported))));
   });
+
+  effectIt.effect('dishFeed pulls chunks sequentially and supports set, update, refresh, and targets', () =>
+    Effect.gen(function* () {
+      const first = yield* dishes.dishFeed.read('');
+      expect(first).toEqual({ items: [soup], done: false });
+      const second = yield* dishes.dishFeed.pull('');
+      expect(second).toEqual({ items: [soup, stew], done: false });
+      const end = yield* dishes.dishFeed.pull('');
+      expect(end.done).toBe(true);
+      yield* dishes.dishFeed.update('', (d) => ({ ...d, items: [stew] }));
+      expect((yield* dishes.dishFeed.peek('')).pipe(Option.map((d) => d.items))).toEqual(
+        Option.some([stew])
+      );
+      yield* dishes.dishFeed.set('', { items: [soup], done: false });
+      yield* Data.invalidate([dishes.dishFeed.at(''), dishes.dishFeed.where((k) => k === '')]);
+      expect((yield* dishes.dishFeed.refresh('')).items).toEqual([soup, stew]);
+    }).pipe(Effect.provide(over(Data.layerTest(...fakes))))
+  );
 });
 
 describe('a story', () => {

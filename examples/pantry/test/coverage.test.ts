@@ -1,7 +1,7 @@
 /** The example's promise: whatever the library offers, the example (its tests included) uses. */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { Effect, type Layer } from 'effect';
+import { Effect, type Layer, Stream } from 'effect';
 import { Atom } from 'effect/reactivity';
 import { expect, it } from 'vitest';
 import { Api } from '@pantrykit/data';
@@ -35,6 +35,7 @@ const as = {
 class D extends Api.service<D>()('D', { staleTime: 0, gcTime: 0 }) {}
 const q = D.query('q', { fetch: () => Effect.succeed(1) });
 const l = D.live('l', { open: () => null as never });
+const p = D.pull('p', { open: () => Stream.empty });
 const m = D.mutation('m', { run: () => Effect.void, invalidates: () => [] });
 const own = (value: object) =>
   Object.keys(value).filter((name) => !name.startsWith('~') && name !== 'label');
@@ -50,10 +51,11 @@ it('uses every function of the library', () => {
 });
 
 it('uses every operation member', () => {
-  expect(unused([...own(q), ...own(l), ...own(m)], as.member)).toEqual([]);
+  expect(unused([...own(q), ...own(l), ...own(p), ...own(m)], as.member)).toEqual([]);
   expect(
-    unused(['query', 'seeded', 'live', 'mutation', 'mutationStream', 'invalidate', 'layer', 'layerWith', 'layerTest'], (name) =>
-      new RegExp(`Data\\.${name}\\b`)
+    unused(
+      ['query', 'seeded', 'live', 'pull', 'mutation', 'mutationStream', 'invalidate', 'layer', 'layerWith', 'layerTest'],
+      (name) => new RegExp(`Data\\.${name}\\b`)
     )
   ).toEqual([]);
   expect(unused(fields('write/runs.ts', 'Run'), as.member)).toEqual([]);
@@ -63,6 +65,7 @@ it('uses every option', () => {
   const options = [
     ...fields('service.ts', 'CachePolicy'),
     ...fields('service.ts', 'QueryDeclaration'),
+    ...fields('service.ts', 'PullDeclaration'),
     ...fields('service.ts', 'LiveDeclaration'),
     ...fields('service.ts', 'WriteDeclaration'),
     ...fields('service.ts', 'ServiceOptions'),

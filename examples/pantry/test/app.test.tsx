@@ -227,4 +227,17 @@ describe('pantry', () => {
     await openDish('Shakshuka');
     await see('Cooked 2×');
   });
+
+  it('switches Menu to Feed mode and accumulates pages with usePull', async () => {
+    open();
+    await see('13 dishes');
+    await click('Feed', region('Menu'));
+    await see('6 dishes loaded', region('Menu'));
+    await click('Load more', region('Menu'));
+    await see('12 dishes loaded', region('Menu'));
+    await click('Load more', region('Menu'));
+    await see('13 dishes loaded', region('Menu'));
+    await click('Load more', region('Menu'));
+    await see('13 dishes loaded (all)', region('Menu'));
+  });
 });

@@ -1,6 +1,6 @@
-import { Effect, Option, Schema } from 'effect';
+import { Effect, Option, Schema, Stream } from 'effect';
 import * as Plugins from '@pantrykit/data/plugins';
-import { type Dish as DishRow, type DishId, FOR, type Ingredient } from '../../shared/contract.ts';
+import { type Dish as DishRow, type DishId, FOR, type Ingredient, PAGE_SIZE } from '../../shared/contract.ts';
 import { Data, http, rpc } from './service.ts';
 import { Dish, DishList } from './tags.ts';
 
@@ -34,6 +34,24 @@ export const listDishes = Data.query('listDishes', {
   gcTime: '1 minute',
   tags: () => [DishList],
   seeds: ({ rows }) => rows.map((row) => dishRow.entry(row.id, row)),
+  use: [Plugins.retry({ times: 1 })],
+});
+
+/** Pull-driven accumulating dish feed backed by the same paginated list endpoint. */
+export const dishFeed = Data.pull('dishFeed', {
+  open: (search: string) =>
+    Stream.paginate(0, (page) =>
+      http.dishes.list({ query: { search, page } }).pipe(
+        Effect.map(
+          ({ rows, total }) =>
+            [rows, (page + 1) * PAGE_SIZE < total ? Option.some(page + 1) : Option.none()] as const
+        )
+      )
+    ),
+  staleTime: '1 minute',
+  gcTime: '1 minute',
+  tags: () => [DishList],
+  seeds: (rows) => rows.map((row) => dishRow.entry(row.id, row)),
   use: [Plugins.retry({ times: 1 })],
 });
 
@@ -75,6 +93,10 @@ export const renameDish = Data.mutation('renameDish', {
       ...page,
       rows: page.rows.map((row) => (row.id === id ? { ...row, name } : row)),
     })),
+    dishFeed.editAll((feed) => ({
+      ...feed,
+      items: feed.items.map((row) => (row.id === id ? { ...row, name } : row)),
+    })),
   ],
   // The answer is a row, so the row needs no refetch to be right.
   seeds: (row) => [dishRow.entry(row.id, row)],
@@ -101,6 +123,10 @@ export const removeDish = Data.mutation('removeDish', {
       const left = rows.filter((row) => row.id !== id);
       return { rows: left, total: total - (rows.length - left.length) };
     }),
+    dishFeed.editAll((feed) => ({
+      ...feed,
+      items: feed.items.filter((row) => row.id !== id),
+    })),
   ],
   // A failed removal may have landed, so the list is asked again either way; the dish itself only
   // when it is still there.

@@ -3,7 +3,7 @@
  * planner the screens use, against the same server, in one process.
  */
 import { Console, Effect, Layer, Option, Stream } from 'effect';
-import { removeDish, renameDish, importDishes, getDish, listDishes } from './app/data/dishes.ts';
+import { dishFeed, removeDish, renameDish, importDishes, getDish, listDishes } from './app/data/dishes.ts';
 import { Data } from './app/data/service.ts';
 import { listShopping } from './app/data/shopping.ts';
 import { backend, over } from './app/layers.ts';
@@ -41,6 +41,9 @@ const program = Effect.gen(function* () {
   yield* planner.shopFor([first.id]);
   const list = yield* listShopping.read();
   yield* Console.log(`To buy: ${list.map((item) => `${item.name} ${item.grams} g`).join(', ')}`);
+  const feedFirst = yield* dishFeed.read('');
+  const feedMore = yield* dishFeed.pull('');
+  yield* Console.log(`Feed: ${feedFirst.items.length} -> ${feedMore.items.length} dishes`);
   yield* Console.log(`${Data.operations().length} operations declared`);
 });
 
