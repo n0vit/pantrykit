@@ -4,7 +4,7 @@
  * @stability experimental
  * @since 0.1.0
  */
-import { Array as Arr, Equal, Hash, Match, Option, Predicate, Record as Rec, type Schema } from 'effect';
+import { Array as Arr, Equal, Hash, Match, Option, Predicate, type Schema } from 'effect';
 
 /**
  * Structural node for a struct or class group inside a form tree.
@@ -15,7 +15,7 @@ import { Array as Arr, Equal, Hash, Match, Option, Predicate, Record as Rec, typ
  */
 export interface GroupNode {
   readonly _tag: 'Group';
-  readonly fields: Readonly<Record<string, FormNode>>;
+  readonly fields: Readonly<Record<PropertyKey, FormNode>>;
 }
 
 /**
@@ -239,11 +239,10 @@ export const sameInput = (node: FormNode, a: unknown, b: unknown): boolean => {
     case 'Values':
       return node.set && sameMembers(a, b);
     case 'Group': {
-      for (const key in node.fields) {
-        if (
-          Object.hasOwn(node.fields, key) &&
-          !sameInput(node.fields[key]!, read(a, key), read(b, key))
-        ) {
+      const keys = Reflect.ownKeys(node.fields);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i]!;
+        if (!sameInput(node.fields[key]!, read(a, key), read(b, key))) {
           return false;
         }
       }
@@ -287,8 +286,10 @@ export const isEmptyInput = (node: FormNode, input: unknown): boolean => {
     case 'Rows':
       return isEmptyList(input);
     case 'Group': {
-      for (const key in node.fields) {
-        if (Object.hasOwn(node.fields, key) && !isEmptyInput(node.fields[key]!, read(input, key))) {
+      const keys = Reflect.ownKeys(node.fields);
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i]!;
+        if (!isEmptyInput(node.fields[key]!, read(input, key))) {
           return false;
         }
       }
@@ -299,6 +300,19 @@ export const isEmptyInput = (node: FormNode, input: unknown): boolean => {
   }
 };
 
+const mapOwnKeys = (
+  fields: Readonly<Record<PropertyKey, FormNode>>,
+  fn: (node: FormNode) => unknown
+): Record<PropertyKey, unknown> => {
+  const out: Record<PropertyKey, unknown> = {};
+  const keys = Reflect.ownKeys(fields);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    out[key] = fn(fields[key]!);
+  }
+  return out;
+};
+
 /** @internal */
 export const emptyOf = (node: FormNode): unknown =>
   Match.valueTags(node, {
@@ -306,7 +320,7 @@ export const emptyOf = (node: FormNode): unknown =>
     AsIs: ({ empty }) => empty,
     Values: () => [],
     Rows: () => [],
-    Group: ({ fields }) => Rec.map(fields, emptyOf),
+    Group: ({ fields }) => mapOwnKeys(fields, emptyOf),
     Union: ({ members }) => emptyOf(members[0].group),
     OptionalGroup: () => Option.none(),
     Pick: () => Option.none(),

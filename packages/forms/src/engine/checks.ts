@@ -20,7 +20,11 @@ const withState =
   (id: CheckId, state: CheckState) =>
   (checks: Checks): Checks => ({ ...checks, states: new Map(checks.states).set(id, state) });
 
-const started = (id: CheckId, value: unknown) => withState(id, { _tag: 'Running', for: value });
+const started = (id: CheckId, value: unknown) => (checks: Checks): Checks => {
+  const existing = checks.states.get(id);
+  if (existing?._tag === 'Running' && Equal.equals(existing.for, value)) return checks;
+  return withState(id, { _tag: 'Running', for: value })(checks);
+};
 const settled = (id: CheckId, value: unknown, issue: Option.Option<FieldIssue>) =>
   withState(id, { _tag: 'Settled', for: value, issue });
 const failed = (id: CheckId, value: unknown) => withState(id, { _tag: 'Failed', for: value });
@@ -159,6 +163,30 @@ const pending = <I, O>(
   return out ?? EMPTY_PATHS;
 };
 
+const failedChecks = <I, O>(
+  spec: FormSpec<I, O>,
+  checks: Checks,
+  d: Draft<I>
+): ReadonlyArray<readonly [AsyncCheck<I, unknown>, unknown]> => {
+  if (checks.stopped || (spec.checks.length === 0 && spec.rowChecks.length === 0)) {
+    return [];
+  }
+  const list = checksOf(spec, d);
+  if (list.length === 0) return [];
+  const input = Draft.input(d);
+  let out: Array<readonly [AsyncCheck<I, unknown>, unknown]> | undefined;
+  for (let i = 0; i < list.length; i++) {
+    const check = list[i]!;
+    const state = checks.states.get(check.id);
+    if (state?._tag !== 'Failed') continue;
+    const selected = selectedFor(check, input);
+    if (Option.isSome(selected) && Equal.equals(state.for, selected.value)) {
+      (out ??= []).push([check, selected.value]);
+    }
+  }
+  return out ?? [];
+};
+
 export const Checks = {
   empty,
   started,
@@ -169,6 +197,7 @@ export const Checks = {
   rowCheckInstances,
   issues,
   pending,
+  failedChecks,
   state: (checks: Checks, id: CheckId): Option.Option<CheckState> =>
     Option.fromNullishOr(checks.states.get(id)),
 };

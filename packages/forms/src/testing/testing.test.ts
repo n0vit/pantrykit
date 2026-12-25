@@ -156,11 +156,17 @@ describe('FormTest.make harness', () => {
       const third = yield* gate.nextCall;
       expect(yield* second.isInterrupted).toBe(true);
 
-      // Fail causes invalid state; next edit retries.
+      // Fail causes invalid state; submit automatically retries failed checks once.
       yield* third.fail(new Error('timeout'));
       yield* t.settle;
       expect(t.submitState()._tag).toBe('Invalid');
-      const err = yield* Effect.flip(t.submit());
+      const retrySubmit = yield* Effect.flip(t.submit()).pipe(Effect.forkChild);
+      yield* t.settle;
+      const retried = yield* gate.nextCall;
+      expect(retried.value).toStrictEqual(Option.some('Third'));
+      yield* retried.fail(new Error('timeout again'));
+      yield* t.settle;
+      const err = yield* Fiber.join(retrySubmit);
       expect(err).toBeInstanceOf(FormInvalid);
 
       yield* t.type(title, Option.some('Fourth'));
@@ -169,7 +175,7 @@ describe('FormTest.make harness', () => {
       yield* fourth.pass;
       yield* t.settle;
       expect((yield* t.submit()).title).toBe('Fourth');
-      expect((yield* gate.calls).length).toBe(4);
+      expect((yield* gate.calls).length).toBe(5);
     })
   );
 

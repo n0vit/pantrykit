@@ -54,7 +54,7 @@ type Issue = Validation<unknown>['issues'][number];
 export type Outcome =
   | { readonly _tag: 'Omit' }
   | { readonly _tag: 'Present'; readonly value: unknown }
-  | { readonly _tag: 'Failed'; readonly issues: ReadonlyArray<Issue> };
+  | { readonly _tag: 'Failed'; readonly issues: ReadonlyArray<Issue>; readonly missing?: boolean };
 
 const omit: Outcome = { _tag: 'Omit' };
 const present = (value: unknown): Outcome => ({ _tag: 'Present', value });
@@ -135,6 +135,7 @@ export const adaptPlan = (
   const emptyInput = emptyOf(node);
   const missing: Outcome = {
     _tag: 'Failed',
+    missing: true,
     issues: issuesOf(new SchemaIssue.MissingKey(field.ast.context?.annotations)),
   };
   return (input) => {
@@ -210,24 +211,25 @@ const ALL_ERRORS = { parseOptions: { errors: 'all' as const } };
  */
 export const groupPlan = (
   domain: Schema.Top,
-  fields: Readonly<Record<string, FieldPlan>>
+  fields: Readonly<Record<PropertyKey, FieldPlan>>
 ): CompositePlan => {
-  const entries = Object.entries(fields);
-  const keyIndex = new Map<string, number>(entries.map(([key], idx) => [key, idx]));
+  const keys = Reflect.ownKeys(fields);
+  const keyIndex = new Map<PropertyKey, number>(keys.map((key, idx) => [key, idx]));
   const parse = SchemaParser.makeEffect(domain);
 
   return memoised((input) => {
-    const assembled: Record<string, unknown> = {};
-    let failed: Array<readonly [string, ReadonlyArray<Issue>]> | undefined;
-    let failedKeys: Set<string> | undefined;
+    const assembled: Record<PropertyKey, unknown> = {};
+    let failed: Array<readonly [PropertyKey, ReadonlyArray<Issue>]> | undefined;
+    let failedKeys: Set<PropertyKey> | undefined;
 
-    for (let i = 0; i < entries.length; i++) {
-      const [key, plan] = entries[i]!;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      const plan = fields[key]!;
       const outcome = plan(read(input, key));
       if (outcome._tag === 'Present') {
         assembled[key] = outcome.value;
       } else if (outcome._tag === 'Failed') {
-        assembled[key] = gap;
+        if (!outcome.missing) assembled[key] = gap;
         if (failed === undefined) {
           failed = [];
           failedKeys = new Set();
@@ -256,7 +258,7 @@ export const groupPlan = (
     const merged: Array<Issue> = [];
     for (let i = 0; i < own.issues.length; i++) {
       const issue = own.issues[i]!;
-      if (issue.path.length > 0 && !failedKeys!.has(String(issue.path[0]))) {
+      if (issue.path.length > 0 && !failedKeys!.has(issue.path[0]!)) {
         merged.push(issue);
       }
     }
@@ -270,7 +272,7 @@ export const groupPlan = (
       value: Option.none(),
       issues: Arr.sort(
         merged,
-        Order.mapInput(Order.Number, (issue: Issue) => keyIndex.get(String(issue.path[0])) ?? -1)
+        Order.mapInput(Order.Number, (issue: Issue) => keyIndex.get(issue.path[0]!) ?? -1)
       ),
     };
   });

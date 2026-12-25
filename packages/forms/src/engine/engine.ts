@@ -26,8 +26,9 @@ import {
   FormSaving,
 } from '../errors.ts';
 import { Observable, type Subscribable } from '../observable.ts';
-import type { ListLength } from '../schema/index.ts';
+import { arrayOf, type ListLength } from '../schema/index.ts';
 import { Batcher } from './batch.ts';
+import { Checks } from './checks.ts';
 import { Draft } from './draft.ts';
 import {
   applyFact,
@@ -56,12 +57,14 @@ import {
   FormPath,
   nodeAt,
   type PathKey,
+  pathKey,
   type PathTopic,
   Segment,
+  valueElementIndexAt,
   type VariantGuard,
 } from './path.ts';
 import type { FormPlugin } from './plugins.ts';
-import type { Tree } from './tree.ts';
+import { DraftTree, type Tree } from './tree.ts';
 
 export { applyFact, FormCommand, FormEvent, FormFact, FormOutcome, replayFacts };
 
@@ -330,11 +333,15 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
           let cancelled = false;
           batcher.enqueue(() => {
             if (cancelled) return;
+            let result: Effect.Effect<A, E>;
             try {
-              resume(Effect.fromResult(work()));
+              result = Effect.fromResult(work());
             } catch (error) {
-              resume(Effect.die(error));
+              result = Effect.die(error);
             }
+            batcher.afterFlush(() => {
+              if (!cancelled) resume(result);
+            });
           });
           return Effect.sync(() => {
             cancelled = true;
@@ -456,11 +463,14 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
       );
     };
 
+    const checkFibers = yield* FiberMap.make<CheckId>();
+
     const watch = (check: AsyncCheck<I, unknown>) =>
       triggers(check).pipe(
         Stream.debounce(check.debounce ?? DEFAULT_DEBOUNCE),
-        Stream.switchMap((value) => Stream.fromEffect(runCheck(check, value))),
-        Stream.runDrain,
+        Stream.runForEach((value) =>
+          FiberMap.run(checkFibers, check.id, runCheck(check, value)).pipe(Effect.asVoid)
+        ),
         Effect.forkScoped
       );
 
@@ -468,11 +478,9 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
 
     const watchRows = (check: RowCheck<I, unknown, unknown>) =>
       Effect.gen(function* () {
-        const runs = yield* FiberMap.make<CheckId>();
         const seen = new Map<CheckId, Seen<I>>();
         const delay = check.debounce ?? DEFAULT_DEBOUNCE;
         let lastTree: Tree | undefined;
-        let hadFailed = false;
 
         const consider = (m: FormModel<I>, input: I, instance: AsyncCheck<I, unknown>) =>
           Effect.try({
@@ -481,7 +489,6 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
           }).pipe(
             Effect.flatMap((value) => {
               const state = FormModel.checkState(m, instance.id);
-              if (Option.exists(state, (s) => s._tag === 'Failed')) hadFailed = true;
               const should = shouldRun(
                 state,
                 Option.fromUndefinedOr(seen.get(instance.id)),
@@ -491,7 +498,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
               seen.set(instance.id, { value, input });
               return should
                 ? FiberMap.run(
-                    runs,
+                    checkFibers,
                     instance.id,
                     Effect.sleep(delay).pipe(Effect.andThen(runCheck(instance, value)))
                   ).pipe(Effect.asVoid)
@@ -506,9 +513,8 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
           Stream.runForEach((m) => {
             if (Option.isNone(m.draft)) return Effect.void;
             const d = m.draft.value;
-            if (d.tree === lastTree && !hadFailed) return Effect.void;
+            if (d.tree === lastTree) return Effect.void;
             lastTree = d.tree;
-            hadFailed = false;
             const instances = FormModel.rowCheckInstances(m, check);
             const live = new Set<CheckId>();
             for (let i = 0; i < instances.length; i++) live.add(instances[i]!.id);
@@ -517,7 +523,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
               if (!live.has(id)) gone.push(id);
             }
             for (let i = 0; i < gone.length; i++) seen.delete(gone[i]!);
-            return Effect.forEach(gone, (id) => FiberMap.remove(runs, id), {
+            return Effect.forEach(gone, (id) => FiberMap.remove(checkFibers, id), {
               discard: true,
             }).pipe(
               Effect.andThen(
@@ -608,15 +614,43 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
         });
       });
 
+    const retryFailedChecks = (claiming: boolean): Effect.Effect<void, FormSaving> =>
+      runQueued(() => {
+        const m = model.current();
+        if (claiming && FormModel.isSaving(m)) {
+          return Result.fail(new FormSaving());
+        }
+        if (m.checks.stopped || Option.isNone(m.draft)) {
+          return Result.succeed<ReadonlyArray<readonly [AsyncCheck<I, unknown>, unknown]>>([]);
+        }
+        const failed = Checks.failedChecks(spec, m.checks, m.draft.value);
+        for (let i = 0; i < failed.length; i++) {
+          const [check, value] = failed[i]!;
+          applyEventInner(FormEvent.CheckStarted({ id: check.id, value }));
+        }
+        return Result.succeed(failed);
+      }).pipe(
+        Effect.flatMap((failed) =>
+          failed.length === 0
+            ? Effect.void
+            : Effect.forEach(
+                failed,
+                ([check, value]) => FiberMap.run(checkFibers, check.id, runCheck(check, value)),
+                { discard: true }
+              )
+        )
+      );
+
     const whenChecked = (
       claiming: boolean,
-      restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>
+      restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+      retried = false
     ): Effect.Effect<O, FormNotReady | FormInvalid | FormSaving> =>
-      restore(untilChecked).pipe(
+      (retried ? Effect.void : retryFailedChecks(claiming)).pipe(
         Effect.andThen(decided(claiming)),
         Effect.flatMap(
           Option.match({
-            onNone: () => whenChecked(claiming, restore),
+            onNone: () => restore(untilChecked).pipe(Effect.andThen(whenChecked(claiming, restore, true))),
             onSome: (value) => Effect.succeed(value),
           })
         )
@@ -643,10 +677,15 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
       field: topField,
       edit,
       editMany,
-      touch: (field) =>
-        field[BindingKey] === binding
-          ? run(FormEvent.Touch({ path: field.path }))
-          : Effect.die(new Error('Form.touch: the field belongs to another form or to no form')),
+      touch: (field) => {
+        if (field[BindingKey] !== binding) {
+          return Effect.die(
+            new Error('Form.touch: the field belongs to another form or to no form')
+          );
+        }
+        const on = variantsOf(field);
+        return run(FormEvent.Touch(on.length === 0 ? { path: field.path } : { path: field.path, on }));
+      },
       source: (value) => run(FormEvent.Source({ value })),
       seed: (input) =>
         apply(FormEvent.Seed({ input })).pipe(Effect.asVoid),
@@ -654,12 +693,21 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
       serverIssues: (issues, opts) =>
         Option.match(Option.fromUndefinedOr(opts?.under), {
           onNone: () => run(FormEvent.ServerIssues({ issues })),
-          onSome: (under) =>
-            under[BindingKey] === binding
-              ? run(FormEvent.ServerIssues({ issues, under: under.path }))
-              : Effect.die(
-                  new Error('Form.serverIssues: the field belongs to another form or to no form')
-                ),
+          onSome: (under) => {
+            if (under[BindingKey] !== binding) {
+              return Effect.die(
+                new Error('Form.serverIssues: the field belongs to another form or to no form')
+              );
+            }
+            const on = variantsOf(under);
+            return run(
+              FormEvent.ServerIssues({
+                issues,
+                under: under.path,
+                ...(on.length === 0 ? {} : { on }),
+              })
+            );
+          },
         }),
       submit,
       commit: (submitted) => run(FormEvent.Commit({ submitted })),
@@ -672,6 +720,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
       ),
       decide: whenChecked(false, (effect) => effect),
       validChanges: model.changes.pipe(
+        Stream.filter((m) => !FormModel.isChecking(spec, m)),
         Stream.filterMap((m) => FormModel.decide(spec, m)),
         Stream.changesWith(Equal.equals)
       ),
@@ -739,16 +788,20 @@ const LIST_READING_TOPICS: ReadonlyArray<PathTopic> = [
  */
 export const changes = <A>(field: FieldApi<A>): Stream.Stream<Option.Option<A>> => {
   const binding = field[BindingKey];
-  return binding._tag === 'Form'
-    ? pathStream(
-        binding,
-        field.path,
-        VALUE_TOPICS,
-        (m) =>
-          Option.flatMap(FormModel.valueAt(m, field.path), Result.getSuccess) as Option.Option<A>,
-        Equal.equals
-      )
-    : Stream.die(new Error('Form.changes: the field belongs to no form'));
+  if (binding._tag !== 'Form') {
+    return Stream.die(new Error('Form.changes: the field belongs to no form'));
+  }
+  const on = variantsOf(field);
+  return pathStream(
+    binding,
+    field.path,
+    VALUE_TOPICS,
+    (m) =>
+      FormModel.matchesVariants(m, on)
+        ? (Option.flatMap(FormModel.valueAt(m, field.path), Result.getSuccess) as Option.Option<A>)
+        : Option.none<A>(),
+    Equal.equals
+  );
 };
 
 /**
@@ -770,12 +823,20 @@ const sameFieldReading = <A>(a: FieldReading<A>, b: FieldReading<A>): boolean =>
 const readingIn = <A>(
   binding: FieldBinding,
   path: FormPath,
+  on: ReadonlyArray<VariantGuard>,
   m: FormModel<unknown>
-): FieldReading<A> => ({
-  input: Option.flatMap(FormModel.valueAt(m, path), Result.getSuccess) as Option.Option<A>,
-  initial: FormModel.initialAt(m, path) as Option.Option<A>,
-  blocked: FormModel.isBlockedAt(binding.spec, m, path),
-});
+): FieldReading<A> =>
+  FormModel.matchesVariants(m, on)
+    ? {
+        input: Option.flatMap(FormModel.valueAt(m, path), Result.getSuccess) as Option.Option<A>,
+        initial: FormModel.initialAt(m, path) as Option.Option<A>,
+        blocked: FormModel.isBlockedAt(binding.spec, m, path),
+      }
+    : {
+        input: Option.none<A>(),
+        initial: Option.none<A>(),
+        blocked: false,
+      };
 
 /**
  * Reads a field's current snapshot; dies if the field belongs to no form.
@@ -786,9 +847,11 @@ const readingIn = <A>(
  */
 export const reading = <A>(field: FieldApi<A>): Effect.Effect<FieldReading<A>> => {
   const binding = field[BindingKey];
-  return binding._tag === 'Form'
-    ? Effect.sync(() => readingIn<A>(binding, field.path, binding.current()))
-    : Effect.die(new Error('Form.reading: the field belongs to no form'));
+  if (binding._tag !== 'Form') {
+    return Effect.die(new Error('Form.reading: the field belongs to no form'));
+  }
+  const on = variantsOf(field);
+  return Effect.sync(() => readingIn<A>(binding, field.path, on, binding.current()));
 };
 
 /**
@@ -801,15 +864,17 @@ export const reading = <A>(field: FieldApi<A>): Effect.Effect<FieldReading<A>> =
  */
 export const readings = <A>(field: FieldApi<A>): Stream.Stream<FieldReading<A>> => {
   const binding = field[BindingKey];
-  return binding._tag === 'Form'
-    ? pathStream(
-        binding,
-        field.path,
-        READING_TOPICS,
-        (m) => readingIn<A>(binding, field.path, m),
-        sameFieldReading
-      )
-    : Stream.die(new Error('Form.readings: the field belongs to no form'));
+  if (binding._tag !== 'Form') {
+    return Stream.die(new Error('Form.readings: the field belongs to no form'));
+  }
+  const on = variantsOf(field);
+  return pathStream(
+    binding,
+    field.path,
+    READING_TOPICS,
+    (m) => readingIn<A>(binding, field.path, on, m),
+    sameFieldReading
+  );
 };
 
 /**
@@ -829,8 +894,17 @@ const sameListReading = <A>(a: ListReading<A>, b: ListReading<A>): boolean =>
 const listReadingIn = <A>(
   binding: FieldBinding,
   path: FormPath,
+  on: ReadonlyArray<VariantGuard>,
   m: FormModel<unknown>
 ): ListReading<A> => {
+  if (!FormModel.matchesVariants(m, on)) {
+    return {
+      input: Option.none<ReadonlyArray<A>>(),
+      initial: Option.none<ReadonlyArray<A>>(),
+      blocked: false,
+      blockedRows: EMPTY_SET,
+    };
+  }
   const analysis = Issues.analysisOf(binding.spec, m);
   const clean =
     Option.isSome(analysis) &&
@@ -846,15 +920,56 @@ const listReadingIn = <A>(
       blockedRows: EMPTY_SET,
     };
   }
-  const keys = FormModel.rowKeys(m, path);
+  const node = nodeAt(binding.spec.root, path);
   let blockedRows: Set<number> | undefined;
-  for (let index = 0; index < keys.length; index++) {
-    if (FormModel.isBlockedAt(binding.spec, m, FormPath.append(path, Segment.Row({ key: keys[index]! })))) {
-      (blockedRows ??= new Set()).add(index);
+  if (Option.exists(node, (found) => found._tag === 'Values')) {
+    const items = arrayOf(
+      Option.getOrUndefined(Option.flatMap(FormModel.valueAt(m, path), Result.getSuccess))
+    );
+    const listKey = pathKey(path);
+    if (Option.isSome(analysis) && Option.isSome(m.draft)) {
+      const hasListCheck =
+        analysis.value.pendingUnder.has(listKey) ||
+        analysis.value.checks.issues.some((issue) => pathKey(issue.path) === listKey);
+      if (hasListCheck) {
+        if (items.length > 0) {
+          blockedRows = new Set();
+          for (let index = 0; index < items.length; index++) blockedRows.add(index);
+        }
+      } else {
+        const d = m.draft.value;
+        const rowKeyAt = DraftTree.rowKeyAt(d.tree);
+        const rawIssues = analysis.value.schema.rawIssues;
+        for (let i = 0; i < rawIssues.length; i++) {
+          const found = valueElementIndexAt(
+            binding.spec.root,
+            rowKeyAt,
+            d.tree.value,
+            listKey,
+            rawIssues[i]!.path
+          );
+          if (Option.isSome(found) && found.value < items.length) {
+            (blockedRows ??= new Set()).add(found.value);
+          }
+        }
+      }
+    }
+  } else {
+    const keys = FormModel.rowKeys(m, path);
+    for (let index = 0; index < keys.length; index++) {
+      if (
+        FormModel.isBlockedAt(
+          binding.spec,
+          m,
+          FormPath.append(path, Segment.Row({ key: keys[index]! }))
+        )
+      ) {
+        (blockedRows ??= new Set()).add(index);
+      }
     }
   }
   return {
-    ...readingIn<ReadonlyArray<A>>(binding, path, m),
+    ...readingIn<ReadonlyArray<A>>(binding, path, on, m),
     blockedRows: blockedRows ?? EMPTY_SET,
   };
 };
@@ -871,16 +986,18 @@ export const listReadings = <A>(
   field: FieldApi<ReadonlyArray<A>>
 ): Stream.Stream<ListReading<A>> => {
   const binding = field[BindingKey];
-  return binding._tag === 'Form'
-    ? pathStream(
-        binding,
-        field.path,
-        LIST_READING_TOPICS,
-        (m) => listReadingIn<A>(binding, field.path, m),
-        sameListReading,
-        true
-      )
-    : Stream.die(new Error('Form.listReadings: the field belongs to no form'));
+  if (binding._tag !== 'Form') {
+    return Stream.die(new Error('Form.listReadings: the field belongs to no form'));
+  }
+  const on = variantsOf(field);
+  return pathStream(
+    binding,
+    field.path,
+    LIST_READING_TOPICS,
+    (m) => listReadingIn<A>(binding, field.path, on, m),
+    sameListReading,
+    true
+  );
 };
 
 /**
@@ -894,9 +1011,11 @@ export const listReading = <A>(
   field: FieldApi<ReadonlyArray<A>>
 ): Effect.Effect<ListReading<A>> => {
   const binding = field[BindingKey];
-  return binding._tag === 'Form'
-    ? Effect.sync(() => listReadingIn<A>(binding, field.path, binding.current()))
-    : Effect.die(new Error('Form.listReading: the field belongs to no form'));
+  if (binding._tag !== 'Form') {
+    return Effect.die(new Error('Form.listReading: the field belongs to no form'));
+  }
+  const on = variantsOf(field);
+  return Effect.sync(() => listReadingIn<A>(binding, field.path, on, binding.current()));
 };
 
 /**

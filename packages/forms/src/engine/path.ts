@@ -128,9 +128,22 @@ export const FormPath = {
  */
 export type PathKey = string & Brand.Brand<'PathKey'>;
 
+const symbolIds = new Map<symbol, number>();
+const symbolsById = new Map<number, symbol>();
+let nextSymbolId = 0;
+
+const symbolIdOf = (key: symbol): number => {
+  const existing = symbolIds.get(key);
+  if (existing !== undefined) return existing;
+  const id = nextSymbolId++;
+  symbolIds.set(key, id);
+  symbolsById.set(id, key);
+  return id;
+};
+
 const segmentToken = Segment.$match({
   Key: ({ key }): ReadonlyArray<string> =>
-    typeof key === 'symbol' ? ['symbol', key.description ?? ''] : ['key', String(key)],
+    typeof key === 'symbol' ? ['symbol', String(symbolIdOf(key))] : ['key', String(key)],
   Row: ({ key }): ReadonlyArray<string> => ['row', key],
   Some: (): ReadonlyArray<string> => ['some'],
 });
@@ -144,8 +157,25 @@ const pathPrefixes = new WeakMap<FormPath, ReadonlyArray<PathKey>>();
 export const segmentKey = (segment: Segment): string =>
   getOrMake(segmentKeys, segment, () => segmentToken(segment).join(':'));
 
+/** @internal */
+export const segmentFromKey = (name: string): Segment => {
+  if (name.startsWith('key:')) return Segment.Key({ key: name.slice(4) });
+  if (name.startsWith('row:')) return Segment.Row({ key: name.slice(4) as RowKey });
+  if (name.startsWith('symbol:')) {
+    const raw = name.slice(7);
+    const id = Number(raw);
+    const known = Number.isInteger(id) && raw === String(id) ? symbolsById.get(id) : undefined;
+    return Segment.Key({ key: known ?? Symbol(raw) });
+  }
+  if (name === 'some') return Segment.Some();
+  return Segment.Key({ key: name });
+};
+
 const segmentJsonOf = (segment: Segment): string =>
   getOrMake(segmentJson, segment, () => JSON.stringify(segmentToken(segment)));
+
+/** @internal */
+export const segmentToJson = (segment: Segment): string => segmentJsonOf(segment);
 
 /**
  * Computes the canonical `PathKey` for a `FormPath`. Cached in a `WeakMap` so `FormPath` objects
@@ -244,14 +274,14 @@ export type RowKeyAt = (list: FormPath, index: number) => Option.Option<RowKey>;
 
 const memberOwning = (
   union: UnionNode,
-  name: string
+  key: PropertyKey
 ): Option.Option<UnionNode['members'][number]> =>
-  Arr.findFirst(union.members, (member) => Object.hasOwn(member.group.fields, name));
+  Arr.findFirst(union.members, (member) => Object.hasOwn(member.group.fields, key));
 
 const memberFor = (union: UnionNode, next: Option.Option<PropertyKey>, value: unknown): GroupNode =>
   findMember(union, value).pipe(
     Option.orElse(() =>
-      Option.flatMap(next, (key) => memberOwning(union, String(key))).pipe(
+      Option.flatMap(next, (key) => memberOwning(union, key)).pipe(
         Option.map((member) => member.group)
       )
     ),
@@ -267,10 +297,10 @@ const issueWalk = (rowKeyAt: RowKeyAt) => {
   ): Option.Option<FormPath> => {
     const [key, ...tail] = rest;
     if (key === undefined) return Option.some(path);
-    const name = String(key);
-    return Option.fromUndefinedOr(node.fields[name]).pipe(
+    if (!Object.hasOwn(node.fields, key)) return Option.none();
+    return Option.fromUndefinedOr(node.fields[key]).pipe(
       Option.flatMap((child) =>
-        into(child, tail, FormPath.append(path, Segment.Key({ key: name })), read(value, name))
+        into(child, tail, FormPath.append(path, Segment.Key({ key })), read(value, key))
       )
     );
   };
@@ -347,12 +377,110 @@ export const fromSchemaPath = (
   input?: unknown
 ): Option.Option<FormPath> => issueWalk(rowKeyAt)(root, schemaPath, FormPath.of(), input);
 
-const childNamed = (node: FormNode, name: string): Option.Option<FormNode> =>
+/** @internal */
+export const valueElementIndexAt = (
+  root: GroupNode,
+  rowKeyAt: RowKeyAt,
+  input: unknown,
+  targetListKey: PathKey,
+  schemaPath: ReadonlyArray<PropertyKey>
+): Option.Option<number> => {
+  const intoGroup = (
+    node: GroupNode,
+    rest: ReadonlyArray<PropertyKey>,
+    path: FormPath,
+    value: unknown
+  ): Option.Option<number> => {
+    const [key, ...tail] = rest;
+    if (key === undefined || !Object.hasOwn(node.fields, key)) return Option.none();
+    return Option.fromUndefinedOr(node.fields[key]).pipe(
+      Option.flatMap((child) =>
+        into(child, tail, FormPath.append(path, Segment.Key({ key })), read(value, key))
+      )
+    );
+  };
+
+  const intoComposite = (
+    node: GroupNode | UnionNode,
+    rest: ReadonlyArray<PropertyKey>,
+    path: FormPath,
+    value: unknown
+  ): Option.Option<number> =>
+    intoGroup(
+      node._tag === 'Union' ? memberFor(node, Option.fromNullishOr(rest[0]), value) : node,
+      rest,
+      path,
+      value
+    );
+
+  const intoOption = (
+    inner: GroupNode | UnionNode,
+    rest: ReadonlyArray<PropertyKey>,
+    path: FormPath,
+    value: unknown
+  ): Option.Option<number> =>
+    rest.length === 0
+      ? Option.none()
+      : intoComposite(inner, rest, FormPath.append(path, Segment.Some()), someValue(value));
+
+  const intoRows = (
+    list: Extract<FormNode, { _tag: 'Rows' }>,
+    rest: ReadonlyArray<PropertyKey>,
+    path: FormPath,
+    value: unknown
+  ): Option.Option<number> => {
+    const [index, ...tail] = rest;
+    if (index === undefined || !Predicate.isNumber(index)) return Option.none();
+    return Option.flatMap(rowKeyAt(path, index), (rowKey) =>
+      intoComposite(
+        list.element,
+        tail,
+        FormPath.append(path, Segment.Row({ key: rowKey })),
+        arrayOf(value)[index]
+      )
+    );
+  };
+
+  const into = (
+    node: FormNode,
+    rest: ReadonlyArray<PropertyKey>,
+    path: FormPath,
+    value: unknown
+  ): Option.Option<number> =>
+    Match.valueTags(node, {
+      Value: () => Option.none(),
+      AsIs: () => Option.none(),
+      Values: () =>
+        pathKey(path) === targetListKey && Predicate.isNumber(rest[0])
+          ? Option.some(rest[0])
+          : Option.none(),
+      Group: (group) => intoGroup(group, rest, path, value),
+      Union: (union) => intoComposite(union, rest, path, value),
+      Rows: (list) => intoRows(list, rest, path, value),
+      OptionalGroup: ({ group }) => intoOption(group, rest, path, value),
+      Pick: ({ union }) => intoOption(union, rest, path, value),
+    });
+
+  return intoGroup(root, schemaPath, FormPath.of(), input);
+};
+
+/** @internal */
+export const hasRowSegment = (path: FormPath): boolean => {
+  const segments = path.segments;
+  for (let i = 0; i < segments.length; i++) {
+    if (segments[i]!._tag === 'Row') return true;
+  }
+  return false;
+};
+
+const childNamed = (node: FormNode, key: PropertyKey): Option.Option<FormNode> =>
   Match.value(node).pipe(
-    Match.tag('Group', ({ fields }) => Option.fromNullishOr(fields[name])),
+    Match.tag('Group', ({ fields }) =>
+      Object.hasOwn(fields, key) ? Option.fromNullishOr(fields[key]) : Option.none<FormNode>()
+    ),
     Match.tag('Union', (union) =>
-      memberOwning(union, name).pipe(
-        Option.flatMap((member) => Option.fromNullishOr(member.group.fields[name]))
+      memberOwning(union, key).pipe(
+        Option.flatMap((member) => Option.fromNullishOr(member.group.fields[key]))
       )
     ),
     Match.orElse(() => Option.none<FormNode>())
@@ -364,7 +492,7 @@ export const nodeAt = (root: GroupNode, path: FormPath): Option.Option<FormNode>
     (current, segment) =>
       Option.flatMap(current, (node) =>
         Segment.$match(segment, {
-          Key: ({ key }) => childNamed(node, String(key)),
+          Key: ({ key }) => childNamed(node, key),
           Row: () => (node._tag === 'Rows' ? Option.some<FormNode>(node.element) : Option.none()),
           Some: () => insideOption(node).pipe(Option.orElseSome((): FormNode => node)),
         })

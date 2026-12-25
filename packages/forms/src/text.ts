@@ -42,7 +42,9 @@ export const converterOf = <A>(codec: TextCodec<A>): TextConverter<A> => ({
     Result.mapError(
       Schema.decodeUnknownResult(codec)(text),
       (error): FieldIssue => ({
-        message: SchemaIssue.makeFormatterStandardSchemaV1()(error.issue).issues[0]?.message ?? '',
+        message:
+          SchemaIssue.makeFormatterStandardSchemaV1()(error.issue).issues[0]?.message ||
+          'Invalid value',
         path: [],
       })
     ),
@@ -110,10 +112,16 @@ export const textOnExternalValue = <A>(
   state: TextState<A>,
   value: Option.Option<A>,
   rejected: Option.Option<string>
-): TextState<A> =>
-  Equal.equals(value, state.seen) && !(state.rejecting && Option.isNone(rejected))
+): TextState<A> => {
+  if (Option.isSome(rejected)) {
+    return state.rejecting && state.text === rejected.value && Equal.equals(value, state.seen)
+      ? state
+      : { text: rejected.value, seen: value, rejecting: true };
+  }
+  return !state.rejecting && Equal.equals(value, state.seen)
     ? state
     : { text: display(converter, value), seen: value, rejecting: false };
+};
 
 /**
  * Hands a box's write to its field: a value edits it without touching it (typing is not finished
@@ -168,18 +176,31 @@ export function useTextField<A>(
   // While the form has no value the box is empty, as for a `None`.
   const value = Option.flatten(held);
   const rejected = useAtomValue(atoms.rejected);
-  const [state, setState] = useState(() => textInitial(converter, value, rejected));
+  const [bound, setBound] = useState(() => ({
+    atoms,
+    converter,
+    state: textInitial(converter, value, rejected),
+  }));
 
-  const synced = textOnExternalValue(converter, state, value, rejected);
-  if (synced !== state) setState(synced);
+  const currentState =
+    bound.atoms === atoms && bound.converter === converter
+      ? textOnExternalValue(converter, bound.state, value, rejected)
+      : textInitial(converter, value, rejected);
+  if (
+    bound.atoms !== atoms ||
+    bound.converter !== converter ||
+    currentState !== bound.state
+  ) {
+    setBound({ atoms, converter, state: currentState });
+  }
 
   return {
-    text: synced.text,
+    text: currentState.text,
     rejected,
     isLoading,
     onChange: (raw) => {
-      const next = textOnChange(converter, synced, raw);
-      setState(next.state);
+      const next = textOnChange(converter, currentState, raw);
+      setBound({ atoms, converter, state: next.state });
       writeText(atoms, next.write);
     },
     onBlur: atoms.blur,

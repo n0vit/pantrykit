@@ -102,15 +102,20 @@ const withDraft = <I, O>(
   m: FormModel<I>,
   before: Draft<I>,
   after: Draft<I>,
-  cleared: ReadonlyArray<FormPath> = []
+  cleared: ReadonlyArray<FormPath> = [],
+  clearedExact: ReadonlyArray<FormPath> = []
 ): FormModel<I> => {
   const submit =
     m.submit.serverIssues.length === 0
       ? m.submit
-      : Submit.withoutIssuesUnder(m.submit, [
-          ...cleared.map(pathKey),
-          ...(after.tree === before.tree ? [] : Draft.removedRows(before, after)),
-        ]);
+      : Submit.withoutIssues(
+          m.submit,
+          [
+            ...cleared.map(pathKey),
+            ...(after.tree === before.tree ? [] : Draft.removedRows(before, after)),
+          ],
+          clearedExact.map(pathKey)
+        );
   if (after === before && submit === m.submit) return m;
   return {
     ...m,
@@ -219,7 +224,8 @@ const onMarks =
       },
     });
 
-const touch = (path: FormPath) => onMarks(Draft.touch(path));
+const touch = (path: FormPath, on: ReadonlyArray<VariantGuard> = []) =>
+  guarded(on, onMarks(Draft.touch(path)));
 
 const reject = <I, O>(
   spec: FormSpec<I, O>,
@@ -238,7 +244,8 @@ const reject = <I, O>(
     })
   );
 
-const accept = (path: FormPath) => onMarks(Draft.accept(path));
+const accept = (path: FormPath, on: ReadonlyArray<VariantGuard> = []) =>
+  guarded(on, onMarks(Draft.accept(path)));
 
 const addRow =
   <I, O>(
@@ -256,7 +263,7 @@ const addRow =
         onSome: (d) => {
           const [next, key] = DraftRows.addRow(spec.root, list, row, options)(d);
           if (Option.isNone(key)) return [m, Option.none()] as const;
-          return [withDraft(spec, m, d, next, [list]), key] as const;
+          return [withDraft(spec, m, d, next, [], [list]), key] as const;
         },
       }
     );
@@ -265,14 +272,15 @@ const onDraftIfChanged =
   <I, O>(
     spec: FormSpec<I, O>,
     transition: (d: Draft<I>) => Draft<I>,
-    cleared: ReadonlyArray<FormPath> = []
+    cleared: ReadonlyArray<FormPath> = [],
+    clearedExact: ReadonlyArray<FormPath> = []
   ) =>
   (m: FormModel<I>): FormModel<I> =>
     Option.match(m.draft, {
       onNone: () => m,
       onSome: (d) => {
         const after = transition(d);
-        return after === d ? m : withDraft(spec, m, d, after, cleared);
+        return after === d ? m : withDraft(spec, m, d, after, cleared, clearedExact);
       },
     });
 
@@ -283,21 +291,25 @@ const addRowWithKey = <I, O>(
   row: unknown,
   options: { readonly before?: RowKey } = {},
   on: ReadonlyArray<VariantGuard> = []
-) => guarded(on, onDraftIfChanged(spec, DraftRows.addRowWithKey(spec.root, list, key, row, options), [list]));
+) =>
+  guarded(
+    on,
+    onDraftIfChanged(spec, DraftRows.addRowWithKey(spec.root, list, key, row, options), [], [list])
+  );
 
 const removeRow = <I, O>(
   spec: FormSpec<I, O>,
   list: FormPath,
   key: RowKey,
   on: ReadonlyArray<VariantGuard> = []
-) => guarded(on, onDraftIfChanged(spec, DraftRows.removeRow(spec.root, list, key), [list]));
+) => guarded(on, onDraftIfChanged(spec, DraftRows.removeRow(spec.root, list, key), [], [list]));
 
 const removeRows = <I, O>(
   spec: FormSpec<I, O>,
   list: FormPath,
   keys: ReadonlyArray<RowKey>,
   on: ReadonlyArray<VariantGuard> = []
-) => guarded(on, onDraftIfChanged(spec, DraftRows.removeRows(spec.root, list, keys), [list]));
+) => guarded(on, onDraftIfChanged(spec, DraftRows.removeRows(spec.root, list, keys), [], [list]));
 
 const moveRow = <I, O>(
   spec: FormSpec<I, O>,
@@ -316,7 +328,9 @@ const resetField =
           Option.match(current.draft, {
             onNone: () => current,
             onSome: (d) =>
-              Option.isNone(locateIn(spec.root, d, path))
+              Option.isNone(
+                Option.flatMap(locateIn(spec.root, d, path), (found) => found.initial)
+              )
                 ? current
                 : withDraft(spec, current, d, Draft.resetField(spec.root, path)(d), [path]),
           })
@@ -340,9 +354,10 @@ const setServerIssues =
   <I, O>(
     spec: FormSpec<I, O>,
     issues: ReadonlyArray<SchemaPathIssue>,
-    under: FormPath = FormPath.of()
+    under: FormPath = FormPath.of(),
+    on: ReadonlyArray<VariantGuard> = []
   ) =>
-  (m: FormModel<I>): FormModel<I> =>
+  guarded(on, (m: FormModel<I>): FormModel<I> =>
     Option.match(m.draft, {
       onNone: () => m,
       onSome: (d) => {
@@ -357,7 +372,8 @@ const setServerIssues =
         const submit = Submit.withServerIssues(m.submit, mapped, scope);
         return submit === m.submit ? m : { ...m, revision: m.revision + 1, submit };
       },
-    });
+    })
+  );
 
 const commit =
   <I, O>(spec: FormSpec<I, O>, submitted: O) =>
@@ -476,6 +492,15 @@ const checkState = <I>(m: FormModel<I>, id: CheckId): Option.Option<CheckState> 
 const rowCheckInstances = <I>(m: FormModel<I>, check: RowCheck<I, unknown, unknown>) =>
   fromDraft(m, (d) => Checks.rowCheckInstances(d, check), []);
 const revision = <I>(m: FormModel<I>): number => m.revision;
+const matchesVariants = <I>(m: FormModel<I>, on: ReadonlyArray<VariantGuard>): boolean =>
+  on.length === 0 || Option.exists(m.draft, (d) => onVariants(d, on));
+
+const failedChecks = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>) =>
+  Option.match(m.draft, {
+    onNone: () => [],
+    onSome: (d) => Checks.failedChecks(spec, m.checks, d),
+  });
+
 const pendingChecks = Issues.pendingChecks;
 const isChecking = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): boolean =>
   Issues.pendingChecks(spec, m).length > 0;
@@ -568,6 +593,8 @@ export const FormModel = {
   rowCheckInstances,
   isChecking,
   pendingChecks,
+  failedChecks,
+  matchesVariants,
   isDirty,
   submitState,
   visibleIssuesAt: Issues.visibleIssuesAt,

@@ -32,14 +32,16 @@ import {
 import type { PathTopic } from './engine/notify.ts';
 import {
   type FormPath,
+  hasRowSegment,
   nodeAt,
   type PathKey,
   pathKey,
-  pathKeyIsUnder,
+  pathKeyPrefixes,
   type RowKey,
   Segment,
   type VariantGuard,
 } from './engine/path.ts';
+import { DraftTree } from './engine/tree.ts';
 import { FieldAbsent, type FieldIssue, type FormIssue } from './errors.ts';
 import { getOrMake } from './memo.ts';
 import { arrayOf, isRequiredNode } from './schema/index.ts';
@@ -128,11 +130,13 @@ const bindingCache = <V>(
     tracked = [];
     evictedBindings.set(binding, tracked);
     binding.onRowsGone((removed) => {
+      const removedSet = new Set(removed);
       for (let i = 0; i < tracked!.length; i++) {
         const inner = tracked![i]!;
         for (const [k, entry] of inner) {
-          for (let j = 0; j < removed.length; j++) {
-            if (pathKeyIsUnder(removed[j]!, entry.pathKey)) {
+          const prefixes = pathKeyPrefixes(entry.pathKey);
+          for (let j = 0; j < prefixes.length; j++) {
+            if (removedSet.has(prefixes[j]!)) {
               inner.delete(k);
               break;
             }
@@ -145,15 +149,33 @@ const bindingCache = <V>(
   return map;
 };
 
-const perPath = <V>(
-  cache: WeakMap<FieldBinding, Map<string, CachedEntry<V>>>,
+const isAbsentRow = (binding: FieldBinding, path: FormPath): boolean =>
+  hasRowSegment(path) &&
+  Option.exists(binding.current().draft, (d) => Option.isNone(DraftTree.at(d.tree, path)));
+
+const pathTopicsAtom = <A>(
   binding: FieldBinding,
   path: FormPath,
-  make: () => V
-): V => {
-  const key = pathKey(path);
-  return getOrMake(bindingCache(cache, binding), key, () => ({ pathKey: key, value: make() })).value;
-};
+  topics: ReadonlyArray<PathTopic>,
+  read: (m: FormModel<unknown>) => A
+): Atom.Atom<A> =>
+  byValue(
+    Atom.readable<A>((get) => {
+      let current = read(binding.current());
+      const onChange = () => {
+        const next = read(binding.current());
+        if (!Equal.equals(current, next)) {
+          current = next;
+          get.setSelf(next);
+        }
+      };
+      const unsubs = topics.map((topic) => binding.subscribePath(path, topic, onChange));
+      get.addFinalizer(() => {
+        for (let i = 0; i < unsubs.length; i++) unsubs[i]!();
+      });
+      return current;
+    })
+  );
 
 /**
  * Subscribes a read-only atom directly to a single `(path, topic)` inside `FormEngine`,
@@ -215,6 +237,9 @@ const makeFormAtoms = (
   };
 
   const value = pathAtom<AsyncResult.AsyncResult<unknown, unknown>>(binding, path, 'value', (m) => {
+    if (on.length > 0 && Option.isSome(m.draft) && !FormModel.matchesVariants(m, on)) {
+      return AsyncResult.fail(new FieldAbsent());
+    }
     const source = FormModel.sourceStatus(m);
     return Option.match(FormModel.valueAt(m, path), {
       onNone: () =>
@@ -242,13 +267,14 @@ const makeFormAtoms = (
   };
 
   const update = (f: (current: unknown) => unknown): void => {
-    binding.dispatchLazy((m) =>
-      Option.map(
+    binding.dispatchLazy((m) => {
+      if (!FormModel.matchesVariants(m, on)) return Option.none();
+      return Option.map(
         Option.flatMap(FormModel.valueAt(m, path), Result.getSuccess),
         (current) =>
           FormEvent.Edit({ path, value: f(current), touch: true, positional: true, on })
-      )
-    );
+      );
+    });
   };
 
   return {
@@ -260,18 +286,19 @@ const makeFormAtoms = (
     set: (next) => run(FormEvent.Edit({ path, value: next, touch: true, positional: true, on })),
     type: (next) => run(FormEvent.Edit({ path, value: next, touch: false, positional: true, on })),
     update,
-    blur: () => run(FormEvent.Touch({ path })),
+    blur: () => run(FormEvent.Touch(on.length === 0 ? { path } : { path, on })),
     reset: () =>
       Option.exists(
         applyNow(binding, FormEvent.ResetField({ path, on }), { refuseLater: true }),
         (outcome) => outcome._tag !== 'Refused'
       ),
     reject: (text, issue) => run(FormEvent.Reject({ path, text, issue, on })),
-    accept: () => run(FormEvent.Accept({ path })),
+    accept: () => run(FormEvent.Accept(on.length === 0 ? { path } : { path, on })),
   };
 };
 
 const formAtomsCache = new WeakMap<FieldBinding, Map<string, CachedEntry<FieldAtoms>>>();
+const absentFormAtoms = new WeakMap<FieldRef, FieldAtoms>();
 const handleKeys = new WeakMap<FieldRef, string>();
 
 const handleKey = (field: FieldRef): string =>
@@ -292,6 +319,11 @@ const handleKey = (field: FieldRef): string =>
 export const atomsOf = (field: FieldRef): FieldAtoms => {
   const binding = field[BindingKey];
   if (binding._tag === 'External') return binding.atoms;
+  if (isAbsentRow(binding, field.path)) {
+    return getOrMake(absentFormAtoms, field, () =>
+      makeFormAtoms(binding, field.path, variantsOf(field))
+    );
+  }
   return getOrMake(bindingCache(formAtomsCache, binding), handleKey(field), () => ({
     pathKey: pathKey(field.path),
     value: makeFormAtoms(binding, field.path, variantsOf(field)),
@@ -320,6 +352,7 @@ const rowKeyAtoms = new WeakMap<
   FieldBinding,
   Map<string, CachedEntry<Atom.Atom<ReadonlyArray<RowKey>>>>
 >();
+const absentRowKeyAtoms = new WeakMap<FieldRef, Atom.Atom<ReadonlyArray<RowKey>>>();
 
 /**
  * Returns the atom of ordered `RowKey` values for a list field.
@@ -330,17 +363,26 @@ const rowKeyAtoms = new WeakMap<
  */
 export const rowKeysOf = (list: FieldRef): Atom.Atom<ReadonlyArray<RowKey>> => {
   const binding = formBindingOf(list, 'rows');
-  return perPath(rowKeyAtoms, binding, list.path, () =>
+  const on = variantsOf(list);
+  const make = () =>
     pathAtom<ReadonlyArray<RowKey>>(binding, list.path, 'rowKeys', (m) =>
-      FormModel.rowKeys(m, list.path)
-    )
-  );
+      FormModel.matchesVariants(m, on) ? FormModel.rowKeys(m, list.path) : []
+    );
+  if (isAbsentRow(binding, list.path)) {
+    return getOrMake(absentRowKeyAtoms, list, make);
+  }
+  return getOrMake(bindingCache(rowKeyAtoms, binding), handleKey(list), () => ({
+    pathKey: pathKey(list.path),
+    value: make(),
+  })).value;
 };
 
 const initialAtoms = new WeakMap<
   FieldBinding,
   Map<string, CachedEntry<Atom.Atom<Option.Option<unknown>>>>
 >();
+const absentInitialAtoms = new WeakMap<FieldRef, Atom.Atom<Option.Option<unknown>>>();
+const INITIAL_VARIANT_TOPICS: ReadonlyArray<PathTopic> = ['initial', 'value'];
 
 /**
  * Returns an atom holding the baseline (`initial`) value at a field, or `None` when absent.
@@ -351,11 +393,21 @@ const initialAtoms = new WeakMap<
  */
 export const initialOf = (field: FieldRef): Atom.Atom<Option.Option<unknown>> => {
   const binding = formBindingOf(field, 'initial');
-  return perPath(initialAtoms, binding, field.path, () =>
-    pathAtom<Option.Option<unknown>>(binding, field.path, 'initial', (m) =>
-      FormModel.initialAt(m, field.path)
-    )
-  );
+  const on = variantsOf(field);
+  const make = () => {
+    const read = (m: FormModel<unknown>) =>
+      FormModel.matchesVariants(m, on) ? FormModel.initialAt(m, field.path) : Option.none();
+    return on.length === 0
+      ? pathAtom<Option.Option<unknown>>(binding, field.path, 'initial', read)
+      : pathTopicsAtom<Option.Option<unknown>>(binding, field.path, INITIAL_VARIANT_TOPICS, read);
+  };
+  if (isAbsentRow(binding, field.path)) {
+    return getOrMake(absentInitialAtoms, field, make);
+  }
+  return getOrMake(bindingCache(initialAtoms, binding), handleKey(field), () => ({
+    pathKey: pathKey(field.path),
+    value: make(),
+  })).value;
 };
 
 type RowTarget = { readonly before: RowKey } | { readonly toEnd: true };
@@ -375,6 +427,7 @@ export interface RowEdits {
 }
 
 const rowEditsCache = new WeakMap<FieldBinding, Map<string, CachedEntry<RowEdits>>>();
+const absentRowEdits = new WeakMap<FieldRef, RowEdits>();
 
 /**
  * Returns the cached `RowEdits` controller for a list field.
@@ -386,29 +439,28 @@ const rowEditsCache = new WeakMap<FieldBinding, Map<string, CachedEntry<RowEdits
 export const rowEditsOf = (list: FieldRef): RowEdits => {
   const binding = formBindingOf(list, 'rows');
   const on = variantsOf(list);
-  return getOrMake(bindingCache(rowEditsCache, binding), handleKey(list), () => ({
-    pathKey: pathKey(list.path),
-    value: {
-      add: (row, options) => {
-        const outcome = applyNow(
-          binding,
-          FormEvent.AddRow({ list: list.path, row, options, on }),
-          { refuseLater: true }
-        );
-        if (Option.isNone(outcome)) {
-          throw new Error('rows.add: cannot add a row synchronously while another form write is flushing');
-        }
-        const key = outcome.value._tag === 'RowAdded' ? outcome.value.key : Option.none();
-        return Option.getOrThrowWith(
-          key,
-          () => new Error('rows.add: the list is not loaded or does not exist')
-        );
-      },
-      remove: (key) => {
-        applyNow(binding, FormEvent.RemoveRow({ list: list.path, key, on }));
-      },
-      removeWhere: (predicate) => {
-        const current = binding.current();
+  const make = (): RowEdits => ({
+    add: (row, options) => {
+      const outcome = applyNow(
+        binding,
+        FormEvent.AddRow({ list: list.path, row, options, on }),
+        { refuseLater: true }
+      );
+      if (Option.isNone(outcome)) {
+        throw new Error('rows.add: cannot add a row synchronously while another form write is flushing');
+      }
+      const key = outcome.value._tag === 'RowAdded' ? outcome.value.key : Option.none();
+      return Option.getOrThrowWith(
+        key,
+        () => new Error('rows.add: the list is not loaded or does not exist')
+      );
+    },
+    remove: (key) => {
+      applyNow(binding, FormEvent.RemoveRow({ list: list.path, key, on }));
+    },
+    removeWhere: (predicate) => {
+      binding.dispatchLazy((current) => {
+        if (!FormModel.matchesVariants(current, on)) return Option.none();
         const rows = arrayOf(
           Option.getOrUndefined(
             Option.flatMap(FormModel.valueAt(current, list.path), Result.getSuccess)
@@ -417,14 +469,21 @@ export const rowEditsOf = (list: FieldRef): RowEdits => {
         const keys = FormModel.rowKeys(current, list.path).filter((_, index) =>
           predicate(rows[index])
         );
-        if (keys.length > 0) {
-          applyNow(binding, FormEvent.RemoveRows({ list: list.path, keys, on }));
-        }
-      },
-      move: (key, to) => {
-        applyNow(binding, FormEvent.MoveRow({ list: list.path, key, to, on }));
-      },
+        return keys.length > 0
+          ? Option.some(FormEvent.RemoveRows({ list: list.path, keys, on }))
+          : Option.none();
+      });
     },
+    move: (key, to) => {
+      applyNow(binding, FormEvent.MoveRow({ list: list.path, key, to, on }));
+    },
+  });
+  if (isAbsentRow(binding, list.path)) {
+    return getOrMake(absentRowEdits, list, make);
+  }
+  return getOrMake(bindingCache(rowEditsCache, binding), handleKey(list), () => ({
+    pathKey: pathKey(list.path),
+    value: make(),
   })).value;
 };
 

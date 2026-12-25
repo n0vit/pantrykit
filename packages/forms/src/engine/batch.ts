@@ -12,6 +12,7 @@ export interface Waiter {
 export class Batcher {
   private depth = 0;
   private queue: Array<() => void> = [];
+  private postFlush: Array<() => void> = [];
   private readonly waiters = new Set<Waiter>();
 
   readonly guard = (f: () => void): void => {
@@ -33,6 +34,7 @@ export class Batcher {
   run<A>(work: () => A): A {
     this.depth++;
     let ready: Array<Waiter> | undefined;
+    let post: Array<() => void> | undefined;
     try {
       return work();
     } finally {
@@ -52,12 +54,23 @@ export class Batcher {
             }
           }
         }
+        if (this.depth === 1 && this.postFlush.length > 0) {
+          post = this.postFlush;
+          this.postFlush = [];
+        }
       } finally {
         this.depth--;
       }
-      if (this.depth === 0 && ready !== undefined) {
-        for (let i = 0; i < ready.length; i++) {
-          this.guard(ready[i]!.wake);
+      if (this.depth === 0) {
+        if (ready !== undefined) {
+          for (let i = 0; i < ready.length; i++) {
+            this.guard(ready[i]!.wake);
+          }
+        }
+        if (post !== undefined) {
+          for (let i = 0; i < post.length; i++) {
+            this.guard(post[i]!);
+          }
         }
       }
     }
@@ -66,6 +79,11 @@ export class Batcher {
   /** Enqueues a deferred re-entrant action to run once the current notification cycle ends. */
   enqueue(work: () => void): void {
     this.queue.push(work);
+  }
+
+  /** Schedules a callback to run after the outer batch completes (`isFlushing === false`). */
+  afterFlush(work: () => void): void {
+    this.postFlush.push(work);
   }
 
   /** Suspends until `done()` returns true, with zero Stream or Queue allocation. */

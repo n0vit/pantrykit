@@ -217,18 +217,35 @@ const rebaseAt =
           { positional: false },
           Option.some(was)
         );
-        return Option.map(DraftTree.put(d.initial, path, place), (initial) =>
-          patch(d, {
+        return Option.map(DraftTree.put(d.initial, path, place), (initial) => {
+          const rebased = patch(d, {
             initial: rooted<I>(initial),
             nextRow: counter.next,
-            marks: Marks.without(d.marks, path, ['edited']),
-          })
-        );
+          });
+          return patch(rebased, {
+            marks: Marks.withoutEditedWhere(
+              rebased.marks,
+              path,
+              (candidate) => !isFieldDirty(root, rebased, candidate)
+            ),
+          });
+        });
       })
     );
 
 const clearEdited = <I>(d: Draft<I>): Draft<I> =>
   patch(d, { marks: Marks.without(d.marks, FormPath.of(), ['edited']) });
+
+const clearCleanEdited =
+  <I>(root: GroupNode) =>
+  (d: Draft<I>): Draft<I> =>
+    patch(d, {
+      marks: Marks.withoutEditedWhere(
+        d.marks,
+        FormPath.of(),
+        (candidate) => !isFieldDirty(root, d, candidate)
+      ),
+    });
 
 const rowKeys = <I>(d: Draft<I>, list: FormPath): ReadonlyArray<RowKey> =>
   DraftTree.keysAt(d.tree, list);
@@ -302,6 +319,7 @@ export const Draft = {
   rebase,
   rebaseAt,
   clearEdited,
+  clearCleanEdited,
   rowKeys,
   valueAt,
   initialAt,

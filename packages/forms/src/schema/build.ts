@@ -11,7 +11,6 @@ import {
   Function as Fn,
   Option,
   Predicate,
-  Record as Rec,
   Schema,
   SchemaAST,
   SchemaGetter,
@@ -161,8 +160,21 @@ const finishWith = (domain: Schema.Top) =>
     encode: (value) => Effect.succeed(Predicate.isObject(value) ? (value as Fields) : {}),
   });
 
-const buildGroup = (domain: Schema.Top, mapped: Readonly<Record<string, unknown>>) => {
-  const built = Rec.map(mapped, (field, key): Built => {
+const mapOwnKeys = <A, B>(
+  record: Readonly<Record<PropertyKey, A>>,
+  fn: (value: A, key: PropertyKey) => B
+): Record<PropertyKey, B> => {
+  const out: Record<PropertyKey, B> = {};
+  const keys = Reflect.ownKeys(record);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
+    out[key] = fn(record[key]!, key);
+  }
+  return out;
+};
+
+const buildGroup = (domain: Schema.Top, mapped: Readonly<Record<PropertyKey, unknown>>) => {
+  const built = mapOwnKeys(mapped, (field, key): Built => {
     if (isFormField(field)) return field[FORM_FIELD];
     if (Schema.isSchema(field)) {
       return Option.match(collectionOf(field), {
@@ -170,11 +182,11 @@ const buildGroup = (domain: Schema.Top, mapped: Readonly<Record<string, unknown>
         onNone: () => buildWhole(field),
       });
     }
-    throw new Error(`FormSchema: \`${key}\` is neither a domain field nor a form helper`);
+    throw new Error(`FormSchema: \`${String(key)}\` is neither a domain field nor a form helper`);
   });
-  const node: GroupNode = { _tag: 'Group', fields: Rec.map(built, (field) => field.node) };
-  setGroupPlan(node, groupPlan(domain, Rec.map(built, fieldPlanOf)));
-  const schema = Schema.Struct(Rec.map(built, (field) => field.schema))
+  const node: GroupNode = { _tag: 'Group', fields: mapOwnKeys(built, (field) => field.node) };
+  setGroupPlan(node, groupPlan(domain, mapOwnKeys(built, fieldPlanOf)));
+  const schema = Schema.Struct(mapOwnKeys(built, (field) => field.schema))
     .pipe(Schema.decodeTo(Schema.toType(domain), finishWith(domain)))
     .annotate({ [FORM_NODE]: node });
   return { schema, node };

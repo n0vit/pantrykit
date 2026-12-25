@@ -17,7 +17,16 @@ import {
   variantsOf,
 } from './engine/engine.ts';
 import type { RevealIssues } from './engine/model.ts';
-import { FormPath, type PathKey, pathKey, pathKeyIsUnder, type RowKey, Segment } from './engine/path.ts';
+import {
+  FormPath,
+  hasRowSegment,
+  type PathKey,
+  pathKey,
+  pathKeyPrefixes,
+  type RowKey,
+  Segment,
+} from './engine/path.ts';
+import { DraftTree } from './engine/tree.ts';
 import { getOrMake } from './memo.ts';
 
 const binding = (field: FieldRef): FieldBinding | ExternalBinding => field[BindingKey];
@@ -59,16 +68,25 @@ const trackRowView = (
     tracked = [];
     rowViewTrackers.set(binding, tracked);
     binding.onRowsGone((removed) => {
-      for (let i = tracked!.length - 1; i >= 0; i--) {
+      const removedSet = new Set(removed);
+      let write = 0;
+      for (let i = 0; i < tracked!.length; i++) {
         const entry = tracked![i]!;
-        for (let j = 0; j < removed.length; j++) {
-          if (pathKeyIsUnder(removed[j]!, entry.pathKey)) {
-            entry.parent.delete(entry.token);
-            tracked!.splice(i, 1);
+        const prefixes = pathKeyPrefixes(entry.pathKey);
+        let gone = false;
+        for (let j = 0; j < prefixes.length; j++) {
+          if (removedSet.has(prefixes[j]!)) {
+            gone = true;
             break;
           }
         }
+        if (gone) {
+          entry.parent.delete(entry.token);
+        } else {
+          tracked![write++] = entry;
+        }
       }
+      tracked!.length = write;
     });
   }
   tracked.push({ parent, token, pathKey: rowPathKey });
@@ -87,10 +105,16 @@ const step = <B>(field: FieldRef, segment: Segment, what: string): FieldApi<B> =
     throw new Error(`Field.${what}: a field outside a form has no children`);
   }
   const token = `step:${pathKey(FormPath.of(segment))}`;
+  const path = FormPath.append(field.path, segment);
+  if (
+    hasRowSegment(path) &&
+    Option.exists(bound.current().draft, (d) => Option.isNone(DraftTree.at(d.tree, path)))
+  ) {
+    return derive<B>(field, { path });
+  }
   const parent = getOrMake(views, field, () => new Map<string, FieldRef>());
   const existing = parent.get(token);
   if (existing !== undefined) return existing as FieldApi<B>;
-  const path = FormPath.append(field.path, segment);
   const made = derive<B>(field, { path });
   parent.set(token, made);
   if (segment._tag === 'Row') {

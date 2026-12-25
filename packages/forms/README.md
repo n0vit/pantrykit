@@ -23,6 +23,7 @@ npm install react @effect/atom-react
 | `@pantrykit/forms` | `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Segment`, `Field` (incl. `Field.external`), `FormPlugin`, `Subscribable`, `PickOrNew`, form errors, and path-indexed atom builders |
 | `@pantrykit/forms/persist` | `Persist` (`diff`, `list`, `field`), `Runner`, and `makeRunner` for incremental `commitAt`-backed persistence under `none`, `submit`, and `live` policies |
 | `@pantrykit/forms/react` | `useFieldValue`, `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`, `useFieldActions`, `useFieldRows`, `useRowActions`, `useFieldVariant`, `useSubmitState`, `useFormIssues`, `useSourceStatus`, `useTextField` |
+| `@pantrykit/forms/testing` | `FormTest` (`make`, `replay`, `track`, `gateCheck`, `gateRowCheck`) for deterministic form testing, fact replay, and gated async checks |
 
 ## Quick start
 

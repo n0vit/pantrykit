@@ -4,7 +4,7 @@
  * @stability experimental
  * @since 0.1.0
  */
-import { Array as Arr, Equal, Match, Option, pipe, Record as Rec } from 'effect';
+import { Array as Arr, Equal, Match, Option, pipe } from 'effect';
 import {
   arrayOf,
   type FormNode,
@@ -76,10 +76,19 @@ const sameVariant = (node: UnionNode, sides: Sides): boolean =>
   );
 
 const keepLocalEdit = <I>(d: Draft<I>) => {
-  const mergeGroup = (node: GroupNode, path: FormPath, sides: Sides): unknown =>
-    Rec.map(node.fields, (child, key) =>
-      mergeNode(child, FormPath.append(path, Segment.Key({ key })), within(sides, key))
-    );
+  const mergeGroup = (node: GroupNode, path: FormPath, sides: Sides): unknown => {
+    const out: Record<PropertyKey, unknown> = {};
+    const keys = Reflect.ownKeys(node.fields);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i]!;
+      out[key] = mergeNode(
+        node.fields[key]!,
+        FormPath.append(path, Segment.Key({ key })),
+        within(sides, key)
+      );
+    }
+    return out;
+  };
 
   const mergeComposite = (node: GroupNode | UnionNode, path: FormPath, sides: Sides): unknown =>
     node._tag === 'Union' && !sameVariant(node, sides)

@@ -2,7 +2,7 @@
  * Immutable trie storing `edited`, `touched`, and `rejected` marks with subtree summary flags.
  */
 import { Array as Arr, Option } from 'effect';
-import { type FormPath, type Segment, segmentKey } from './path.ts';
+import { FormPath, type Segment, segmentFromKey, segmentKey } from './path.ts';
 
 export type MarkKind = 'edited' | 'touched' | 'rejected';
 
@@ -124,6 +124,40 @@ const strip = <R>(node: Marks<R>, kinds: ReadonlyArray<MarkKind>): Marks<R> =>
       )
     : node;
 
+const stripEditedWhere = <R>(
+  node: Marks<R>,
+  path: FormPath,
+  shouldClear: (path: FormPath) => boolean
+): Marks<R> => {
+  if (!node.holds.edited) return node;
+  const clearHere = node.edited && shouldClear(path);
+  let nextInner: Map<string, Marks<R>> | undefined;
+  for (const [name, child] of node.inner) {
+    if (!child.holds.edited) continue;
+    const updated = stripEditedWhere(
+      child,
+      FormPath.append(path, segmentFromKey(name)),
+      shouldClear
+    );
+    if (updated !== child) {
+      if (nextInner === undefined) nextInner = new Map(node.inner);
+      if (isEmpty(updated)) nextInner.delete(name);
+      else nextInner.set(name, updated);
+    }
+  }
+  if (!clearHere && nextInner === undefined) return node;
+  return make(clearHere ? false : node.edited, node.touched, node.rejected, nextInner ?? node.inner);
+};
+
+const withoutEditedWhere = <R>(
+  marks: Marks<R>,
+  rootPath: FormPath,
+  shouldClear: (path: FormPath) => boolean
+): Marks<R> =>
+  marks.holds.edited
+    ? update(marks, rootPath.segments, 0, (node) => stripEditedWhere(node, rootPath, shouldClear))
+    : marks;
+
 const without = <R>(marks: Marks<R>, path: FormPath, kinds: ReadonlyArray<MarkKind>): Marks<R> =>
   update(marks, path.segments, 0, (node) => strip(node, kinds));
 
@@ -170,6 +204,7 @@ export const Marks = {
   reject,
   accept,
   without,
+  withoutEditedWhere,
   around,
   under,
   rejectedAt,

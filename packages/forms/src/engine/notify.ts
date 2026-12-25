@@ -22,6 +22,8 @@ import {
   rootPathKey,
   type RowKey,
   Segment,
+  segmentFromKey,
+  segmentToJson,
 } from './path.ts';
 import type { FormSpec } from './spec.ts';
 import { DraftTree, type RowsTree, type Tree } from './tree.ts';
@@ -192,8 +194,9 @@ const diffTree = (before: Tree, after: Tree, path: FormPath, out: TreeDiff): voi
       out.subtree.add(pathKey(path));
       return;
     }
-    for (const key in before.inner) {
-      if (!Object.hasOwn(before.inner, key)) continue;
+    const beforeInnerKeys = Reflect.ownKeys(before.inner);
+    for (let i = 0; i < beforeInnerKeys.length; i++) {
+      const key = beforeInnerKeys[i]!;
       const prevChild = before.inner[key]!;
       const nextChild = Object.hasOwn(after.inner, key) ? after.inner[key] : undefined;
       if (nextChild === undefined) {
@@ -202,14 +205,18 @@ const diffTree = (before: Tree, after: Tree, path: FormPath, out: TreeDiff): voi
         diffTree(prevChild, nextChild, FormPath.append(path, Segment.Key({ key })), out);
       }
     }
-    for (const key in after.inner) {
-      if (Object.hasOwn(after.inner, key) && !Object.hasOwn(before.inner, key)) {
+    const afterInnerKeys = Reflect.ownKeys(after.inner);
+    for (let i = 0; i < afterInnerKeys.length; i++) {
+      const key = afterInnerKeys[i]!;
+      if (!Object.hasOwn(before.inner, key)) {
         out.subtree.add(pathKey(FormPath.append(path, Segment.Key({ key }))));
       }
     }
     if (prevVal !== nextVal) {
-      for (const key in prevVal) {
-        if (!Object.hasOwn(prevVal, key) || Object.hasOwn(before.inner, key) || Object.hasOwn(after.inner, key)) {
+      const prevValKeys = Reflect.ownKeys(prevVal);
+      for (let i = 0; i < prevValKeys.length; i++) {
+        const key = prevValKeys[i]!;
+        if (Object.hasOwn(before.inner, key) || Object.hasOwn(after.inner, key)) {
           continue;
         }
         const a = Reflect.get(prevVal, key);
@@ -222,9 +229,10 @@ const diffTree = (before: Tree, after: Tree, path: FormPath, out: TreeDiff): voi
           }
         }
       }
-      for (const key in nextVal) {
+      const nextValKeys = Reflect.ownKeys(nextVal);
+      for (let i = 0; i < nextValKeys.length; i++) {
+        const key = nextValKeys[i]!;
         if (
-          !Object.hasOwn(nextVal, key) ||
           Object.hasOwn(prevVal, key) ||
           Object.hasOwn(before.inner, key) ||
           Object.hasOwn(after.inner, key)
@@ -274,12 +282,41 @@ interface MarksDiff {
 
 const EMPTY_MARKS: Marks<unknown> = Marks.empty();
 
-const segmentFromKey = (name: string): Segment => {
-  if (name.startsWith('key:')) return Segment.Key({ key: name.slice(4) });
-  if (name.startsWith('row:')) return Segment.Row({ key: name.slice(4) as RowKey });
-  if (name.startsWith('symbol:')) return Segment.Key({ key: Symbol(name.slice(7)) });
-  if (name === 'some') return Segment.Some();
-  return Segment.Key({ key: name });
+const NO_INIT_KEYS: object = {};
+const untwinnedCache = new WeakMap<
+  ReadonlyArray<RowKey>,
+  WeakMap<object, Map<PathKey, ReadonlySet<PathKey>>>
+>();
+
+const untwinnedKeysOf = (
+  listPath: FormPath,
+  afterKeys: ReadonlyArray<RowKey>,
+  initKeys: ReadonlyArray<RowKey> | undefined
+): ReadonlySet<PathKey> => {
+  const initToken: object = initKeys ?? NO_INIT_KEYS;
+  let byInit = untwinnedCache.get(afterKeys);
+  if (byInit === undefined) {
+    byInit = new WeakMap();
+    untwinnedCache.set(afterKeys, byInit);
+  }
+  let byList = byInit.get(initToken);
+  if (byList === undefined) {
+    byList = new Map();
+    byInit.set(initToken, byList);
+  }
+  const listKey = pathKey(listPath);
+  const cached = byList.get(listKey);
+  if (cached !== undefined) return cached;
+  const initialSet = initKeys === undefined ? undefined : new Set(initKeys);
+  const out = new Set<PathKey>();
+  for (let i = 0; i < afterKeys.length; i++) {
+    const key = afterKeys[i]!;
+    if (initialSet === undefined || !initialSet.has(key)) {
+      out.add(pathKey(FormPath.append(listPath, Segment.Row({ key }))));
+    }
+  }
+  byList.set(listKey, out);
+  return out;
 };
 
 const addPrefixes = (set: Set<PathKey>, key: PathKey): void => {
@@ -334,16 +371,6 @@ const childPathKey = (parent: PathKey, segmentName: string): PathKey => {
   return (parent === rootPathKey ? `[${token}]` : `${parent.slice(0, -1)},${token}]`) as PathKey;
 };
 
-const segmentToJson = (segment: Segment): string => {
-  if (segment._tag === 'Row') return JSON.stringify(['row', segment.key]);
-  if (segment._tag === 'Some') return '["some"]';
-  return JSON.stringify(
-    typeof segment.key === 'symbol'
-      ? ['symbol', segment.key.description ?? '']
-      : ['key', String(segment.key)]
-  );
-};
-
 export class PathNotifier<I, O> {
   private readonly spec: FormSpec<I, O>;
   private readonly guard: (f: () => void) => void;
@@ -382,21 +409,15 @@ export class PathNotifier<I, O> {
       const afterTree = afterPlace.value.tree.value;
       if (afterTree._tag !== 'Rows') continue;
       const initialPlace = DraftTree.at(afterDraft.initial, listPath);
-      let initialKeys: Set<RowKey> | undefined;
+      let initKeys: ReadonlyArray<RowKey> | undefined;
       if (Option.isSome(initialPlace) && Option.isSome(initialPlace.value.tree)) {
         const initTree = initialPlace.value.tree.value;
         if (initTree._tag === 'Rows') {
           if (afterTree.keys === initTree.keys) continue;
-          initialKeys = new Set(initTree.keys);
+          initKeys = initTree.keys;
         }
       }
-      const untwinned = new Set<PathKey>();
-      for (let i = 0; i < afterTree.keys.length; i++) {
-        const key = afterTree.keys[i]!;
-        if (initialKeys === undefined || !initialKeys.has(key)) {
-          untwinned.add(pathKey(FormPath.append(listPath, Segment.Row({ key }))));
-        }
-      }
+      const untwinned = untwinnedKeysOf(listPath, afterTree.keys, initKeys);
       if (untwinned.size === 0) continue;
       if (
         Draft.isFieldDirty(this.spec.root, beforeDraft, listPath) ===
@@ -450,9 +471,11 @@ export class PathNotifier<I, O> {
             }
           }
         }
-        const underDiff = diffAnalysisUnder(this.spec, before, after);
-        if (underDiff.size > 0) {
-          this.topics.issues.collectExact(underDiff, toCall);
+        if (!this.topics.issues.isEmpty) {
+          const underDiff = diffAnalysisUnder(this.spec, before, after);
+          if (underDiff.size > 0) {
+            this.topics.issues.collectExact(underDiff, toCall);
+          }
         }
       }
       this.flush(toCall);

@@ -89,6 +89,10 @@ export interface FieldRow<A> {
 }
 
 export interface RowActions<A> {
+  /**
+   * Appends (or inserts before `options.before`) a row and returns its allocated `RowKey`.
+   * Throws synchronously if called while another form write is flushing or if the list is not loaded.
+   */
   readonly add: (row: A, options?: { readonly before?: RowKey }) => RowKey;
   /** The row the user acted on: a row component holds its own key. */
   readonly remove: (key: RowKey) => void;

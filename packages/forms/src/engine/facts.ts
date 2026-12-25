@@ -34,14 +34,14 @@ export type FormEvent = Data.TaggedEnum<{
       readonly on?: ReadonlyArray<VariantGuard>;
     }>;
   };
-  Touch: { readonly path: FormPath };
+  Touch: { readonly path: FormPath; readonly on?: ReadonlyArray<VariantGuard> };
   Reject: {
     readonly path: FormPath;
     readonly text: string;
     readonly issue: FieldIssue;
     readonly on?: ReadonlyArray<VariantGuard>;
   };
-  Accept: { readonly path: FormPath };
+  Accept: { readonly path: FormPath; readonly on?: ReadonlyArray<VariantGuard> };
   AddRow: {
     readonly list: FormPath;
     readonly row: unknown;
@@ -71,6 +71,7 @@ export type FormEvent = Data.TaggedEnum<{
   ServerIssues: {
     readonly issues: ReadonlyArray<SchemaPathIssue>;
     readonly under?: FormPath;
+    readonly on?: ReadonlyArray<VariantGuard>;
   };
   Reset: Record<never, never>;
   Commit: { readonly submitted: unknown };
@@ -166,7 +167,11 @@ export type FormFact = Data.TaggedEnum<{
       readonly on?: ReadonlyArray<VariantGuard>;
     }>;
   };
-  Touched: { readonly revision: number; readonly path: FormPath };
+  Touched: {
+    readonly revision: number;
+    readonly path: FormPath;
+    readonly on?: ReadonlyArray<VariantGuard>;
+  };
   Rejected: {
     readonly revision: number;
     readonly path: FormPath;
@@ -174,7 +179,11 @@ export type FormFact = Data.TaggedEnum<{
     readonly issue: FieldIssue;
     readonly on?: ReadonlyArray<VariantGuard>;
   };
-  Accepted: { readonly revision: number; readonly path: FormPath };
+  Accepted: {
+    readonly revision: number;
+    readonly path: FormPath;
+    readonly on?: ReadonlyArray<VariantGuard>;
+  };
   RowAdded: {
     readonly revision: number;
     readonly list: FormPath;
@@ -212,6 +221,7 @@ export type FormFact = Data.TaggedEnum<{
     readonly revision: number;
     readonly issues: ReadonlyArray<SchemaPathIssue>;
     readonly under?: FormPath;
+    readonly on?: ReadonlyArray<VariantGuard>;
   };
   Committed: { readonly revision: number; readonly submitted: unknown };
   CommittedAt: {
@@ -305,8 +315,12 @@ export const decideCommand = <I, O>(
         FormFact.ManyEdited({ revision, writes: command.writes })
       );
     case 'Touch':
-      return applied(prev, FormModel.touch(command.path)(prev), (revision) =>
-        FormFact.Touched({ revision, path: command.path })
+      return applied(prev, FormModel.touch(command.path, command.on)(prev), (revision) =>
+        FormFact.Touched({
+          revision,
+          path: command.path,
+          ...(command.on === undefined ? {} : { on: command.on }),
+        })
       );
     case 'Reject':
       return applied(
@@ -322,8 +336,12 @@ export const decideCommand = <I, O>(
           })
       );
     case 'Accept':
-      return applied(prev, FormModel.accept(command.path)(prev), (revision) =>
-        FormFact.Accepted({ revision, path: command.path })
+      return applied(prev, FormModel.accept(command.path, command.on)(prev), (revision) =>
+        FormFact.Accepted({
+          revision,
+          path: command.path,
+          ...(command.on === undefined ? {} : { on: command.on }),
+        })
       );
     case 'AddRow': {
       const [next, key] = FormModel.addRow(
@@ -422,12 +440,13 @@ export const decideCommand = <I, O>(
     case 'ServerIssues':
       return applied(
         prev,
-        FormModel.setServerIssues(spec, command.issues, command.under)(prev),
+        FormModel.setServerIssues(spec, command.issues, command.under, command.on)(prev),
         (revision) =>
           FormFact.ServerIssuesSet({
             revision,
             issues: command.issues,
             ...(command.under === undefined ? {} : { under: command.under }),
+            ...(command.on === undefined ? {} : { on: command.on }),
           })
       );
     case 'Reset': {
@@ -558,11 +577,11 @@ export const applyFact = <I, O>(
     case 'ManyEdited':
       return FormModel.editMany(spec, fact.writes)(model);
     case 'Touched':
-      return FormModel.touch(fact.path)(model);
+      return FormModel.touch(fact.path, fact.on)(model);
     case 'Rejected':
       return FormModel.reject(spec, fact.path, fact.text, fact.issue, fact.on)(model);
     case 'Accepted':
-      return FormModel.accept(fact.path)(model);
+      return FormModel.accept(fact.path, fact.on)(model);
     case 'RowAdded':
       return FormModel.addRowWithKey(
         spec,
@@ -583,7 +602,7 @@ export const applyFact = <I, O>(
     case 'FormReset':
       return FormModel.reset(spec)(model);
     case 'ServerIssuesSet':
-      return FormModel.setServerIssues(spec, fact.issues, fact.under)(model);
+      return FormModel.setServerIssues(spec, fact.issues, fact.under, fact.on)(model);
     case 'Committed':
       return FormModel.commit(spec, fact.submitted as O)(model);
     case 'CommittedAt':

@@ -26,6 +26,10 @@ export interface Found {
 interface SchemaLayer<O> {
   readonly value: Option.Option<O>;
   readonly issues: ReadonlyArray<FormIssue>;
+  readonly rawIssues: ReadonlyArray<{
+    readonly path: ReadonlyArray<PropertyKey>;
+    readonly message: string;
+  }>;
 }
 
 interface ChecksLayer {
@@ -100,7 +104,7 @@ const schemaLayerOf = <I, O>(spec: FormSpec<I, O>, d: Draft<I>): SchemaLayer<O> 
               message: issue.message,
               path: Draft.issuePath(spec.root, d, issue.path),
             }));
-      return { value: validated.value, issues };
+      return { value: validated.value, issues, rawIssues: validated.issues };
     }
   ) as SchemaLayer<O>;
 

@@ -1,7 +1,7 @@
 /**
  * Structural DraftTree with persistent row keys and `O(N)` Map-indexed keyed list pairing.
  */
-import { Array as Arr, Equal, Match, Option, Predicate, Record as Rec } from 'effect';
+import { Array as Arr, Equal, Match, Option, Predicate } from 'effect';
 import { getOrMake } from '../memo.ts';
 import {
   arrayOf,
@@ -23,7 +23,7 @@ export type Tree = GroupTree | RowsTree | OptionTree;
 export interface GroupTree {
   readonly _tag: 'Group';
   readonly value: unknown;
-  readonly inner: Readonly<Record<string, Tree>>;
+  readonly inner: Readonly<Record<PropertyKey, Tree>>;
 }
 
 export interface RowsTree {
@@ -60,9 +60,10 @@ const memberOf = (node: Composite, value: unknown): GroupNode =>
 
 const buildGroup = (node: Composite, value: unknown, counter: RowCounter): GroupTree => {
   const fields = memberOf(node, value).fields;
-  const inner: Record<string, Tree> = {};
-  for (const key in fields) {
-    if (!Object.hasOwn(fields, key)) continue;
+  const inner: Record<PropertyKey, Tree> = {};
+  const keys = Reflect.ownKeys(fields);
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!;
     const child = build(fields[key]!, read(value, key), counter);
     if (Option.isSome(child)) inner[key] = child.value;
   }
@@ -108,25 +109,25 @@ const keptSet = (node: FormNode, was: unknown, value: unknown): unknown =>
 
 const groupWith = (
   value: unknown,
-  inner: Readonly<Record<string, Tree>>,
-  sets: Readonly<Record<string, unknown>>
+  inner: Readonly<Record<PropertyKey, Tree>>,
+  sets: Readonly<Record<PropertyKey, unknown>>
 ): GroupTree => {
   let changed = false;
   let nextValue = value;
-  const own: Record<string, unknown> = {};
-  for (const key in inner) {
-    if (Object.hasOwn(inner, key)) {
-      const v = inner[key]!.value;
-      own[key] = v;
-      if (v !== read(value, key)) changed = true;
-    }
+  const own: Record<PropertyKey, unknown> = {};
+  const innerKeys = Reflect.ownKeys(inner);
+  for (let i = 0; i < innerKeys.length; i++) {
+    const key = innerKeys[i]!;
+    const v = inner[key]!.value;
+    own[key] = v;
+    if (v !== read(value, key)) changed = true;
   }
-  for (const key in sets) {
-    if (Object.hasOwn(sets, key)) {
-      const v = sets[key];
-      own[key] = v;
-      if (v !== read(value, key)) changed = true;
-    }
+  const setKeys = Reflect.ownKeys(sets);
+  for (let i = 0; i < setKeys.length; i++) {
+    const key = setKeys[i]!;
+    const v = sets[key];
+    own[key] = v;
+    if (v !== read(value, key)) changed = true;
   }
   if (changed && Predicate.isObject(value)) {
     nextValue = { ...value, ...own };
@@ -156,13 +157,14 @@ const carryGroup = (
     spare,
     (tree) => tree._tag === 'Group' && memberOf(node, tree.value) === group
   );
-  const inner: Record<string, Tree> = {};
-  const sets: Record<string, unknown> = {};
+  const inner: Record<PropertyKey, Tree> = {};
+  const sets: Record<PropertyKey, unknown> = {};
   let anyInnerChanged = false;
   let anySetChanged = false;
 
-  for (const key in group.fields) {
-    if (!Object.hasOwn(group.fields, key)) continue;
+  const fieldKeys = Reflect.ownKeys(group.fields);
+  for (let i = 0; i < fieldKeys.length; i++) {
+    const key = fieldKeys[i]!;
     const child = group.fields[key]!;
     const before = childOf(was, key);
     const nextFieldValue = read(value, key);
@@ -457,8 +459,8 @@ const entryOf = (holder: unknown, key: PropertyKey): unknown =>
   Predicate.isObjectOrArray(holder) ? Reflect.get(holder, key) : undefined;
 
 const childOf = (tree: Tree, key: PropertyKey): Option.Option<Tree> =>
-  tree._tag === 'Group' && Object.hasOwn(tree.inner, String(key))
-    ? Option.fromUndefinedOr(tree.inner[String(key)])
+  tree._tag === 'Group' && Object.hasOwn(tree.inner, key)
+    ? Option.fromUndefinedOr(tree.inner[key])
     : Option.none();
 
 const rowAt = (
@@ -492,11 +494,14 @@ const somePlace = (holder: Place): Option.Option<Place> =>
 
 const withKey = (tree: Tree, key: PropertyKey, next: Place): Option.Option<Tree> => {
   if (tree._tag !== 'Group' || !Predicate.isObject(tree.value)) return Option.none();
-  const name = String(key);
   const value = { ...tree.value, [key]: next.value };
-  const inner = Option.match(next.tree, {
-    onNone: () => Rec.remove(tree.inner, name),
-    onSome: (child) => ({ ...tree.inner, [name]: child }),
+  const inner: Record<PropertyKey, Tree> = Option.match(next.tree, {
+    onNone: () => {
+      const copy: Record<PropertyKey, Tree> = { ...tree.inner };
+      delete copy[key];
+      return copy;
+    },
+    onSome: (child) => ({ ...tree.inner, [key]: child }),
   });
   return Option.some({ _tag: 'Group', value, inner });
 };
@@ -667,7 +672,9 @@ const intoKey = (found: Located, key: PropertyKey): Option.Option<Located> =>
   isWholeLeaf(found.node)
     ? intoWholeKey(found, key)
     : groupOf(found.node, found.place.value).pipe(
-        Option.flatMap((group) => Option.fromUndefinedOr(group.fields[String(key)])),
+        Option.flatMap((group) =>
+          Object.hasOwn(group.fields, key) ? Option.fromUndefinedOr(group.fields[key]) : Option.none()
+        ),
         Option.map(
           (child): Located => ({
             node: child,
@@ -747,26 +754,56 @@ const goneUnder = (
 
 const gone = (before: Tree, after: Option.Option<Tree>, path: FormPath): ReadonlyArray<FormPath> =>
   Match.valueTags(before, {
-    Group: ({ inner }) =>
-      Object.entries(inner).flatMap(([key, child]) =>
-        goneUnder(
-          child,
+    Group: ({ inner }) => {
+      const keys = Reflect.ownKeys(inner);
+      let out: Array<FormPath> | undefined;
+      for (let i = 0; i < keys.length; i++) {
+        const key = keys[i]!;
+        const found = goneUnder(
+          inner[key]!,
           Option.flatMap(after, (tree) => childOf(tree, key)),
           path,
           Segment.Key({ key })
-        )
-      ),
-    Rows: ({ keys, trees }) =>
-      Arr.zip(keys, trees).flatMap(([key, row]) => {
+        );
+        if (found.length > 0) {
+          out ??= [];
+          for (let j = 0; j < found.length; j++) out.push(found[j]!);
+        }
+      }
+      return out ?? EMPTY_PATHS;
+    },
+    Rows: ({ keys, trees }) => {
+      if (Option.isSome(after) && after.value._tag === 'Rows' && after.value.keys === keys) {
+        const afterTrees = after.value.trees;
+        let out: Array<FormPath> | undefined;
+        for (let i = 0; i < trees.length; i++) {
+          const prev = trees[i]!;
+          const next = afterTrees[i]!;
+          if (prev !== next) {
+            const found = gone(
+              prev,
+              Option.some(next),
+              FormPath.append(path, Segment.Row({ key: keys[i]! }))
+            );
+            if (found.length > 0) {
+              out ??= [];
+              for (let j = 0; j < found.length; j++) out.push(found[j]!);
+            }
+          }
+        }
+        return out ?? EMPTY_PATHS;
+      }
+      return Arr.zip(keys, trees).flatMap(([key, row]) => {
         const segment = Segment.Row({ key });
         return Option.match(rowAt(after, key), {
           onNone: () => [FormPath.append(path, segment)],
           onSome: (kept) => goneUnder(row, Option.some(kept.tree), path, segment),
         });
-      }),
+      });
+    },
     Option: ({ inner }) =>
       Option.match(inner, {
-        onNone: () => [],
+        onNone: () => EMPTY_PATHS,
         onSome: (child) =>
           goneUnder(
             child,
@@ -777,8 +814,17 @@ const gone = (before: Tree, after: Option.Option<Tree>, path: FormPath): Readonl
       }),
   });
 
+const EMPTY_PATHS: ReadonlyArray<FormPath> = [];
+const rowsGoneCache = new WeakMap<Tree, WeakMap<Tree, ReadonlyArray<FormPath>>>();
+
 const rowsGone = (before: Tree, after: Tree): ReadonlyArray<FormPath> =>
-  before === after ? [] : gone(before, Option.some(after), FormPath.of());
+  before === after
+    ? EMPTY_PATHS
+    : getOrMake(
+        getOrMake(rowsGoneCache, before, () => new WeakMap<Tree, ReadonlyArray<FormPath>>()),
+        after,
+        () => gone(before, Option.some(after), FormPath.of())
+      );
 
 export const DraftTree = {
   root: (root: GroupNode, value: unknown, counter: RowCounter): Tree =>

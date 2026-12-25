@@ -34,14 +34,23 @@ const claimed = (s: Submit): Submit =>
 
 const refused = (s: Submit): Submit => (s.attempted ? s : { ...s, attempted: true });
 
-const withoutIssuesUnder = (s: Submit, ancestors: ReadonlyArray<PathKey>): Submit => {
-  if (ancestors.length === 0 || s.serverIssues.length === 0) return s;
+const withoutIssues = (
+  s: Submit,
+  under: ReadonlyArray<PathKey>,
+  exact: ReadonlyArray<PathKey> = []
+): Submit => {
+  if ((under.length === 0 && exact.length === 0) || s.serverIssues.length === 0) return s;
+  const exactSet = exact.length === 0 ? undefined : new Set(exact);
   const kept = Arr.filter(s.serverIssues, (issue) => {
     const key = pathKey(issue.path);
-    return !ancestors.some((ancestor) => pathKeyIsUnder(ancestor, key));
+    if (exactSet !== undefined && exactSet.has(key)) return false;
+    return !under.some((ancestor) => pathKeyIsUnder(ancestor, key));
   });
   return kept.length === s.serverIssues.length ? s : { ...s, serverIssues: kept };
 };
+
+const withoutIssuesUnder = (s: Submit, ancestors: ReadonlyArray<PathKey>): Submit =>
+  withoutIssues(s, ancestors);
 
 const withServerIssues = (
   s: Submit,
@@ -54,7 +63,7 @@ const withServerIssues = (
 };
 
 const commit = <I>(root: GroupNode, value: I, at: SaveSlices<I>): SaveSlices<I> => ({
-  draft: pipe(at.draft, Draft.rebase(root, value), Draft.clearEdited),
+  draft: pipe(at.draft, Draft.rebase(root, value), Draft.clearCleanEdited(root)),
   origin: 'Source',
   submit: cleared(at.submit),
 });
@@ -82,6 +91,7 @@ export const Submit = {
   claimed,
   refused,
   withServerIssues,
+  withoutIssues,
   withoutIssuesUnder,
   commit,
   commitAt,
