@@ -11,7 +11,7 @@
  */
 import { Option, Predicate } from 'effect';
 import { diffAnalysisUnder, diffPendingUnder, serverIssuePaths } from './issues.ts';
-import type { Marks } from './marks.ts';
+import { Marks } from './marks.ts';
 import type { FormModel } from './model.ts';
 import {
   FormPath,
@@ -265,16 +265,25 @@ const diffTree = (before: Tree, after: Tree, path: FormPath, out: TreeDiff): voi
 };
 
 interface MarksDiff {
-  readonly editedOrTouchedSubtree: Set<PathKey>;
-  readonly editedExact: Set<PathKey>;
+  readonly editedAncestors: Set<PathKey>;
+  readonly editedSubtree: Set<PathKey>;
+  readonly issuesAncestors: Set<PathKey>;
+  readonly issuesSubtree: Set<PathKey>;
   readonly rejectedExact: Set<PathKey>;
 }
+
+const EMPTY_MARKS: Marks<unknown> = Marks.empty();
 
 const segmentFromKey = (name: string): Segment => {
   if (name.startsWith('key:')) return Segment.Key({ key: name.slice(4) });
   if (name.startsWith('row:')) return Segment.Row({ key: name.slice(4) as RowKey });
   if (name === 'some') return Segment.Some();
   return Segment.Key({ key: name });
+};
+
+const addPrefixes = (set: Set<PathKey>, key: PathKey): void => {
+  const prefixes = pathKeyPrefixes(key);
+  for (let i = 0; i < prefixes.length; i++) set.add(prefixes[i]!);
 };
 
 const diffMarks = (
@@ -285,11 +294,20 @@ const diffMarks = (
 ): void => {
   if (before === after) return;
   if (before.edited !== after.edited) {
-    out.editedOrTouchedSubtree.add(pathKeyNow);
-    out.editedExact.add(pathKeyNow);
+    out.editedSubtree.add(pathKeyNow);
+    out.issuesSubtree.add(pathKeyNow);
+    addPrefixes(out.issuesAncestors, pathKeyNow);
   }
   if (before.touched !== after.touched) {
-    out.editedOrTouchedSubtree.add(pathKeyNow);
+    out.issuesSubtree.add(pathKeyNow);
+    addPrefixes(out.issuesAncestors, pathKeyNow);
+  }
+  if (before.holds.edited !== after.holds.edited) {
+    out.editedAncestors.add(pathKeyNow);
+    out.issuesAncestors.add(pathKeyNow);
+  }
+  if (before.holds.touched !== after.holds.touched) {
+    out.issuesAncestors.add(pathKeyNow);
   }
   if (!Option.isNone(before.rejected) || !Option.isNone(after.rejected)) {
     const sameRef =
@@ -299,37 +317,14 @@ const diffMarks = (
     if (!sameRef) out.rejectedExact.add(pathKeyNow);
   }
   for (const [name, prevChild] of before.inner) {
-    const nextChild = after.inner.get(name);
-    const childKey = childPathKey(pathKeyNow, name);
-    if (nextChild === undefined) {
-      if (prevChild.holds.edited || prevChild.holds.touched) {
-        out.editedOrTouchedSubtree.add(childKey);
-      }
-      if (prevChild.holds.edited) out.editedExact.add(childKey);
-      if (prevChild.holds.rejected) out.rejectedExact.add(childKey);
-      // Descendants with rejected marks removed must also clear.
-      collectRejectedKeys(prevChild, childKey, out.rejectedExact);
-    } else if (prevChild !== nextChild) {
-      diffMarks(prevChild, nextChild, childKey, out);
+    const nextChild = after.inner.get(name) ?? EMPTY_MARKS;
+    if (prevChild !== nextChild) {
+      diffMarks(prevChild, nextChild, childPathKey(pathKeyNow, name), out);
     }
   }
   for (const [name, nextChild] of after.inner) {
     if (before.inner.has(name)) continue;
-    const childKey = childPathKey(pathKeyNow, name);
-    if (nextChild.holds.edited || nextChild.holds.touched) {
-      out.editedOrTouchedSubtree.add(childKey);
-    }
-    if (nextChild.holds.edited) out.editedExact.add(childKey);
-    if (nextChild.holds.rejected) out.rejectedExact.add(childKey);
-    collectRejectedKeys(nextChild, childKey, out.rejectedExact);
-  }
-};
-
-const collectRejectedKeys = (node: Marks<unknown>, key: PathKey, out: Set<PathKey>): void => {
-  if (!node.holds.rejected) return;
-  if (Option.isSome(node.rejected)) out.add(key);
-  for (const [name, child] of node.inner) {
-    collectRejectedKeys(child, childPathKey(key, name), out);
+    diffMarks(EMPTY_MARKS, nextChild, childPathKey(pathKeyNow, name), out);
   }
 };
 
@@ -440,7 +435,13 @@ export class PathNotifier<I, O> {
     }
 
     const marksDiff: MarksDiff | undefined = marksChanged
-      ? { editedOrTouchedSubtree: new Set(), editedExact: new Set(), rejectedExact: new Set() }
+      ? {
+          editedAncestors: new Set(),
+          editedSubtree: new Set(),
+          issuesAncestors: new Set(),
+          issuesSubtree: new Set(),
+          rejectedExact: new Set(),
+        }
       : undefined;
     if (marksDiff !== undefined) {
       diffMarks(beforeDraft.marks, afterDraft.marks, rootPathKey, marksDiff);
@@ -477,8 +478,13 @@ export class PathNotifier<I, O> {
         this.topics.status.collectExact(initialDiff.exact, toCall);
         this.topics.status.collectSubtree(initialDiff.subtree, toCall);
       }
-      if (marksDiff !== undefined && marksDiff.editedExact.size > 0) {
-        this.topics.status.collectSubtree(marksDiff.editedExact, toCall);
+      if (marksDiff !== undefined) {
+        if (marksDiff.editedAncestors.size > 0) {
+          this.topics.status.collectExact(marksDiff.editedAncestors, toCall);
+        }
+        if (marksDiff.editedSubtree.size > 0) {
+          this.topics.status.collectSubtree(marksDiff.editedSubtree, toCall);
+        }
       }
       if (hasChecks && (before.checks !== after.checks || treeChanged)) {
         const pendingDiff = diffPendingUnder(this.spec, before, after);
@@ -498,8 +504,13 @@ export class PathNotifier<I, O> {
       ) {
         this.topics.issues.collectAll(toCall);
       } else {
-        if (marksDiff !== undefined && marksDiff.editedOrTouchedSubtree.size > 0) {
-          this.topics.issues.collectSubtree(marksDiff.editedOrTouchedSubtree, toCall);
+        if (marksDiff !== undefined) {
+          if (marksDiff.issuesAncestors.size > 0) {
+            this.topics.issues.collectExact(marksDiff.issuesAncestors, toCall);
+          }
+          if (marksDiff.issuesSubtree.size > 0) {
+            this.topics.issues.collectSubtree(marksDiff.issuesSubtree, toCall);
+          }
         }
         if (
           treeChanged ||
