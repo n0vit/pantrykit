@@ -6,9 +6,11 @@
  */
 import {
   Array as Arr,
+  Cause,
   Duration,
   Effect,
   Equal,
+  Exit,
   FiberSet,
   HashMap,
   Match,
@@ -21,6 +23,7 @@ import {
   SubscriptionRef,
 } from 'effect';
 import { type FieldApi, Form, type FormApi, type ListReading } from '../engine/engine.ts';
+import { pathKey } from '../engine/path.ts';
 
 /**
  * Decides when the edits of a form become commands of their own. It reads the form through its
@@ -405,38 +408,53 @@ export const list = <I, O, Held, Row, E>(
 
     /** The item's current change, written under its key; what the server took is acknowledged. */
     const attempt = (key: string): Effect.Effect<Attempt> =>
-      Effect.flatMap(
-        decide(key),
-        Result.match({
-          onFailure: Effect.succeed,
-          onSuccess: ({ op, run, input }) =>
-            Effect.flatMap(
-              Effect.result(run),
-              Result.match({
-                onSuccess: () =>
-                  gate
-                    .withPermits(1)(
-                      form
-                        .commitAt(field, acknowledged(op, id, input))
-                        .pipe(Effect.andThen(land(op)))
-                    )
-                    .pipe(
-                      Effect.andThen(setStatus(key, Option.none())),
-                      Effect.as<Attempt>('done')
-                    ),
-                onFailure: (error) =>
-                  gate
-                    .withPermits(1)(land(op))
-                    .pipe(
-                      Effect.andThen(Effect.sync(() => failed.set(key, op))),
-                      Effect.andThen(
-                        setStatus(key, Option.some<ItemStatus<E>>({ _tag: 'Failed', error }))
+      Effect.uninterruptibleMask((restore) =>
+        Effect.flatMap(
+          decide(key),
+          Result.match({
+            onFailure: Effect.succeed,
+            onSuccess: ({ op, run, input }) =>
+              Effect.flatMap(
+                Effect.exit(restore(Effect.suspend(() => run))),
+                Exit.match({
+                  onSuccess: () =>
+                    gate
+                      .withPermits(1)(
+                        form
+                          .commitAt(field, acknowledged(op, id, input))
+                          .pipe(Effect.andThen(land(op)))
+                      )
+                      .pipe(
+                        Effect.andThen(setStatus(key, Option.none())),
+                        Effect.as<Attempt>('done')
                       ),
-                      Effect.as<Attempt>('failed')
-                    ),
-              })
-            ),
-        })
+                  onFailure: (cause) =>
+                    gate
+                      .withPermits(1)(land(op))
+                      .pipe(
+                        Effect.andThen(
+                          Result.match(Cause.findError(cause), {
+                            onSuccess: (error) =>
+                              Effect.sync(() => failed.set(key, op)).pipe(
+                                Effect.andThen(
+                                  setStatus(
+                                    key,
+                                    Option.some<ItemStatus<E>>({ _tag: 'Failed', error })
+                                  )
+                                ),
+                                Effect.as<Attempt>('failed')
+                              ),
+                            onFailure: (defectCause) =>
+                              setStatus(key, Option.none()).pipe(
+                                Effect.andThen(Effect.failCause(defectCause))
+                              ),
+                          })
+                        )
+                      ),
+                })
+              ),
+          })
+        )
       );
 
     const attemptUnderKey = (key: string) => runner.run(key, attempt(key));
@@ -486,10 +504,14 @@ export const list = <I, O, Held, Row, E>(
     const retry = (key: string) =>
       policy === 'none'
         ? Effect.void
-        : Effect.sync(() => failed.delete(key)).pipe(
-            Effect.andThen(attemptUnderKey(key)),
-            Effect.asVoid
-          );
+        : runner
+            .run(
+              key,
+              Effect.sync(() => {
+                failed.delete(key);
+              }).pipe(Effect.andThen(attempt(key)))
+            )
+            .pipe(Effect.asVoid);
 
     if (policy === 'live') {
       const kick = (key: string): Effect.Effect<void> =>
@@ -508,6 +530,13 @@ export const list = <I, O, Held, Row, E>(
                       })
                     )
                     .pipe(
+                      Effect.catchCause((cause) =>
+                        Cause.hasInterruptsOnly(cause)
+                          ? Effect.failCause(cause)
+                          : Effect.logError('Persist.list write threw', cause).pipe(
+                              Effect.as<Attempt>('failed')
+                            )
+                      ),
                       // Not left to the next reading: a debounce would hold the held-back items too.
                       Effect.tap((outcome) =>
                         outcome === 'done'
@@ -579,51 +608,70 @@ export const field = <I, O, A, E>(
     const status = yield* SubscriptionRef.make(Option.none<ItemStatus<E>>());
     let failedWith: Option.Option<A> = Option.none();
 
-    const attempt = Effect.gen(function* () {
-      const reading = yield* Form.reading(target);
-      const pending = Option.filter(
-        reading.input,
-        (input) => !Option.exists(reading.initial, (was) => Equal.equals(was, input))
-      );
-      if (Option.isNone(pending)) {
-        failedWith = Option.none();
-        return yield* SubscriptionRef.set(status, Option.none());
-      }
-      const value = pending.value;
-      if (reading.blocked || Option.exists(failedWith, (was) => Equal.equals(was, value))) return;
-      yield* SubscriptionRef.set(status, Option.some(saving));
-      const result = yield* Effect.result(options.write(value));
-      yield* Result.match(result, {
-        onSuccess: () =>
-          Effect.sync(() => {
-            failedWith = Option.none();
-          }).pipe(
-            Effect.andThen(form.commitAt(target, () => value)),
-            Effect.andThen(SubscriptionRef.set(status, Option.none()))
-          ),
-        onFailure: (error) =>
-          Effect.gen(function* () {
-            failedWith = Option.some(value);
-            // The user moved on while the write ran: the next pass writes or settles what is
-            // there now, and a failure for a value the field no longer holds says nothing.
-            const now = yield* Form.reading(target);
-            if (!Option.exists(now.input, (held) => Equal.equals(held, value))) {
-              return yield* SubscriptionRef.set(status, Option.none());
-            }
-            // The empty path is the form's root, which is not under the field: the issue lands on it.
-            yield* form.serverIssues(
-              [{ path: [], message: options.message?.(error) ?? 'Could not save' }],
-              { under: target }
-            );
-            yield* SubscriptionRef.set(
-              status,
-              Option.some<ItemStatus<E>>({ _tag: 'Failed', error })
-            );
-          }),
-      });
-    });
+    const runnerKey = `field:${pathKey(target.path)}`;
+    const attempt = Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const reading = yield* Form.reading(target);
+        const pending = Option.filter(
+          reading.input,
+          (input) => !Option.exists(reading.initial, (was) => Equal.equals(was, input))
+        );
+        if (Option.isNone(pending)) {
+          failedWith = Option.none();
+          return yield* SubscriptionRef.set(status, Option.none());
+        }
+        const value = pending.value;
+        if (reading.blocked || Option.exists(failedWith, (was) => Equal.equals(was, value))) return;
+        yield* SubscriptionRef.set(status, Option.some(saving));
+        const exit = yield* Effect.exit(restore(Effect.suspend(() => options.write(value))));
+        yield* Exit.match(exit, {
+          onSuccess: () =>
+            Effect.sync(() => {
+              failedWith = Option.none();
+            }).pipe(
+              Effect.andThen(form.commitAt(target, () => value)),
+              Effect.andThen(SubscriptionRef.set(status, Option.none()))
+            ),
+          onFailure: (cause) =>
+            Result.match(Cause.findError(cause), {
+              onSuccess: (error) =>
+                Effect.gen(function* () {
+                  // The user moved on while the write ran: the next pass writes or settles what is
+                  // there now, and a failure for a value the field no longer holds says nothing
+                  // (and must not suppress writing it again if the user returns to it).
+                  const now = yield* Form.reading(target);
+                  if (!Option.exists(now.input, (held) => Equal.equals(held, value))) {
+                    failedWith = Option.none();
+                    return yield* SubscriptionRef.set(status, Option.none());
+                  }
+                  failedWith = Option.some(value);
+                  // The empty path is the form's root, which is not under the field: the issue lands on it.
+                  yield* form.serverIssues(
+                    [{ path: [], message: options.message?.(error) ?? 'Could not save' }],
+                    { under: target }
+                  );
+                  yield* SubscriptionRef.set(
+                    status,
+                    Option.some<ItemStatus<E>>({ _tag: 'Failed', error })
+                  );
+                }),
+              onFailure: (defectCause) =>
+                Cause.hasInterruptsOnly(defectCause)
+                  ? SubscriptionRef.set(status, Option.none()).pipe(
+                      Effect.andThen(Effect.failCause(defectCause))
+                    )
+                  : Effect.sync(() => {
+                      failedWith = Option.none();
+                    }).pipe(
+                      Effect.andThen(SubscriptionRef.set(status, Option.none())),
+                      Effect.andThen(Effect.logError('Persist.field write threw', defectCause))
+                    ),
+            }),
+        });
+      })
+    );
 
-    const run = runner.run('field', attempt);
+    const run = runner.run(runnerKey, attempt);
     const delay = Duration.fromInputUnsafe(options.debounce ?? Duration.zero);
 
     yield* Form.readings(target).pipe(
@@ -636,9 +684,12 @@ export const field = <I, O, A, E>(
 
     return {
       status,
-      retry: Effect.sync(() => {
-        failedWith = Option.none();
-      }).pipe(Effect.andThen(run)),
+      retry: runner.run(
+        runnerKey,
+        Effect.sync(() => {
+          failedWith = Option.none();
+        }).pipe(Effect.andThen(attempt))
+      ),
     };
   });
 

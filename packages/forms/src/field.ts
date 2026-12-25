@@ -17,7 +17,7 @@ import {
   variantsOf,
 } from './engine/engine.ts';
 import type { RevealIssues } from './engine/model.ts';
-import { FormPath, pathKey, type RowKey, Segment } from './engine/path.ts';
+import { FormPath, type PathKey, pathKey, pathKeyIsUnder, type RowKey, Segment } from './engine/path.ts';
 import { getOrMake } from './memo.ts';
 
 const binding = (field: FieldRef): FieldBinding | ExternalBinding => field[BindingKey];
@@ -43,6 +43,36 @@ const derive = <B>(
 };
 
 const views = new WeakMap<FieldRef, Map<string, FieldRef>>();
+const rowViewTrackers = new WeakMap<
+  FieldBinding,
+  Array<{ readonly parent: Map<string, FieldRef>; readonly token: string; readonly pathKey: PathKey }>
+>();
+
+const trackRowView = (
+  binding: FieldBinding,
+  parent: Map<string, FieldRef>,
+  token: string,
+  rowPathKey: PathKey
+): void => {
+  let tracked = rowViewTrackers.get(binding);
+  if (tracked === undefined) {
+    tracked = [];
+    rowViewTrackers.set(binding, tracked);
+    binding.onRowsGone((removed) => {
+      for (let i = tracked!.length - 1; i >= 0; i--) {
+        const entry = tracked![i]!;
+        for (let j = 0; j < removed.length; j++) {
+          if (pathKeyIsUnder(removed[j]!, entry.pathKey)) {
+            entry.parent.delete(entry.token);
+            tracked!.splice(i, 1);
+            break;
+          }
+        }
+      }
+    });
+  }
+  tracked.push({ parent, token, pathKey: rowPathKey });
+};
 
 const viewOf = <B>(field: FieldRef, token: string, make: () => FieldApi<B>): FieldApi<B> =>
   getOrMake(
@@ -52,12 +82,21 @@ const viewOf = <B>(field: FieldRef, token: string, make: () => FieldApi<B>): Fie
   ) as FieldApi<B>;
 
 const step = <B>(field: FieldRef, segment: Segment, what: string): FieldApi<B> => {
-  if (binding(field)._tag === 'External') {
+  const bound = binding(field);
+  if (bound._tag === 'External') {
     throw new Error(`Field.${what}: a field outside a form has no children`);
   }
-  return viewOf(field, `step:${pathKey(FormPath.of(segment))}`, () =>
-    derive<B>(field, { path: FormPath.append(field.path, segment) })
-  );
+  const token = `step:${pathKey(FormPath.of(segment))}`;
+  const parent = getOrMake(views, field, () => new Map<string, FieldRef>());
+  const existing = parent.get(token);
+  if (existing !== undefined) return existing as FieldApi<B>;
+  const path = FormPath.append(field.path, segment);
+  const made = derive<B>(field, { path });
+  parent.set(token, made);
+  if (segment._tag === 'Row') {
+    trackRowView(bound, parent, token, pathKey(path));
+  }
+  return made;
 };
 
 const at = <A, K extends keyof A>(field: FieldApi<A>, key: K): FieldApi<A[K]> => {

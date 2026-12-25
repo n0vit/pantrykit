@@ -377,32 +377,34 @@ export class PathNotifier<I, O> {
     toCall: Set<Listener>
   ): void {
     for (const listPath of changedRows) {
+      const afterPlace = DraftTree.at(afterDraft.tree, listPath);
+      if (Option.isNone(afterPlace) || Option.isNone(afterPlace.value.tree)) continue;
+      const afterTree = afterPlace.value.tree.value;
+      if (afterTree._tag !== 'Rows') continue;
+      const initialPlace = DraftTree.at(afterDraft.initial, listPath);
+      let initialKeys: Set<RowKey> | undefined;
+      if (Option.isSome(initialPlace) && Option.isSome(initialPlace.value.tree)) {
+        const initTree = initialPlace.value.tree.value;
+        if (initTree._tag === 'Rows') {
+          if (afterTree.keys === initTree.keys) continue;
+          initialKeys = new Set(initTree.keys);
+        }
+      }
+      const untwinned = new Set<PathKey>();
+      for (let i = 0; i < afterTree.keys.length; i++) {
+        const key = afterTree.keys[i]!;
+        if (initialKeys === undefined || !initialKeys.has(key)) {
+          untwinned.add(pathKey(FormPath.append(listPath, Segment.Row({ key }))));
+        }
+      }
+      if (untwinned.size === 0) continue;
       if (
         Draft.isFieldDirty(this.spec.root, beforeDraft, listPath) ===
         Draft.isFieldDirty(this.spec.root, afterDraft, listPath)
       ) {
         continue;
       }
-      const afterPlace = DraftTree.at(afterDraft.tree, listPath);
-      if (Option.isNone(afterPlace) || Option.isNone(afterPlace.value.tree)) continue;
-      const afterTree = afterPlace.value.tree.value;
-      if (afterTree._tag !== 'Rows') continue;
-      const initialPlace = DraftTree.at(afterDraft.initial, listPath);
-      const initialKeys = new Set<RowKey>();
-      if (Option.isSome(initialPlace) && Option.isSome(initialPlace.value.tree)) {
-        const initTree = initialPlace.value.tree.value;
-        if (initTree._tag === 'Rows') {
-          for (let i = 0; i < initTree.keys.length; i++) initialKeys.add(initTree.keys[i]!);
-        }
-      }
-      const untwinned = new Set<PathKey>();
-      for (let i = 0; i < afterTree.keys.length; i++) {
-        const key = afterTree.keys[i]!;
-        if (!initialKeys.has(key)) {
-          untwinned.add(pathKey(FormPath.append(listPath, Segment.Row({ key }))));
-        }
-      }
-      if (untwinned.size > 0) this.topics.status.collectSubtree(untwinned, toCall);
+      this.topics.status.collectSubtree(untwinned, toCall);
     }
   }
 
