@@ -56,6 +56,7 @@ import {
   type FieldWrite,
   Form,
   type FormApi,
+  FormBindingKey,
   type FormFact,
   replayFacts,
 } from '../engine/engine.ts';
@@ -136,9 +137,13 @@ export interface FormHarness<I, O> {
     key: RowKey,
     to: RowTarget
   ) => Effect.Effect<void>;
-  readonly submit: <A = O, E = never, R = never>(
-    save?: (value: O) => Effect.Effect<A, E, R>
-  ) => Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving, R>;
+  readonly submit: {
+    (): Effect.Effect<O, FormNotReady | FormInvalid | FormSaving>;
+    <A, E = never, R = never>(
+      save: (value: O) => Effect.Effect<A, E, R>
+    ): Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving, R>;
+  };
+  readonly replay: (initial?: FormModel<I>) => FormModel<I>;
   readonly decide: Effect.Effect<O, FormNotReady | FormInvalid | FormSaving>;
   readonly reset: Effect.Effect<void, FormSaving>;
   readonly commit: (submitted: O) => Effect.Effect<void>;
@@ -184,6 +189,11 @@ export interface GateInvocation<X> {
 
 /**
  * Deterministic controller wrapping a gated `AsyncCheck`.
+ *
+ * **Details**
+ *
+ * `nextCall` yields every started check invocation in FIFO order, including invocations that were
+ * interrupted by a superseding edit, so tests can assert `invocation.isInterrupted`.
  *
  * @stability experimental
  * @category testing
@@ -331,8 +341,8 @@ const make = <S extends Schema.Codec<unknown, unknown>>(
       ...options,
       plugins: [...(options?.plugins ?? []), recorderPlugin],
     };
-    const spec = FormSpec.make(schema, mergedOptions);
     const form = yield* Form.make(schema, mergedOptions);
+    const spec = form[FormBindingKey].spec as FormSpec<I, O>;
 
     const track = (field: FieldRef, topic: TrackTopic = 'all'): NotificationTracker => {
       const binding = field[BindingKey];
@@ -376,12 +386,12 @@ const make = <S extends Schema.Codec<unknown, unknown>>(
       addRow: (list, row, opts) => Effect.sync(() => rowEditsOf(list).add(row, opts ?? {})),
       removeRow: (list, key) => Effect.sync(() => rowEditsOf(list).remove(key)),
       moveRow: (list, key, to) => Effect.sync(() => rowEditsOf(list).move(key, to)),
-      submit: (<A = O, E = never, R = never>(
-        save?: (value: O) => Effect.Effect<A, E, R>
-      ) =>
-        save === undefined
-          ? form.submit((value) => Effect.succeed(value as unknown as A))
-          : form.submit(save)) as FormHarness<I, O>['submit'],
+      submit: ((save?: (value: O) => Effect.Effect<unknown, unknown, unknown>) =>
+        save === undefined ? form.submit(Effect.succeed) : form.submit(save)) as FormHarness<
+        I,
+        O
+      >['submit'],
+      replay: (initial?: FormModel<I>) => replayFacts(spec, recorded, initial),
       decide: form.decide,
       reset: form.reset,
       commit: form.commit,
@@ -464,7 +474,8 @@ const gateRowCheck = <I, R, X>(
   }));
 
 /**
- * Replays a sequence of `FormFact` values against either a `FormSpec` or a `FormSchema` codec.
+ * Replays a sequence of `FormFact` values against either a `FormSpec` or a `FormSchema` codec
+ * (optionally accepting `FormOptions` when passing a codec).
  *
  * @stability experimental
  * @category testing
@@ -478,18 +489,27 @@ function replay<I, O>(
 function replay<S extends Schema.Codec<unknown, unknown>>(
   schema: S,
   facts: Iterable<FormFact>,
+  options?: FormOptions<S['Encoded'], S['Type']>,
   initial?: FormModel<S['Encoded']>
 ): FormModel<S['Encoded']>;
 function replay(
   specOrSchema: FormSpec<unknown, unknown> | Schema.Codec<unknown, unknown>,
   facts: Iterable<FormFact>,
-  initial?: FormModel<unknown>
+  optionsOrInitial?: FormOptions<unknown, unknown> | FormModel<unknown>,
+  initialArg?: FormModel<unknown>
 ): FormModel<unknown> {
-  const spec =
-    'validate' in specOrSchema && 'root' in specOrSchema
-      ? (specOrSchema as FormSpec<unknown, unknown>)
-      : FormSpec.make(specOrSchema as Schema.Codec<unknown, unknown>);
-  return replayFacts(spec, facts, initial);
+  if ('validate' in specOrSchema && 'root' in specOrSchema) {
+    return replayFacts(
+      specOrSchema as FormSpec<unknown, unknown>,
+      facts,
+      optionsOrInitial as FormModel<unknown> | undefined
+    );
+  }
+  const spec = FormSpec.make(
+    specOrSchema as Schema.Codec<unknown, unknown>,
+    optionsOrInitial as FormOptions<unknown, unknown> | undefined
+  );
+  return replayFacts(spec, facts, initialArg);
 }
 
 /**

@@ -225,4 +225,23 @@ describe('FormTest.make harness', () => {
       expect(FormSpec.make(DocForm).rowChecks.length).toBe(0);
     })
   );
+
+  it.effect('replays non-default options via FormTest.replay(schema, facts, options) and harness.replay()', () =>
+    Effect.gen(function* () {
+      const t = yield* FormTest.make(DocForm, { merge: 'takeSource' });
+      const title = t.field('title');
+
+      yield* t.source(makeDoc('initial', 1));
+      yield* t.type(title, Option.some('mine'));
+      yield* t.source(makeDoc('srv', 1));
+
+      expect(t.valueOf(title)).toStrictEqual(Option.some(Option.some('srv')));
+
+      const viaHarness = t.replay();
+      const viaOptions = FormTest.replay(DocForm, t.facts(), { merge: 'takeSource' });
+      expect(FormModel.input(viaHarness)).toStrictEqual(FormModel.input(t.model()));
+      expect(FormModel.input(viaOptions)).toStrictEqual(FormModel.input(t.model()));
+      expect(viaOptions.revision).toBe(t.revision());
+    })
+  );
 });

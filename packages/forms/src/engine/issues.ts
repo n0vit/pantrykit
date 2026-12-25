@@ -31,6 +31,7 @@ interface SchemaLayer<O> {
 interface ChecksLayer {
   readonly issues: ReadonlyArray<FormIssue>;
   readonly pending: ReadonlyArray<FormPath>;
+  readonly pendingUnder: ReadonlySet<PathKey>;
 }
 
 export interface Analysis<O> {
@@ -123,13 +124,21 @@ const checksLayerOf = <I, O>(spec: FormSpec<I, O>, checks: Checks, d: Draft<I>):
       () => new WeakMap<object, ChecksLayer>()
     ),
     spec,
-    () => ({
-      issues: Checks.issues(spec, checks, d),
-      pending: Checks.pending(spec, checks, d),
-    })
+    () => {
+      const pending = Checks.pending(spec, checks, d);
+      return {
+        issues: Checks.issues(spec, checks, d),
+        pending,
+        pendingUnder: indexedKeys(pending),
+      };
+    }
   );
 };
-const emptyChecksLayer: ChecksLayer = { issues: EMPTY_ISSUES, pending: EMPTY_PENDING_PATHS };
+const emptyChecksLayer: ChecksLayer = {
+  issues: EMPTY_ISSUES,
+  pending: EMPTY_PENDING_PATHS,
+  pendingUnder: EMPTY_PENDING,
+};
 
 // Layer 4: combined analysis, reusing the last analysis for the same spec when all layers match.
 const analyses = new WeakMap<object, WeakMap<object, Analysis<unknown>>>();
@@ -148,7 +157,7 @@ const compose = <O>(
       found: EMPTY_FOUND,
       blocking: EMPTY_ISSUES,
       under: EMPTY_MAP,
-      pendingUnder: indexedKeys(checks.pending),
+      pendingUnder: checks.pendingUnder,
       schema,
       rejected,
       server,
@@ -180,7 +189,7 @@ const compose = <O>(
     found,
     blocking,
     under: indexed(found, (entry) => entry.issue.path),
-    pendingUnder: indexedKeys(checks.pending),
+    pendingUnder: checks.pendingUnder,
     schema,
     rejected,
     server,
@@ -339,7 +348,13 @@ const sameFoundList = (a: ReadonlyArray<Found>, b: ReadonlyArray<Found>): boolea
   return true;
 };
 
-/** Computes every `PathKey` whose pending check status changed between two models. */
+const pendingUnderOf = <I, O>(spec: FormSpec<I, O>, m: FormModel<I>): ReadonlySet<PathKey> =>
+  Option.match(m.draft, {
+    onNone: () => EMPTY_PENDING,
+    onSome: (d) => checksLayerOf(spec, m.checks, d).pendingUnder,
+  });
+
+/** Computes every `PathKey` whose pending check status changed between two models without invoking schema validation. */
 export const diffPendingUnder = <I, O>(
   spec: FormSpec<I, O>,
   before: FormModel<I>,
@@ -347,10 +362,8 @@ export const diffPendingUnder = <I, O>(
 ): Set<PathKey> => {
   const dirty = new Set<PathKey>();
   if (spec.checks.length === 0 && spec.rowChecks.length === 0) return dirty;
-  const beforeOpt = analysisOf(spec, before);
-  const afterOpt = analysisOf(spec, after);
-  const beforePending = Option.isSome(beforeOpt) ? beforeOpt.value.pendingUnder : EMPTY_PENDING;
-  const afterPending = Option.isSome(afterOpt) ? afterOpt.value.pendingUnder : EMPTY_PENDING;
+  const beforePending = pendingUnderOf(spec, before);
+  const afterPending = pendingUnderOf(spec, after);
   if (beforePending === afterPending) return dirty;
   for (const key of beforePending) {
     if (!afterPending.has(key)) dirty.add(key);

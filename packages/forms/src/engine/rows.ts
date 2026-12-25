@@ -108,7 +108,9 @@ const moveRow =
               : Option.some(list.keys.length - 1),
         }).pipe(
           Option.flatMap(({ from, target }) =>
-            withList(d, listPath, reordered(rowsOf(list), from, target), d.nextRow)
+            from === target
+              ? Option.none()
+              : withList(d, listPath, reordered(rowsOf(list), from, target), d.nextRow)
           )
         )
       ),

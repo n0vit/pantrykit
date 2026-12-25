@@ -6,7 +6,7 @@ import { describe, expect } from 'vitest';
 import { atomsOf, rowEditsOf } from './atoms.ts';
 import { Form, FormBindingKey, FormEvent, type FormFact, FormOutcome, replayFacts } from './engine/engine.ts';
 import { FormModel, FormSpec, type RowCheck } from './engine/model.ts';
-import { FormPath, Segment } from './engine/path.ts';
+import { FormPath, type RowKey, Segment } from './engine/path.ts';
 import type { FormPlugin } from './engine/plugins.ts';
 import { FormAlreadySeeded } from './errors.ts';
 import { Field } from './field.ts';
@@ -492,4 +492,122 @@ describe('Path-scoped streams and Layer-3 pendingChecks isolation', () => {
     expect(FormModel.isDirty(countingSpec, m0)).toBe(false);
     expect(validateCalls).toBe(0);
   });
+});
+
+describe('Wave 2 FormFact determinism, serverIssues gating, and no-op moveRow', () => {
+  it.effect('resolves CommittedAt callback once live and never re-invokes it on replay', () =>
+    Effect.gen(function* () {
+      const facts: Array<FormFact> = [];
+      const form = yield* Form.make(DocForm, {
+        plugins: [{ onFact: (fact) => facts.push(fact) }],
+      });
+      yield* form.source(makeDoc('Alpha', 0));
+      const title = form.field('title');
+
+      let calls = 0;
+      yield* form.commitAt(title, () => {
+        calls++;
+        return Option.some(`rev-${calls}`);
+      });
+
+      expect(calls).toBe(1);
+      expect(FormModel.initialAt(form.model.current(), title.path)).toStrictEqual(
+        Option.some(Option.some('rev-1'))
+      );
+
+      const replayed = replayFacts(FormSpec.make(DocForm), facts);
+      expect(calls).toBe(1);
+      expect(FormModel.initialAt(replayed, title.path)).toStrictEqual(
+        Option.some(Option.some('rev-1'))
+      );
+      expect(replayed.revision).toBe(form.model.current().revision);
+    })
+  );
+
+  it.effect('does not clear serverIssues or bump revision on unknown-before AddRow, stale variant Edit, or no-op moveRow', () =>
+    Effect.gen(function* () {
+      const Mode = Schema.Union([
+        Schema.TaggedStruct('A', { a: Schema.String }),
+        Schema.TaggedStruct('B', { b: Schema.String }),
+      ]);
+      const VariantDoc = Schema.Struct({
+        mode: Mode,
+        items: Schema.Array(Row),
+      }).pipe(
+        FormSchema.fromStruct((f) => ({
+          ...f,
+          mode: f.mode.pipe(FormSchema.variants()),
+          items: f.items.pipe(FormSchema.rows({ id: (r) => Option.getOrElse(r.id, () => '') })),
+        }))
+      );
+
+      const facts: Array<FormFact> = [];
+      const form = yield* Form.make(VariantDoc, {
+        plugins: [{ onFact: (fact) => facts.push(fact) }],
+      });
+      yield* form.source({
+        mode: { _tag: 'A', a: 'hello' },
+        items: [
+          { id: '1', name: 'One' },
+          { id: '2', name: 'Two' },
+        ],
+      });
+
+      const items = form.field('items');
+      const [key1, key2] = FormModel.rowKeys(form.model.current(), items.path);
+      const modeA = Field.variant(Field.some(form.field('mode')), 'A');
+      const modeAField = Field.at(modeA, 'a');
+
+      yield* form.serverIssues([
+        { path: ['items'], message: 'list-err' },
+        { path: ['mode', 'a'], message: 'mode-err' },
+      ]);
+      const beforeRev = form.model.current().revision;
+      const beforeFacts = facts.length;
+
+      // Unknown `before` key must be a strict no-op (no revision bump, no issue cleared, no fact).
+      const addResult = form[FormBindingKey].dispatchSync(
+        FormEvent.AddRow({
+          list: items.path,
+          row: { id: Option.some('3'), name: Option.some('Three') },
+          options: { before: 'row-999' as RowKey },
+        })
+      );
+      expect(Option.isSome(addResult)).toBe(true);
+      expect(form.model.current().revision).toBe(beforeRev);
+      expect(FormModel.serverIssues(form.model.current()).length).toBe(2);
+      expect(facts.length).toBe(beforeFacts);
+
+      // No-op moveRow (last row toEnd) must not bump revision or emit RowMoved.
+      rowEditsOf(items).move(key2!, { toEnd: true });
+      rowEditsOf(items).move(key1!, { before: key2! });
+      expect(form.model.current().revision).toBe(beforeRev);
+      expect(facts.length).toBe(beforeFacts);
+
+      // Switch to variant B, then try editing stale handle `modeAField`.
+      yield* form.edit(form.field('mode'), Option.some({ _tag: 'B' as const, b: Option.some('switched') }));
+      const afterSwitchRev = form.model.current().revision;
+      const afterSwitchIssues = FormModel.serverIssues(form.model.current()).length;
+      const afterSwitchFacts = facts.length;
+
+      yield* form.edit(modeAField, Option.some('stale-write'));
+      expect(form.model.current().revision).toBe(afterSwitchRev);
+      expect(FormModel.serverIssues(form.model.current()).length).toBe(afterSwitchIssues);
+      expect(facts.length).toBe(afterSwitchFacts);
+
+      // Partial replay keeps revision monotonic and honors variant guard `on`.
+      const editedFact: FormFact = {
+        _tag: 'Edited',
+        revision: 1, // older revision must not pull revision backwards
+        path: modeAField.path,
+        value: Option.some('guarded-replay'),
+        touch: true,
+        positional: true,
+        on: [{ path: modeA.path, tag: 'A' }],
+      };
+      const partial = replayFacts(FormSpec.make(VariantDoc), [editedFact], form.model.current());
+      expect(partial.revision).toBe(form.model.current().revision);
+      expect(FormModel.input(partial)).toStrictEqual(FormModel.input(form.model.current()));
+    })
+  );
 });

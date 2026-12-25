@@ -33,7 +33,9 @@ import type { PathTopic } from './engine/notify.ts';
 import {
   type FormPath,
   nodeAt,
+  type PathKey,
   pathKey,
+  pathKeyIsUnder,
   type RowKey,
   Segment,
   type VariantGuard,
@@ -106,17 +108,52 @@ const relative = (field: FormPath, issue: FormPath): ReadonlyArray<PropertyKey> 
     })
   );
 
+interface CachedEntry<V> {
+  readonly pathKey: PathKey;
+  readonly value: V;
+}
+
+const evictedBindings = new WeakMap<FieldBinding, Array<Map<string, CachedEntry<unknown>>>>();
+
+const bindingCache = <V>(
+  cache: WeakMap<FieldBinding, Map<string, CachedEntry<V>>>,
+  binding: FieldBinding
+): Map<string, CachedEntry<V>> => {
+  const existing = cache.get(binding);
+  if (existing !== undefined) return existing;
+  const map = new Map<string, CachedEntry<V>>();
+  cache.set(binding, map);
+  let tracked = evictedBindings.get(binding);
+  if (tracked === undefined) {
+    tracked = [];
+    evictedBindings.set(binding, tracked);
+    binding.onRowsGone((removed) => {
+      for (let i = 0; i < tracked!.length; i++) {
+        const inner = tracked![i]!;
+        for (const [k, entry] of inner) {
+          for (let j = 0; j < removed.length; j++) {
+            if (pathKeyIsUnder(removed[j]!, entry.pathKey)) {
+              inner.delete(k);
+              break;
+            }
+          }
+        }
+      }
+    });
+  }
+  tracked.push(map as Map<string, CachedEntry<unknown>>);
+  return map;
+};
+
 const perPath = <V>(
-  cache: WeakMap<FieldBinding, Map<string, V>>,
+  cache: WeakMap<FieldBinding, Map<string, CachedEntry<V>>>,
   binding: FieldBinding,
   path: FormPath,
   make: () => V
-): V =>
-  getOrMake(
-    getOrMake(cache, binding, () => new Map<string, V>()),
-    pathKey(path),
-    make
-  );
+): V => {
+  const key = pathKey(path);
+  return getOrMake(bindingCache(cache, binding), key, () => ({ pathKey: key, value: make() })).value;
+};
 
 /**
  * Subscribes a read-only atom directly to a single `(path, topic)` inside `FormEngine`,
@@ -205,10 +242,13 @@ const makeFormAtoms = (
   };
 
   const update = (f: (current: unknown) => unknown): void => {
-    const current = Option.flatMap(FormModel.valueAt(binding.current(), path), Result.getSuccess);
-    if (Option.isSome(current)) {
-      run(FormEvent.Edit({ path, value: f(current.value), touch: true, positional: true, on }));
-    }
+    binding.dispatchLazy((m) =>
+      Option.map(
+        Option.flatMap(FormModel.valueAt(m, path), Result.getSuccess),
+        (current) =>
+          FormEvent.Edit({ path, value: f(current), touch: true, positional: true, on })
+      )
+    );
   };
 
   return {
@@ -231,13 +271,16 @@ const makeFormAtoms = (
   };
 };
 
-const formAtomsCache = new WeakMap<FieldBinding, Map<string, FieldAtoms>>();
+const formAtomsCache = new WeakMap<FieldBinding, Map<string, CachedEntry<FieldAtoms>>>();
+const handleKeys = new WeakMap<FieldRef, string>();
 
 const handleKey = (field: FieldRef): string =>
-  JSON.stringify([
-    pathKey(field.path),
-    variantsOf(field).map((guard) => [pathKey(guard.path), guard.tag]),
-  ]);
+  getOrMake(handleKeys, field, () =>
+    JSON.stringify([
+      pathKey(field.path),
+      variantsOf(field).map((guard) => [pathKey(guard.path), guard.tag]),
+    ])
+  );
 
 /**
  * Returns the cached `FieldAtoms` bundle for a field handle.
@@ -249,11 +292,10 @@ const handleKey = (field: FieldRef): string =>
 export const atomsOf = (field: FieldRef): FieldAtoms => {
   const binding = field[BindingKey];
   if (binding._tag === 'External') return binding.atoms;
-  return getOrMake(
-    getOrMake(formAtomsCache, binding, () => new Map<string, FieldAtoms>()),
-    handleKey(field),
-    () => makeFormAtoms(binding, field.path, variantsOf(field))
-  );
+  return getOrMake(bindingCache(formAtomsCache, binding), handleKey(field), () => ({
+    pathKey: pathKey(field.path),
+    value: makeFormAtoms(binding, field.path, variantsOf(field)),
+  })).value;
 };
 
 /**
@@ -274,7 +316,10 @@ const formBindingOf = (field: FieldRef, what: string): FieldBinding => {
   return binding;
 };
 
-const rowKeyAtoms = new WeakMap<FieldBinding, Map<string, Atom.Atom<ReadonlyArray<RowKey>>>>();
+const rowKeyAtoms = new WeakMap<
+  FieldBinding,
+  Map<string, CachedEntry<Atom.Atom<ReadonlyArray<RowKey>>>>
+>();
 
 /**
  * Returns the atom of ordered `RowKey` values for a list field.
@@ -292,7 +337,10 @@ export const rowKeysOf = (list: FieldRef): Atom.Atom<ReadonlyArray<RowKey>> => {
   );
 };
 
-const initialAtoms = new WeakMap<FieldBinding, Map<string, Atom.Atom<Option.Option<unknown>>>>();
+const initialAtoms = new WeakMap<
+  FieldBinding,
+  Map<string, CachedEntry<Atom.Atom<Option.Option<unknown>>>>
+>();
 
 /**
  * Returns an atom holding the baseline (`initial`) value at a field, or `None` when absent.
@@ -326,7 +374,7 @@ export interface RowEdits {
   readonly move: (key: RowKey, to: RowTarget) => void;
 }
 
-const rowEditsCache = new WeakMap<FieldBinding, Map<string, RowEdits>>();
+const rowEditsCache = new WeakMap<FieldBinding, Map<string, CachedEntry<RowEdits>>>();
 
 /**
  * Returns the cached `RowEdits` controller for a list field.
@@ -338,10 +386,9 @@ const rowEditsCache = new WeakMap<FieldBinding, Map<string, RowEdits>>();
 export const rowEditsOf = (list: FieldRef): RowEdits => {
   const binding = formBindingOf(list, 'rows');
   const on = variantsOf(list);
-  return getOrMake(
-    getOrMake(rowEditsCache, binding, () => new Map<string, RowEdits>()),
-    handleKey(list),
-    (): RowEdits => ({
+  return getOrMake(bindingCache(rowEditsCache, binding), handleKey(list), () => ({
+    pathKey: pathKey(list.path),
+    value: {
       add: (row, options) => {
         const outcome = applyNow(
           binding,
@@ -377,8 +424,8 @@ export const rowEditsOf = (list: FieldRef): RowEdits => {
       move: (key, to) => {
         applyNow(binding, FormEvent.MoveRow({ list: list.path, key, to, on }));
       },
-    })
-  );
+    },
+  })).value;
 };
 
 /**

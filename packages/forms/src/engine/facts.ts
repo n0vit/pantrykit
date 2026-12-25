@@ -156,6 +156,7 @@ export type FormFact = Data.TaggedEnum<{
     readonly value: unknown;
     readonly touch: boolean;
     readonly positional: boolean;
+    readonly on?: ReadonlyArray<VariantGuard>;
   };
   ManyEdited: {
     readonly revision: number;
@@ -171,6 +172,7 @@ export type FormFact = Data.TaggedEnum<{
     readonly path: FormPath;
     readonly text: string;
     readonly issue: FieldIssue;
+    readonly on?: ReadonlyArray<VariantGuard>;
   };
   Accepted: { readonly revision: number; readonly path: FormPath };
   RowAdded: {
@@ -179,20 +181,32 @@ export type FormFact = Data.TaggedEnum<{
     readonly key: RowKey;
     readonly row: unknown;
     readonly before?: RowKey;
+    readonly on?: ReadonlyArray<VariantGuard>;
   };
-  RowRemoved: { readonly revision: number; readonly list: FormPath; readonly key: RowKey };
+  RowRemoved: {
+    readonly revision: number;
+    readonly list: FormPath;
+    readonly key: RowKey;
+    readonly on?: ReadonlyArray<VariantGuard>;
+  };
   RowsRemoved: {
     readonly revision: number;
     readonly list: FormPath;
     readonly keys: ReadonlyArray<RowKey>;
+    readonly on?: ReadonlyArray<VariantGuard>;
   };
   RowMoved: {
     readonly revision: number;
     readonly list: FormPath;
     readonly key: RowKey;
     readonly to: RowTarget;
+    readonly on?: ReadonlyArray<VariantGuard>;
   };
-  FieldReset: { readonly revision: number; readonly path: FormPath };
+  FieldReset: {
+    readonly revision: number;
+    readonly path: FormPath;
+    readonly on?: ReadonlyArray<VariantGuard>;
+  };
   FormReset: { readonly revision: number };
   ServerIssuesSet: {
     readonly revision: number;
@@ -203,7 +217,8 @@ export type FormFact = Data.TaggedEnum<{
   CommittedAt: {
     readonly revision: number;
     readonly path: FormPath;
-    readonly next: (initial: unknown) => unknown;
+    readonly value: unknown;
+    readonly on?: ReadonlyArray<VariantGuard>;
   };
   SaveClaimed: { readonly revision: number };
   SubmitRefused: { readonly revision: number };
@@ -282,6 +297,7 @@ export const decideCommand = <I, O>(
             value: command.value,
             touch: command.touch,
             positional: command.positional,
+            ...(command.on === undefined ? {} : { on: command.on }),
           })
       );
     case 'EditMany':
@@ -302,6 +318,7 @@ export const decideCommand = <I, O>(
             path: command.path,
             text: command.text,
             issue: command.issue,
+            ...(command.on === undefined ? {} : { on: command.on }),
           })
       );
     case 'Accept':
@@ -325,6 +342,7 @@ export const decideCommand = <I, O>(
                 key: key.value,
                 row: command.row,
                 ...(command.options.before === undefined ? {} : { before: command.options.before }),
+                ...(command.on === undefined ? {} : { on: command.on }),
               })
             )
           : Option.none();
@@ -334,20 +352,38 @@ export const decideCommand = <I, O>(
       return applied(
         prev,
         FormModel.removeRow(spec, command.list, command.key, command.on)(prev),
-        (revision) => FormFact.RowRemoved({ revision, list: command.list, key: command.key })
+        (revision) =>
+          FormFact.RowRemoved({
+            revision,
+            list: command.list,
+            key: command.key,
+            ...(command.on === undefined ? {} : { on: command.on }),
+          })
       );
     case 'RemoveRows':
       return applied(
         prev,
         FormModel.removeRows(spec, command.list, command.keys, command.on)(prev),
-        (revision) => FormFact.RowsRemoved({ revision, list: command.list, keys: command.keys })
+        (revision) =>
+          FormFact.RowsRemoved({
+            revision,
+            list: command.list,
+            keys: command.keys,
+            ...(command.on === undefined ? {} : { on: command.on }),
+          })
       );
     case 'MoveRow':
       return applied(
         prev,
         FormModel.moveRow(spec, command.list, command.key, command.to, command.on)(prev),
         (revision) =>
-          FormFact.RowMoved({ revision, list: command.list, key: command.key, to: command.to })
+          FormFact.RowMoved({
+            revision,
+            list: command.list,
+            key: command.key,
+            to: command.to,
+            ...(command.on === undefined ? {} : { on: command.on }),
+          })
       );
     case 'ResetField': {
       if (FormModel.isSaving(prev)) {
@@ -358,7 +394,11 @@ export const decideCommand = <I, O>(
         });
       }
       return applied(prev, FormModel.resetField(spec, command.path, command.on)(prev), (revision) =>
-        FormFact.FieldReset({ revision, path: command.path })
+        FormFact.FieldReset({
+          revision,
+          path: command.path,
+          ...(command.on === undefined ? {} : { on: command.on }),
+        })
       );
     }
     case 'Seed': {
@@ -406,13 +446,25 @@ export const decideCommand = <I, O>(
       return applied(prev, FormModel.commit(spec, command.submitted as O)(prev), (revision) =>
         FormFact.Committed({ revision, submitted: command.submitted })
       );
-    case 'CommitAt':
-      return applied(
-        prev,
-        FormModel.commitAt(spec, command.path, command.next, command.on)(prev),
-        (revision) =>
-          FormFact.CommittedAt({ revision, path: command.path, next: command.next })
-      );
+    case 'CommitAt': {
+      const next = FormModel.commitAt(spec, command.path, command.next, command.on)(prev);
+      if (next === prev) {
+        return Result.succeed({ next, fact: Option.none(), outcome: FormOutcome.Applied() });
+      }
+      const value = Option.getOrUndefined(FormModel.initialAt(next, command.path));
+      return Result.succeed({
+        next,
+        fact: Option.some(
+          FormFact.CommittedAt({
+            revision: next.revision,
+            path: command.path,
+            value,
+            ...(command.on === undefined ? {} : { on: command.on }),
+          })
+        ),
+        outcome: FormOutcome.Applied(),
+      });
+    }
     case 'CheckStarted':
       return applied(prev, FormModel.checkStarted(command.id, command.value)(prev), (revision) =>
         FormFact.CheckStarted({ revision, id: command.id, value: command.value })
@@ -490,93 +542,67 @@ export const applyFact = <I, O>(
   model: FormModel<I>,
   fact: FormFact
 ): FormModel<I> => {
-  let next: FormModel<I>;
   switch (fact._tag) {
     case 'Seeded':
-      next = Result.getOrElse(FormModel.seed(spec, fact.input as I)(model), () => model);
-      break;
+      return Result.getOrElse(FormModel.seed(spec, fact.input as I)(model), () => model);
     case 'SourceAdopted':
-      next = FormModel.adoptSource(spec, fact.value as O)(model);
-      break;
+      return FormModel.adoptSource(spec, fact.value as O)(model);
     case 'SourceFailed':
-      next = FormModel.sourceFailed(fact.error)(model);
-      break;
+      return FormModel.sourceFailed(fact.error)(model);
     case 'Edited':
-      next = FormModel.edit(spec, fact.path, fact.value, {
+      return FormModel.edit(spec, fact.path, fact.value, {
         touch: fact.touch,
         positional: fact.positional,
+        on: fact.on,
       })(model);
-      break;
     case 'ManyEdited':
-      next = FormModel.editMany(spec, fact.writes)(model);
-      break;
+      return FormModel.editMany(spec, fact.writes)(model);
     case 'Touched':
-      next = FormModel.touch(fact.path)(model);
-      break;
+      return FormModel.touch(fact.path)(model);
     case 'Rejected':
-      next = FormModel.reject(spec, fact.path, fact.text, fact.issue)(model);
-      break;
+      return FormModel.reject(spec, fact.path, fact.text, fact.issue, fact.on)(model);
     case 'Accepted':
-      next = FormModel.accept(fact.path)(model);
-      break;
+      return FormModel.accept(fact.path)(model);
     case 'RowAdded':
-      next = FormModel.addRowWithKey(
+      return FormModel.addRowWithKey(
         spec,
         fact.list,
         fact.key,
         fact.row,
-        fact.before === undefined ? {} : { before: fact.before }
+        fact.before === undefined ? {} : { before: fact.before },
+        fact.on
       )(model);
-      break;
     case 'RowRemoved':
-      next = FormModel.removeRow(spec, fact.list, fact.key)(model);
-      break;
+      return FormModel.removeRow(spec, fact.list, fact.key, fact.on)(model);
     case 'RowsRemoved':
-      next = FormModel.removeRows(spec, fact.list, fact.keys)(model);
-      break;
+      return FormModel.removeRows(spec, fact.list, fact.keys, fact.on)(model);
     case 'RowMoved':
-      next = FormModel.moveRow(spec, fact.list, fact.key, fact.to)(model);
-      break;
+      return FormModel.moveRow(spec, fact.list, fact.key, fact.to, fact.on)(model);
     case 'FieldReset':
-      next = FormModel.resetField(spec, fact.path)(model);
-      break;
+      return FormModel.resetField(spec, fact.path, fact.on)(model);
     case 'FormReset':
-      next = FormModel.reset(spec)(model);
-      break;
+      return FormModel.reset(spec)(model);
     case 'ServerIssuesSet':
-      next = FormModel.setServerIssues(spec, fact.issues, fact.under)(model);
-      break;
+      return FormModel.setServerIssues(spec, fact.issues, fact.under)(model);
     case 'Committed':
-      next = FormModel.commit(spec, fact.submitted as O)(model);
-      break;
+      return FormModel.commit(spec, fact.submitted as O)(model);
     case 'CommittedAt':
-      next = FormModel.commitAt(spec, fact.path, fact.next)(model);
-      break;
+      return FormModel.commitAt(spec, fact.path, () => fact.value, fact.on)(model);
     case 'SaveClaimed':
-      next = FormModel.saveStarted(model);
-      break;
+      return FormModel.saveStarted(model);
     case 'SubmitRefused':
-      next = FormModel.submitRefused(model);
-      break;
+      return FormModel.submitRefused(model);
     case 'SaveEnded':
-      next = FormModel.saveEnded(model);
-      break;
+      return FormModel.saveEnded(model);
     case 'CheckStarted':
-      next = FormModel.checkStarted(fact.id, fact.value)(model);
-      break;
+      return FormModel.checkStarted(fact.id, fact.value)(model);
     case 'CheckSettled':
-      next = FormModel.checkSettled(fact.id, fact.value, fact.issue)(model);
-      break;
+      return FormModel.checkSettled(fact.id, fact.value, fact.issue)(model);
     case 'CheckFailed':
-      next = FormModel.checkFailed(fact.id, fact.value)(model);
-      break;
+      return FormModel.checkFailed(fact.id, fact.value)(model);
     case 'ChecksStopped':
-      next = FormModel.stopChecks(model);
-      break;
+      return FormModel.stopChecks(model);
   }
-  return next !== model && next.revision !== fact.revision
-    ? { ...next, revision: fact.revision }
-    : next;
 };
 
 /**

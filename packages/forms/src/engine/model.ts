@@ -13,7 +13,7 @@ import {
   FormNotReady,
 } from '../errors.ts';
 import { Checks } from './checks.ts';
-import { Draft, onVariants } from './draft.ts';
+import { Draft, locateIn, onVariants } from './draft.ts';
 import { Issues } from './issues.ts';
 import { FormPath, pathKey, pathKeyIsUnder, type RowKey, type VariantGuard } from './path.ts';
 import { DraftRows, type RowTarget } from './rows.ts';
@@ -126,18 +126,6 @@ const guarded =
   (m: FormModel<I>): FormModel<I> =>
     Option.exists(m.draft, (d) => onVariants(d, on)) ? transition(m) : m;
 
-const onDraft =
-  <I, O>(
-    spec: FormSpec<I, O>,
-    transition: (d: Draft<I>) => Draft<I>,
-    cleared: ReadonlyArray<FormPath> = []
-  ) =>
-  (m: FormModel<I>): FormModel<I> =>
-    Option.match(m.draft, {
-      onNone: () => m,
-      onSome: (d) => withDraft(spec, m, d, transition(d), cleared),
-    });
-
 const seed =
   <I, O>(spec: FormSpec<I, O>, input: I) =>
   (m: FormModel<I>): Result.Result<FormModel<I>, FormAlreadySeeded> =>
@@ -177,21 +165,48 @@ const edit = <I, O, A>(
     readonly positional?: boolean | undefined;
     readonly on?: ReadonlyArray<VariantGuard> | undefined;
   }
-) => onDraft(spec, Draft.edit<I, A>(spec.root, path, value, options), [path]);
-
-const editMany = <I, O>(
-  spec: FormSpec<I, O>,
-  writes: ReadonlyArray<{
-    readonly path: FormPath;
-    readonly value: unknown;
-    readonly on?: ReadonlyArray<VariantGuard> | undefined;
-  }>
 ) =>
-  onDraft(
-    spec,
-    Draft.editMany<I>(spec.root, writes),
-    writes.map((write) => write.path)
+  guarded(options.on ?? [], (m: FormModel<I>) =>
+    Option.match(m.draft, {
+      onNone: () => m,
+      onSome: (d) =>
+        Option.isNone(locateIn(spec.root, d, path))
+          ? m
+          : withDraft(spec, m, d, Draft.edit<I, A>(spec.root, path, value, options)(d), [path]),
+    })
   );
+
+const editMany =
+  <I, O>(
+    spec: FormSpec<I, O>,
+    writes: ReadonlyArray<{
+      readonly path: FormPath;
+      readonly value: unknown;
+      readonly on?: ReadonlyArray<VariantGuard> | undefined;
+    }>
+  ) =>
+  (m: FormModel<I>): FormModel<I> =>
+    Option.match(m.draft, {
+      onNone: () => m,
+      onSome: (d) => {
+        const cleared: Array<FormPath> = [];
+        let current = d;
+        for (let i = 0; i < writes.length; i++) {
+          const write = writes[i]!;
+          if (
+            onVariants(current, write.on ?? []) &&
+            Option.isSome(locateIn(spec.root, current, write.path))
+          ) {
+            cleared.push(write.path);
+            current = Draft.edit<I, unknown>(spec.root, write.path, write.value, {
+              touch: false,
+              on: write.on,
+            })(current);
+          }
+        }
+        return cleared.length === 0 ? m : withDraft(spec, m, d, current, cleared);
+      },
+    });
 
 const onMarks =
   (transition: <I>(d: Draft<I>) => Draft<I>) =>
@@ -212,7 +227,16 @@ const reject = <I, O>(
   text: string,
   issue: FieldIssue,
   on: ReadonlyArray<VariantGuard> = []
-) => onDraft(spec, Draft.reject(spec.root, path, text, issue, on), [path]);
+) =>
+  guarded(on, (m: FormModel<I>) =>
+    Option.match(m.draft, {
+      onNone: () => m,
+      onSome: (d) =>
+        Option.isNone(locateIn(spec.root, d, path))
+          ? m
+          : withDraft(spec, m, d, Draft.reject(spec.root, path, text, issue, on)(d), [path]),
+    })
+  );
 
 const accept = (path: FormPath) => onMarks(Draft.accept(path));
 
@@ -231,32 +255,49 @@ const addRow =
         onNone: () => [m, Option.none()] as const,
         onSome: (d) => {
           const [next, key] = DraftRows.addRow(spec.root, list, row, options)(d);
+          if (Option.isNone(key)) return [m, Option.none()] as const;
           return [withDraft(spec, m, d, next, [list]), key] as const;
         },
       }
     );
+
+const onDraftIfChanged =
+  <I, O>(
+    spec: FormSpec<I, O>,
+    transition: (d: Draft<I>) => Draft<I>,
+    cleared: ReadonlyArray<FormPath> = []
+  ) =>
+  (m: FormModel<I>): FormModel<I> =>
+    Option.match(m.draft, {
+      onNone: () => m,
+      onSome: (d) => {
+        const after = transition(d);
+        return after === d ? m : withDraft(spec, m, d, after, cleared);
+      },
+    });
 
 const addRowWithKey = <I, O>(
   spec: FormSpec<I, O>,
   list: FormPath,
   key: RowKey,
   row: unknown,
-  options: { readonly before?: RowKey } = {}
-) => onDraft(spec, DraftRows.addRowWithKey(spec.root, list, key, row, options), [list]);
+  options: { readonly before?: RowKey } = {},
+  on: ReadonlyArray<VariantGuard> = []
+) => guarded(on, onDraftIfChanged(spec, DraftRows.addRowWithKey(spec.root, list, key, row, options), [list]));
 
 const removeRow = <I, O>(
   spec: FormSpec<I, O>,
   list: FormPath,
   key: RowKey,
   on: ReadonlyArray<VariantGuard> = []
-) => guarded(on, onDraft(spec, DraftRows.removeRow(spec.root, list, key), [list]));
+) => guarded(on, onDraftIfChanged(spec, DraftRows.removeRow(spec.root, list, key), [list]));
 
 const removeRows = <I, O>(
   spec: FormSpec<I, O>,
   list: FormPath,
   keys: ReadonlyArray<RowKey>,
   on: ReadonlyArray<VariantGuard> = []
-) => guarded(on, onDraft(spec, DraftRows.removeRows(spec.root, list, keys), [list]));
+) => guarded(on, onDraftIfChanged(spec, DraftRows.removeRows(spec.root, list, keys), [list]));
 
 const moveRow = <I, O>(
   spec: FormSpec<I, O>,
@@ -264,12 +305,22 @@ const moveRow = <I, O>(
   key: RowKey,
   to: RowTarget,
   on: ReadonlyArray<VariantGuard> = []
-) => guarded(on, onDraft(spec, DraftRows.moveRow(spec.root, list, key, to)));
+) => guarded(on, onDraftIfChanged(spec, DraftRows.moveRow(spec.root, list, key, to)));
 
 const resetField =
   <I, O>(spec: FormSpec<I, O>, path: FormPath, on: ReadonlyArray<VariantGuard> = []) =>
   (m: FormModel<I>): FormModel<I> =>
-    m.submit.saving ? m : guarded(on, onDraft(spec, Draft.resetField(spec.root, path), [path]))(m);
+    m.submit.saving
+      ? m
+      : guarded(on, (current: FormModel<I>) =>
+          Option.match(current.draft, {
+            onNone: () => current,
+            onSome: (d) =>
+              Option.isNone(locateIn(spec.root, d, path))
+                ? current
+                : withDraft(spec, current, d, Draft.resetField(spec.root, path)(d), [path]),
+          })
+        )(m);
 
 const reset =
   <I, O>(spec: FormSpec<I, O>) =>

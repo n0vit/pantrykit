@@ -8,6 +8,7 @@
  * subtree runs in `O(depth + affected subscribers)` rather than scanning all mounted fields.
  */
 import { Option, Predicate } from 'effect';
+import { Draft } from './draft.ts';
 import { diffAnalysisUnder, diffPendingUnder, serverIssuePaths } from './issues.ts';
 import { Marks } from './marks.ts';
 import type { FormModel } from './model.ts';
@@ -23,7 +24,7 @@ import {
   Segment,
 } from './path.ts';
 import type { FormSpec } from './spec.ts';
-import type { RowsTree, Tree } from './tree.ts';
+import { DraftTree, type RowsTree, type Tree } from './tree.ts';
 
 export type { PathTopic };
 
@@ -48,7 +49,7 @@ class TopicIndex {
   }
 
   subscribe(path: FormPath, listener: Listener): () => void {
-    const prefixes = pathPrefixesOf(pathKeyPath(path));
+    const prefixes = pathPrefixesOf(path);
     const leafKey = prefixes[prefixes.length - 1]!;
     addTo(this.exact, leafKey, listener);
     for (let i = 0; i < prefixes.length; i++) {
@@ -96,8 +97,6 @@ class TopicIndex {
   }
 }
 
-const pathKeyPath = (path: FormPath): FormPath => path;
-
 const addTo = (map: Map<PathKey, Set<Listener>>, key: PathKey, listener: Listener): void => {
   let set = map.get(key);
   if (set === undefined) {
@@ -118,12 +117,14 @@ interface TreeDiff {
   readonly exact: Set<PathKey>;
   readonly subtree: Set<PathKey>;
   readonly rowKeys: Set<PathKey>;
+  readonly changedRows: Set<FormPath>;
 }
 
 const emptyTreeDiff = (): TreeDiff => ({
   exact: new Set(),
   subtree: new Set(),
   rowKeys: new Set(),
+  changedRows: new Set(),
 });
 
 const addAncestors = (set: Set<PathKey>, path: FormPath): void => {
@@ -239,6 +240,7 @@ const diffTree = (before: Tree, after: Tree, path: FormPath, out: TreeDiff): voi
     return;
   }
   if (before._tag === 'Rows' && after._tag === 'Rows') {
+    out.changedRows.add(path);
     diffRowsTree(before, after, path, out);
     return;
   }
@@ -275,6 +277,7 @@ const EMPTY_MARKS: Marks<unknown> = Marks.empty();
 const segmentFromKey = (name: string): Segment => {
   if (name.startsWith('key:')) return Segment.Key({ key: name.slice(4) });
   if (name.startsWith('row:')) return Segment.Row({ key: name.slice(4) as RowKey });
+  if (name.startsWith('symbol:')) return Segment.Key({ key: Symbol(name.slice(7)) });
   if (name === 'some') return Segment.Some();
   return Segment.Key({ key: name });
 };
@@ -352,6 +355,7 @@ export class PathNotifier<I, O> {
     status: new TopicIndex(),
     issues: new TopicIndex(),
   };
+  private readonly pendingAncestors = new TopicIndex();
 
   constructor(spec: FormSpec<I, O>, guard: (f: () => void) => void) {
     this.spec = spec;
@@ -362,6 +366,46 @@ export class PathNotifier<I, O> {
     return this.topics[topic].subscribe(path, listener);
   }
 
+  subscribePendingAncestors(path: FormPath, listener: Listener): () => void {
+    return this.pendingAncestors.subscribe(path, listener);
+  }
+
+  private collectUntwinnedDirtyRows(
+    beforeDraft: Draft<I>,
+    afterDraft: Draft<I>,
+    changedRows: Iterable<FormPath>,
+    toCall: Set<Listener>
+  ): void {
+    for (const listPath of changedRows) {
+      if (
+        Draft.isFieldDirty(this.spec.root, beforeDraft, listPath) ===
+        Draft.isFieldDirty(this.spec.root, afterDraft, listPath)
+      ) {
+        continue;
+      }
+      const afterPlace = DraftTree.at(afterDraft.tree, listPath);
+      if (Option.isNone(afterPlace) || Option.isNone(afterPlace.value.tree)) continue;
+      const afterTree = afterPlace.value.tree.value;
+      if (afterTree._tag !== 'Rows') continue;
+      const initialPlace = DraftTree.at(afterDraft.initial, listPath);
+      const initialKeys = new Set<RowKey>();
+      if (Option.isSome(initialPlace) && Option.isSome(initialPlace.value.tree)) {
+        const initTree = initialPlace.value.tree.value;
+        if (initTree._tag === 'Rows') {
+          for (let i = 0; i < initTree.keys.length; i++) initialKeys.add(initTree.keys[i]!);
+        }
+      }
+      const untwinned = new Set<PathKey>();
+      for (let i = 0; i < afterTree.keys.length; i++) {
+        const key = afterTree.keys[i]!;
+        if (!initialKeys.has(key)) {
+          untwinned.add(pathKey(FormPath.append(listPath, Segment.Row({ key }))));
+        }
+      }
+      if (untwinned.size > 0) this.topics.status.collectSubtree(untwinned, toCall);
+    }
+  }
+
   notify(before: FormModel<I>, after: FormModel<I>): void {
     if (
       this.topics.value.isEmpty &&
@@ -369,7 +413,8 @@ export class PathNotifier<I, O> {
       this.topics.rejected.isEmpty &&
       this.topics.rowKeys.isEmpty &&
       this.topics.status.isEmpty &&
-      this.topics.issues.isEmpty
+      this.topics.issues.isEmpty &&
+      this.pendingAncestors.isEmpty
     ) {
       return;
     }
@@ -394,9 +439,14 @@ export class PathNotifier<I, O> {
         this.topics.issues.collectExact(serverPaths, toCall);
       }
       if (hasChecks && before.checks !== after.checks) {
-        const pendingDiff = diffPendingUnder(this.spec, before, after);
-        if (pendingDiff.size > 0) {
-          this.topics.status.collectExact(expandPrefixes(pendingDiff), toCall);
+        if (!this.topics.status.isEmpty || !this.pendingAncestors.isEmpty) {
+          const pendingDiff = diffPendingUnder(this.spec, before, after);
+          if (pendingDiff.size > 0) {
+            this.topics.status.collectExact(pendingDiff, toCall);
+            if (!this.pendingAncestors.isEmpty) {
+              this.pendingAncestors.collectExact(expandPrefixes(pendingDiff), toCall);
+            }
+          }
         }
         const underDiff = diffAnalysisUnder(this.spec, before, after);
         if (underDiff.size > 0) {
@@ -466,28 +516,39 @@ export class PathNotifier<I, O> {
       this.topics.rejected.collectExact(marksDiff!.rejectedExact, toCall);
     }
 
-    // Status: tree, initial (+ descendants for untwinned isDirty inheritance), edited marks, pending checks.
-    if (!this.topics.status.isEmpty) {
-      if (treeDiff !== undefined) {
-        this.topics.status.collectExact(treeDiff.exact, toCall);
-        this.topics.status.collectSubtree(treeDiff.subtree, toCall);
-      }
-      if (initialDiff !== undefined) {
-        this.topics.status.collectExact(initialDiff.exact, toCall);
-        this.topics.status.collectSubtree(initialDiff.subtree, toCall);
-      }
-      if (marksDiff !== undefined) {
-        if (marksDiff.editedAncestors.size > 0) {
-          this.topics.status.collectExact(marksDiff.editedAncestors, toCall);
+    // Status: tree, initial (+ untwinned rows whose isDirty inherits from the list), edited marks, pending checks.
+    if (!this.topics.status.isEmpty || !this.pendingAncestors.isEmpty) {
+      if (!this.topics.status.isEmpty) {
+        if (treeDiff !== undefined) {
+          this.topics.status.collectExact(treeDiff.exact, toCall);
+          this.topics.status.collectSubtree(treeDiff.subtree, toCall);
         }
-        if (marksDiff.editedSubtree.size > 0) {
-          this.topics.status.collectSubtree(marksDiff.editedSubtree, toCall);
+        if (initialDiff !== undefined) {
+          this.topics.status.collectExact(initialDiff.exact, toCall);
+          this.topics.status.collectSubtree(initialDiff.subtree, toCall);
+        }
+        if (treeDiff !== undefined && treeDiff.changedRows.size > 0) {
+          this.collectUntwinnedDirtyRows(beforeDraft, afterDraft, treeDiff.changedRows, toCall);
+        }
+        if (initialDiff !== undefined && initialDiff.changedRows.size > 0) {
+          this.collectUntwinnedDirtyRows(beforeDraft, afterDraft, initialDiff.changedRows, toCall);
+        }
+        if (marksDiff !== undefined) {
+          if (marksDiff.editedAncestors.size > 0) {
+            this.topics.status.collectExact(marksDiff.editedAncestors, toCall);
+          }
+          if (marksDiff.editedSubtree.size > 0) {
+            this.topics.status.collectSubtree(marksDiff.editedSubtree, toCall);
+          }
         }
       }
       if (hasChecks && (before.checks !== after.checks || treeChanged)) {
         const pendingDiff = diffPendingUnder(this.spec, before, after);
         if (pendingDiff.size > 0) {
-          this.topics.status.collectExact(expandPrefixes(pendingDiff), toCall);
+          this.topics.status.collectExact(pendingDiff, toCall);
+          if (!this.pendingAncestors.isEmpty) {
+            this.pendingAncestors.collectExact(expandPrefixes(pendingDiff), toCall);
+          }
         }
       }
     }

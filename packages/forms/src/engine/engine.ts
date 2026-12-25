@@ -28,6 +28,7 @@ import {
 import { Observable, type Subscribable } from '../observable.ts';
 import type { ListLength } from '../schema/index.ts';
 import { Batcher } from './batch.ts';
+import { Draft } from './draft.ts';
 import {
   applyFact,
   decideCommand,
@@ -51,7 +52,14 @@ import {
   type RowCheck,
 } from './model.ts';
 import { PathNotifier } from './notify.ts';
-import { FormPath, nodeAt, type PathTopic, Segment, type VariantGuard } from './path.ts';
+import {
+  FormPath,
+  nodeAt,
+  type PathKey,
+  type PathTopic,
+  Segment,
+  type VariantGuard,
+} from './path.ts';
 import type { FormPlugin } from './plugins.ts';
 import type { Tree } from './tree.ts';
 
@@ -70,10 +78,15 @@ export interface FieldBinding {
   readonly model: Subscribable<FormModel<unknown>>;
   readonly current: () => FormModel<unknown>;
   readonly subscribePath: (path: FormPath, topic: PathTopic, listener: () => void) => () => void;
+  readonly subscribePendingAncestors: (path: FormPath, listener: () => void) => () => void;
+  readonly onRowsGone: (listener: (removed: ReadonlyArray<PathKey>) => void) => () => void;
   readonly dispatchSync: (
     event: FormEvent,
     options?: { readonly refuseLater?: boolean }
   ) => Option.Option<FormOutcome>;
+  readonly dispatchLazy: (
+    build: (current: FormModel<unknown>) => Option.Option<FormEvent>
+  ) => void;
   readonly apply: (event: FormEvent) => Effect.Effect<FormOutcome, FormAlreadySeeded>;
 }
 
@@ -240,6 +253,7 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
     const batcher = new Batcher();
     const notifier = new PathNotifier<I, O>(spec, batcher.guard);
     const model = new Observable<FormModel<I>>(FormModel.unseeded<I>());
+    const rowsGoneListeners = new Set<(removed: ReadonlyArray<PathKey>) => void>();
 
     const publish = (
       next: FormModel<I>,
@@ -249,6 +263,22 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
       const prev = model.current();
       if (next === prev) return;
       model.set(next);
+      if (rowsGoneListeners.size > 0) {
+        const beforeDraft = Option.getOrUndefined(prev.draft);
+        const afterDraft = Option.getOrUndefined(next.draft);
+        if (
+          beforeDraft !== undefined &&
+          afterDraft !== undefined &&
+          beforeDraft.tree !== afterDraft.tree
+        ) {
+          const removed = Draft.removedRows(beforeDraft, afterDraft);
+          if (removed.length > 0) {
+            for (const listener of Array.from(rowsGoneListeners)) {
+              batcher.guard(() => listener(removed));
+            }
+          }
+        }
+      }
       notifier.notify(prev, next);
       if (plugins.length > 0) {
         if (Option.isSome(fact)) {
@@ -334,13 +364,40 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
     const apply = (event: FormEvent): Effect.Effect<FormOutcome, FormAlreadySeeded> =>
       runQueued(() => applyEventInner(event));
 
+    const dispatchLazy = (
+      build: (current: FormModel<unknown>) => Option.Option<FormEvent>
+    ): void => {
+      const runBuild = () => {
+        const event = build(model.current() as FormModel<unknown>);
+        if (Option.isNone(event)) return;
+        const result = applyEventInner(event.value);
+        if (Result.isFailure(result)) throw result.failure;
+      };
+      if (batcher.isFlushing) {
+        batcher.enqueue(runBuild);
+        return;
+      }
+      batcher.run(runBuild);
+    };
+
+    const onRowsGone = (listener: (removed: ReadonlyArray<PathKey>) => void): (() => void) => {
+      rowsGoneListeners.add(listener);
+      return () => {
+        rowsGoneListeners.delete(listener);
+      };
+    };
+
     const binding: FieldBinding = {
       _tag: 'Form',
       spec: spec as unknown as FormSpec<unknown, unknown>,
       model: model as unknown as Subscribable<FormModel<unknown>>,
       current: () => model.current() as FormModel<unknown>,
       subscribePath: (path, topic, listener) => notifier.subscribe(path, topic, listener),
+      subscribePendingAncestors: (path, listener) =>
+        notifier.subscribePendingAncestors(path, listener),
+      onRowsGone,
       dispatchSync,
+      dispatchLazy,
       apply,
     };
 
@@ -636,7 +693,8 @@ const pathStream = <A>(
   path: FormPath,
   topics: ReadonlyArray<PathTopic>,
   read: (m: FormModel<unknown>) => A,
-  equals: (a: A, b: A) => boolean
+  equals: (a: A, b: A) => boolean,
+  withPendingAncestors = false
 ): Stream.Stream<A> =>
   Stream.callback<A>((queue) =>
     Effect.acquireRelease(
@@ -651,6 +709,9 @@ const pathStream = <A>(
           }
         };
         const unsubs = topics.map((topic) => binding.subscribePath(path, topic, onChange));
+        if (withPendingAncestors) {
+          unsubs.push(binding.subscribePendingAncestors(path, onChange));
+        }
         return () => {
           for (let i = 0; i < unsubs.length; i++) unsubs[i]!();
         };
@@ -816,7 +877,8 @@ export const listReadings = <A>(
         field.path,
         LIST_READING_TOPICS,
         (m) => listReadingIn<A>(binding, field.path, m),
-        sameListReading
+        sameListReading,
+        true
       )
     : Stream.die(new Error('Form.listReadings: the field belongs to no form'));
 };

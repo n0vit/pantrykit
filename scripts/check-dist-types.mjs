@@ -192,6 +192,14 @@ export const demo = Effect.scoped(
     const facts: ReadonlyArray<FormFact> = [];
     void replayFacts(FormSpec.make(ItemForm), facts);
     void FormTest.replay(ItemForm, facts);
+    void Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* FormTest.make(ItemForm);
+        // @ts-expect-error submit() without a callback returns O, not an arbitrary type parameter
+        yield* harness.submit<number>();
+        void harness.replay();
+      })
+    );
     yield* form.seed(FormSchema.empty(ItemForm));
     const title = form.field('title');
     // @ts-expect-error Form.write must reject mismatched value types after stripInternal

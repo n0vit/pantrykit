@@ -12,9 +12,9 @@ import {
   sourceStatusOf,
   submitStateOf,
 } from './atoms.ts';
-import { Form } from './engine/engine.ts';
+import { Form, FormBindingKey } from './engine/engine.ts';
 import { FormModel, FormSpec } from './engine/model.ts';
-import { FormPath, Segment } from './engine/path.ts';
+import { FormPath, pathKey, Segment } from './engine/path.ts';
 import type { FormPlugin } from './engine/plugins.ts';
 import { Field } from './field.ts';
 import { makeRunner, Persist } from './persist/index.ts';
@@ -692,6 +692,181 @@ describe('Wave 1 regression tests (Batcher, re-entrancy, rows.add)', () => {
           expect(caught).toBeInstanceOf(Error);
           expect(String(caught)).toMatch(/flushing/i);
           expect(FormModel.rowKeys(form.model.current(), items.path)).toHaveLength(1);
+        })
+      )
+    );
+  });
+});
+
+describe('Wave 2 regressions (untwinned dirty status, chained update, pending checks, eviction)', () => {
+  it('notifies untwinned row status when replacing the sole initial row with an identical copy', async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const form = yield* Form.make(DocForm);
+          const items = form.field('items');
+          const edits = rowEditsOf(items);
+          const registry = AtomRegistry.make();
+
+          yield* form.source(makeDoc(1, 'Doc'));
+          const [origKey] = FormModel.rowKeys(form.model.current(), items.path);
+          const copyKey = edits.add(
+            { id: Option.some('item-0'), name: Option.some('Name 0'), note: Option.some('Note 0') },
+            {}
+          );
+          const copyRow = Field.row(items, copyKey);
+          const statusAtom = atomsOf(copyRow).status;
+          const unsub = registry.subscribe(statusAtom, () => {}, { immediate: true });
+
+          expect(registry.get(statusAtom).isDirty).toBe(true);
+          edits.remove(origKey!);
+          expect(registry.get(statusAtom).isDirty).toBe(false);
+          unsub();
+          registry.dispose();
+        })
+      )
+    );
+  });
+
+  it('notifies untwinned row status in an unkeyed list when editing a sibling flips list dirtiness', async () => {
+    const UnkeyedRow = Schema.Struct({ name: Schema.String });
+    const UnkeyedForm = Schema.Struct({ items: Schema.Array(UnkeyedRow) }).pipe(
+      FormSchema.fromStruct((f) => ({
+        ...f,
+        items: f.items.pipe(FormSchema.rows()),
+      }))
+    );
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const form = yield* Form.make(UnkeyedForm);
+          const items = form.field('items');
+          const edits = rowEditsOf(items);
+          const registry = AtomRegistry.make();
+
+          yield* form.source({ items: [{ name: 'A' }, { name: 'B' }] });
+          const [keyA, keyB] = FormModel.rowKeys(form.model.current(), items.path);
+          edits.remove(keyB!);
+          const readdedB = edits.add({ name: Option.some('B') }, {});
+          const statusAtom = atomsOf(Field.row(items, readdedB)).status;
+          const unsub = registry.subscribe(statusAtom, () => {}, { immediate: true });
+
+          expect(registry.get(statusAtom).isDirty).toBe(false);
+          yield* form.edit(Field.at(Field.row(items, keyA!), 'name'), Option.some('A2'));
+          expect(registry.get(statusAtom).isDirty).toBe(true);
+          unsub();
+          registry.dispose();
+        })
+      )
+    );
+  });
+
+  it('chains multiple re-entrant atoms.update calls inside a subscriber without losing writes', async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const form = yield* Form.make(DocForm);
+          const title = form.field('title');
+          const titleAtoms = atomsOf(title);
+          let fired = false;
+
+          const unsub = form.model.subscribe((m) => {
+            if (!fired && Option.isSome(m.draft)) {
+              fired = true;
+              titleAtoms.update((v) => Option.map(v as Option.Option<string>, (s) => `${s}1`));
+              titleAtoms.update((v) => Option.map(v as Option.Option<string>, (s) => `${s}2`));
+            }
+          });
+
+          yield* form.source(makeDoc(0, 'b'));
+          unsub();
+
+          const read = yield* Form.reading(title);
+          expect(read.input).toStrictEqual(Option.some(Option.some('b12')));
+        })
+      )
+    );
+  });
+
+  it('avoids waking status on still-pending ancestors when one of two row checks settles', async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const gates = new Map<string, Deferred.Deferred<Option.Option<{ message: string; path: ReadonlyArray<PropertyKey> }>>>();
+          const makeRowCheck = (id: string) => ({
+            id,
+            list: FormPath.of(Segment.Key({ key: 'items' })),
+            at: ['name'] as ReadonlyArray<PropertyKey>,
+            debounce: '5 millis' as const,
+            select: (row: { readonly name: Option.Option<string> }) => Option.getOrElse(row.name, () => ''),
+            run: (value: string) =>
+              Effect.gen(function* () {
+                const d = yield* Deferred.make<Option.Option<{ message: string; path: ReadonlyArray<PropertyKey> }>>();
+                gates.set(`${id}:${value}`, d);
+                return yield* Deferred.await(d);
+              }),
+          });
+
+          const form = yield* Form.make(DocForm, {
+            rowChecks: [makeRowCheck('c1'), makeRowCheck('c2')],
+          });
+          yield* form.source(makeDoc(1, 'Doc'));
+          const items = form.field('items');
+          const [key0] = FormModel.rowKeys(form.model.current(), items.path);
+          const row0 = Field.row(items, key0!);
+
+          yield* Effect.sleep('25 millis');
+          let listStatusCalls = 0;
+          let rowStatusCalls = 0;
+          const binding = form[FormBindingKey];
+          const unsubList = binding.subscribePath(items.path, 'status', () => listStatusCalls++);
+          const unsubRow = binding.subscribePath(row0.path, 'status', () => rowStatusCalls++);
+
+          const c1Gate = gates.get('c1:Name 0');
+          const c2Gate = gates.get('c2:Name 0');
+          expect(c1Gate).toBeDefined();
+          expect(c2Gate).toBeDefined();
+
+          // Settling c1 leaves c2 pending, so list and row isChecking stay true (0 status wakeups).
+          yield* Deferred.succeed(c1Gate!, Option.none());
+          yield* Effect.sleep('15 millis');
+          expect(listStatusCalls).toBe(0);
+          expect(rowStatusCalls).toBe(0);
+
+          // Settling c2 flips list and row isChecking false -> true notification fires.
+          yield* Deferred.succeed(c2Gate!, Option.none());
+          yield* Effect.sleep('15 millis');
+          expect(listStatusCalls).toBe(1);
+          expect(rowStatusCalls).toBe(1);
+
+          unsubList();
+          unsubRow();
+        })
+      )
+    );
+  });
+
+  it('notifies onRowsGone listeners with removed row PathKeys', async () => {
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const form = yield* Form.make(DocForm);
+          const items = form.field('items');
+          const edits = rowEditsOf(items);
+          const removedSeen: Array<ReadonlyArray<string>> = [];
+          const unsub = form[FormBindingKey].onRowsGone((removed) => {
+            removedSeen.push(removed);
+          });
+
+          yield* form.source(makeDoc(2, 'Doc'));
+          const [key0] = FormModel.rowKeys(form.model.current(), items.path);
+          const row0Name = Field.at(Field.row(items, key0!), 'name');
+          void atomsOf(row0Name);
+          edits.remove(key0!);
+
+          expect(removedSeen).toEqual([[pathKey(Field.row(items, key0!).path)]]);
+          unsub();
         })
       )
     );
