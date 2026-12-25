@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../tsconfig.json",
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": [],
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [],
+    "paths": {
+      "pantrykit": ["../src/index.ts"],
+      "pantrykit/data": ["../src/data/index.ts"],
+      "pantrykit/data/plugins": ["../src/data/plugins.ts"],
+      "pantrykit/data/react": ["../src/data/react.ts"],
+      "pantrykit/forms": ["../src/forms/index.ts"],
+      "pantrykit/forms/persist": ["../src/forms/persist.ts"],
+      "pantrykit/forms/react": ["../src/forms/react.ts"],
+      "pantrykit/forms/testing": ["../src/forms/testing.ts"],
+      "@pantrykit/data": ["../../data/src/index.ts"],
+      "@pantrykit/data/plugins": ["../../data/src/plugins/index.ts"],
+      "@pantrykit/data/react": ["../../data/src/react.ts"],
+      "@pantrykit/forms": ["../../forms/src/index.ts"],
+      "@pantrykit/forms/persist": ["../../forms/src/persist/index.ts"],
+      "@pantrykit/forms/react": ["../../forms/src/react.ts"],
+      "@pantrykit/forms/testing": ["../../forms/src/testing/index.ts"]
+    }
+  }
+}

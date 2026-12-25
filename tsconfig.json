@@ -28,7 +28,15 @@
       "@pantrykit/forms": ["./packages/forms/src/index.ts"],
       "@pantrykit/forms/persist": ["./packages/forms/src/persist/index.ts"],
       "@pantrykit/forms/react": ["./packages/forms/src/react.ts"],
-      "@pantrykit/forms/testing": ["./packages/forms/src/testing/index.ts"]
+      "@pantrykit/forms/testing": ["./packages/forms/src/testing/index.ts"],
+      "pantrykit": ["./packages/pantrykit/src/index.ts"],
+      "pantrykit/data": ["./packages/pantrykit/src/data/index.ts"],
+      "pantrykit/data/plugins": ["./packages/pantrykit/src/data/plugins.ts"],
+      "pantrykit/data/react": ["./packages/pantrykit/src/data/react.ts"],
+      "pantrykit/forms": ["./packages/pantrykit/src/forms/index.ts"],
+      "pantrykit/forms/persist": ["./packages/pantrykit/src/forms/persist.ts"],
+      "pantrykit/forms/react": ["./packages/pantrykit/src/forms/react.ts"],
+      "pantrykit/forms/testing": ["./packages/pantrykit/src/forms/testing.ts"]
     }
   },
   "include": [
@@ -37,6 +45,7 @@
     "packages/data/test",
     "packages/forms/src",
     "packages/forms/test",
+    "packages/pantrykit/src",
     "examples",
     "vitest.config.ts",
     "vitest.docs.ts"

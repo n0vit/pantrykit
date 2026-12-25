@@ -47,10 +47,22 @@ const dataDir = path.join(root, 'packages/data');
 const dataDist = path.join(dataDir, 'dist');
 const formsDir = path.join(root, 'packages/forms');
 const formsDist = path.join(formsDir, 'dist');
+const pantrykitDir = path.join(root, 'packages/pantrykit');
+const pantrykitDist = path.join(pantrykitDir, 'dist');
 
 // 1. Check built React bundles preserve `'use client'` directive before any import/export.
 checkUseClient(path.join(dataDist, 'react.js'));
 checkUseClient(path.join(formsDist, 'react.js'));
+checkUseClient(path.join(pantrykitDist, 'data/react.js'));
+checkUseClient(path.join(pantrykitDist, 'forms/react.js'));
+
+const pantrykitRootJs = fs.readFileSync(path.join(pantrykitDist, 'index.js'), 'utf8');
+for (const forbidden of ['@pantrykit/data/react', '@pantrykit/forms/react', "from 'react'", 'from "react"']) {
+  if (pantrykitRootJs.includes(forbidden)) {
+    console.error(`packages/pantrykit/dist/index.js must not import ${forbidden}.`);
+    process.exit(1);
+  }
+}
 
 // 2. Typecheck consumer TypeScript against built dist/*.d.ts files (with no src fallback).
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-dist-check-'));
@@ -73,6 +85,14 @@ try {
         '@pantrykit/forms/persist': [path.join(formsDist, 'persist/index.d.ts')],
         '@pantrykit/forms/react': [path.join(formsDist, 'react.d.ts')],
         '@pantrykit/forms/testing': [path.join(formsDist, 'testing/index.d.ts')],
+        pantrykit: [path.join(pantrykitDist, 'index.d.ts')],
+        'pantrykit/data': [path.join(pantrykitDist, 'data/index.d.ts')],
+        'pantrykit/data/plugins': [path.join(pantrykitDist, 'data/plugins.d.ts')],
+        'pantrykit/data/react': [path.join(pantrykitDist, 'data/react.d.ts')],
+        'pantrykit/forms': [path.join(pantrykitDist, 'forms/index.d.ts')],
+        'pantrykit/forms/persist': [path.join(pantrykitDist, 'forms/persist.d.ts')],
+        'pantrykit/forms/react': [path.join(pantrykitDist, 'forms/react.d.ts')],
+        'pantrykit/forms/testing': [path.join(pantrykitDist, 'forms/testing.d.ts')],
         effect: [path.join(root, 'node_modules/effect/dist/index.d.ts')],
         'effect/*': [
           path.join(root, 'node_modules/effect/dist/*/index.d.ts'),
@@ -83,7 +103,7 @@ try {
         'react/jsx-runtime': [path.join(root, 'node_modules/@types/react/jsx-runtime.d.ts')],
       },
     },
-    include: ['check-data.tsx', 'check-forms.tsx'],
+    include: ['check-data.tsx', 'check-forms.tsx', 'check-pantrykit.tsx'],
   };
 
   const dataCheckSource = `import { Effect, Option, Stream } from 'effect';
@@ -224,9 +244,63 @@ export const FormsDemo = ({ form }: { readonly form: FormApi<ItemInput, ItemOutp
 };
 `;
 
+  const pantrykitCheckSource = `import { Effect, Option, Schema } from 'effect';
+import { Atom } from 'effect/reactivity';
+import { Data as RootData, Forms as RootForms } from 'pantrykit';
+import { Api, RunResult } from 'pantrykit/data';
+import * as Plugins from 'pantrykit/data/plugins';
+import { bind } from 'pantrykit/data/react';
+import { Form, FormSchema, type FormApi } from 'pantrykit/forms';
+import { makeRunner, Persist } from 'pantrykit/forms/persist';
+import { useFieldValue, useTextField } from 'pantrykit/forms/react';
+import { FormTest } from 'pantrykit/forms/testing';
+
+class U1 extends Api.service<U1>()('U1', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+  plugins: [Plugins.retry({ times: 1 })],
+}) {}
+class U2 extends Api.service<U2>()('U2', { staleTime: '1 minute', gcTime: '5 minutes' }) {}
+
+const other = U2.query('other', { fetch: (id: string) => Effect.succeed(id) });
+// @ts-expect-error Target from another service must remain rejected via pantrykit/data
+U1.mutation('badTarget', { run: () => Effect.void, invalidates: () => [other] });
+
+const Nested = Schema.Struct({ label: Schema.String });
+const BadSchema = Schema.Struct({ nested: Nested });
+// @ts-expect-error Undecided nested struct must remain rejected via pantrykit/forms
+BadSchema.pipe(FormSchema.fromStruct((f) => f));
+
+export const OkSchema = Schema.Struct({ title: Schema.String }).pipe(
+  FormSchema.fromStruct((f) => f)
+);
+export const rootRefs = [RootData.Api, RootForms.Form];
+export const hooks = bind(U1, Atom.runtime(U1.layer));
+export const runDemo = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(OkSchema);
+    const runner = makeRunner();
+    yield* Persist.field(form, form.field('title'), { runner, write: () => Effect.void });
+    const harness = yield* FormTest.make(OkSchema);
+    void harness.replay();
+    return RunResult.idle;
+  })
+);
+export const UmbrellaDemo = ({
+  form,
+}: {
+  readonly form: FormApi<typeof OkSchema.Encoded, typeof OkSchema.Type>;
+}) => {
+  const [title] = useFieldValue(form.field('title'));
+  void useTextField;
+  return <span>{Option.getOrElse(title, () => '')}</span>;
+};
+`;
+
   fs.writeFileSync(path.join(tmpDir, 'tsconfig.json'), JSON.stringify(consumerTsconfig, null, 2));
   fs.writeFileSync(path.join(tmpDir, 'check-data.tsx'), dataCheckSource);
   fs.writeFileSync(path.join(tmpDir, 'check-forms.tsx'), formsCheckSource);
+  fs.writeFileSync(path.join(tmpDir, 'check-pantrykit.tsx'), pantrykitCheckSource);
   execFileSync(tscBin, ['-p', path.join(tmpDir, 'tsconfig.json')], { stdio: 'inherit' });
 
   // Strict check of @pantrykit/forms emitted declarations with skipLibCheck disabled.
@@ -291,6 +365,34 @@ const formsFiles = verifyTarball(
   (packed) => packed.includes('.test.') || packed.startsWith('test/')
 );
 
+const pantrykitFiles = verifyTarball(
+  pantrykitDir,
+  [
+    'dist/index.js',
+    'dist/index.d.ts',
+    'dist/data/index.js',
+    'dist/data/index.d.ts',
+    'dist/data/plugins.js',
+    'dist/data/plugins.d.ts',
+    'dist/data/react.js',
+    'dist/data/react.d.ts',
+    'dist/forms/index.js',
+    'dist/forms/index.d.ts',
+    'dist/forms/persist.js',
+    'dist/forms/persist.d.ts',
+    'dist/forms/react.js',
+    'dist/forms/react.d.ts',
+    'dist/forms/testing.js',
+    'dist/forms/testing.d.ts',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'LLMS.md',
+    'LICENSE',
+    'README.md',
+  ],
+  (packed) => packed.includes('.test.') || packed.startsWith('test/')
+);
+
 // 4. Pack real tarballs into a temp dir and smoke-test ESM runtime imports from a clean consumer.
 const packTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-tarball-smoke-'));
 try {
@@ -312,6 +414,7 @@ try {
   };
   installTarball(dataDir, '@pantrykit/data');
   installTarball(formsDir, '@pantrykit/forms');
+  installTarball(pantrykitDir, 'pantrykit');
   for (const dep of ['effect', '@effect', 'react', 'react-dom']) {
     const src = path.join(root, 'node_modules', dep);
     if (fs.existsSync(src)) {
@@ -333,6 +436,14 @@ import { Form } from '@pantrykit/forms';
 import { Persist } from '@pantrykit/forms/persist';
 import { useTextField } from '@pantrykit/forms/react';
 import { FormTest } from '@pantrykit/forms/testing';
+import { Data as UmbrellaData, Forms as UmbrellaForms } from 'pantrykit';
+import { Api as PApi, RunResult as PRunResult } from 'pantrykit/data';
+import * as PPlugins from 'pantrykit/data/plugins';
+import { bind as pBind } from 'pantrykit/data/react';
+import { Form as PForm } from 'pantrykit/forms';
+import { Persist as PPersist } from 'pantrykit/forms/persist';
+import { useTextField as pUseTextField } from 'pantrykit/forms/react';
+import { FormTest as PFormTest } from 'pantrykit/forms/testing';
 
 class S extends Api.service()('Smoke', {
   staleTime: '1 minute',
@@ -352,6 +463,16 @@ assert.equal(typeof Form.make, 'function');
 assert.equal(typeof Persist.field, 'function');
 assert.equal(typeof useTextField, 'function');
 assert.equal(typeof FormTest.make, 'function');
+assert.equal(UmbrellaData.Api, Api);
+assert.equal(UmbrellaForms.Form, Form);
+assert.equal(PApi, Api);
+assert.equal(PRunResult, RunResult);
+assert.equal(PPlugins.retry, Plugins.retry);
+assert.equal(pBind, bind);
+assert.equal(PForm, Form);
+assert.equal(PPersist, Persist);
+assert.equal(pUseTextField, useTextField);
+assert.equal(PFormTest, FormTest);
 
 const out = await Effect.runPromise(
   Effect.gen(function* () {
@@ -379,5 +500,5 @@ console.log('Tarball consumer ESM smoke passed.');
 }
 
 console.log(
-  `Dist & pack verification passed (@pantrykit/data: ${dataFiles} files, @pantrykit/forms: ${formsFiles} files).`
+  `Dist & pack verification passed (@pantrykit/data: ${dataFiles} files, @pantrykit/forms: ${formsFiles} files, pantrykit: ${pantrykitFiles} files).`
 );
