@@ -29,10 +29,18 @@ export type Done =
 
 export const SUPERSEDED: Done = { _tag: 'Superseded' };
 
+/** Mutable pointer tracking the active flight or session for dependency tracking across concurrent pull chunks. */
+export interface ReadingSlot {
+  flight: Flight | undefined;
+  readonly entry: Entry;
+  session: PullSession | undefined;
+}
+
 /** An open pull-stream session held by a `pull` cache entry until exhausted, reset, or swept. */
 export interface PullSession {
   readonly scope: Scope.Closeable;
   readonly nextChunk: Effect.Effect<Option.Option<ReadonlyArray<unknown>>, unknown, any>;
+  readonly reading: ReadingSlot;
 }
 
 export interface Flight {
@@ -45,6 +53,7 @@ export interface Flight {
   readonly waitsFor: Set<Flight>;
   readonly entry: Entry;
   readonly pullMore?: boolean | undefined;
+  readonly pullExtend?: boolean | undefined;
   waiters: number;
   fiber?: Fiber.Fiber<unknown, unknown>;
 }

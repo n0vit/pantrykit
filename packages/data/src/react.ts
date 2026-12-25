@@ -5,7 +5,8 @@
  *     export const { useQuery, useMutation, useEffectRunner } = bind(Data, runtime);
  *
  * The hooks take the operation itself, the one an Effect calls. The service lives in the atom
- * registry, so a test or a story with its own `RegistryProvider` has its own cache.
+ * registry, so a test or a story with its own `RegistryProvider` has its own cache. Hooks are
+ * client-only (`'use client'`) and are not intended for `renderToString` server rendering.
  *
  * @stability experimental
  * @since 0.1.0
@@ -85,15 +86,18 @@ interface Startable<S, I, A, E, P, Meta> {
   readonly active: Effect.Effect<Subscribable<ReadonlyArray<Run<I, A, E, P, Meta>>>, never, S>;
 }
 
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+
 /** One stay of a component on screen, and what ends with it. */
 interface Mount {
   mounted: boolean;
   leave: () => void;
   /** Ends the claim that a run just started is on screen. */
   shown: () => void;
-  readonly runs: Set<{ readonly cancel: Effect.Effect<void> }>;
+  readonly runs: Map<object, (cancel: boolean) => Effect.Effect<void>>;
 }
-const newMount = (): Mount => ({ mounted: true, leave: () => {}, shown: () => {}, runs: new Set() });
+const newMount = (): Mount => ({ mounted: true, leave: () => {}, shown: () => {}, runs: new Map() });
 
 /**
  * Binds React hooks and reactive atom constructors to a data `service` and `AtomRuntime`.
@@ -109,6 +113,15 @@ export const bind = <Self, Meta, RR, RE>(
   runtime: Atom.AtomRuntime<RR, RE> & ([Self] extends [RR] ? unknown : never)
 ) => {
   const ready = runtime as unknown as Atom.AtomRuntime<RR | Self, RE>;
+  // Finalized when `AtomRegistry.dispose()` tears down mounted atoms, waking callers waiting on runtime boot.
+  const readyLifecycle = Atom.readable((get) => {
+    const onDispose = new Set<() => void>();
+    get.addFinalizer(() => {
+      for (const fn of onDispose) fn();
+      onDispose.clear();
+    });
+    return onDispose;
+  });
 
   /** An atom of something the built service has, or of why it has none. */
   const overService = (
@@ -170,6 +183,7 @@ export const bind = <Self, Meta, RR, RE>(
     source: Source<Self, K, V, E>,
     ...[key, options]: KeyArgs<K, FollowOptions>
   ): AsyncResult.AsyncResult<V, E | RE> => {
+    const registry = React.useContext(RegistryContext);
     const wanted: Option.Option<unknown> = Option.isOption(key) ? key : Option.some(key);
     const result = useAtomValue(
       Option.match(wanted, {
@@ -177,18 +191,25 @@ export const bind = <Self, Meta, RR, RE>(
         onSome: (key) => (atomOf as (source: object, key: unknown) => Atom.Atom<Result>)(source, key),
       })
     );
-    const last = React.useRef<{ readonly source: object; readonly result: Result } | undefined>(undefined);
+    const last = React.useRef<
+      { readonly registry: AtomRegistry.AtomRegistry; readonly source: object; readonly result: Result } | undefined
+    >(undefined);
     const keep = options?.keepPrevious === true;
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `last` is read when `result` changes.
     const shown = React.useMemo(
       () =>
         keep
-          ? keeping(last.current?.source === source ? last.current.result : undefined, result)
+          ? keeping(
+              last.current?.registry === registry && last.current.source === source
+                ? last.current.result
+                : undefined,
+              result
+            )
           : result,
-      [source, result, keep]
+      [registry, source, result, keep]
     );
     React.useEffect(() => {
-      last.current = { source, result: shown };
+      last.current = { registry, source, result: shown };
     });
     return shown;
   };
@@ -206,7 +227,9 @@ export const bind = <Self, Meta, RR, RE>(
     );
     const wanted: Option.Option<unknown> = Option.isOption(key) ? key : Option.some(key);
     const wantedRef = React.useRef(wanted);
-    wantedRef.current = wanted;
+    useIsomorphicLayoutEffect(() => {
+      wantedRef.current = wanted;
+    });
     const pull = React.useCallback((): Promise<Exit.Exit<PullData<A>, E | RE>> => {
       const current = wantedRef.current;
       if (Option.isNone(current)) return Promise.resolve(Exit.succeed({ items: [], done: true }));
@@ -234,10 +257,44 @@ export const bind = <Self, Meta, RR, RE>(
   ): Effect.Effect<A, E | RE> =>
     Effect.acquireUseRelease(
       // Holds the runtime, so it is not rebuilt between two events.
-      Effect.sync(() => registry.mount(ready)),
+      Effect.sync(() => {
+        const unReady = registry.mount(ready);
+        const unLife = registry.mount(readyLifecycle);
+        return () => {
+          unReady();
+          unLife();
+        };
+      }),
       () =>
-        Effect.flatMap(AtomRegistry.getResult(registry, ready), (context) =>
-          Effect.provideContext(effect, context as Context.Context<R>)
+        Effect.flatMap(
+          Effect.callback<Context.Context<RR | Self>, RE>((resume) => {
+            const toExit = (value: AsyncResult.AsyncResult<Context.Context<RR | Self>, RE>) =>
+              AsyncResult.isSuccess(value)
+                ? Exit.succeed(value.value)
+                : Exit.failCause((value as AsyncResult.Failure<Context.Context<RR | Self>, RE>).cause);
+            const current = registry.get(ready);
+            if (current._tag !== 'Initial') return resume(toExit(current));
+            const onDispose = registry.get(readyLifecycle);
+            let settled = false;
+            const finish = (outcome: Effect.Effect<Context.Context<RR | Self>, RE>) => {
+              if (settled) return;
+              settled = true;
+              cancel();
+              onDispose.delete(interrupt);
+              resume(outcome);
+            };
+            const interrupt = () => finish(Effect.interrupt);
+            onDispose.add(interrupt);
+            const cancel = registry.subscribe(ready, (value) => {
+              if (value._tag !== 'Initial') finish(toExit(value));
+            });
+            return Effect.sync(() => {
+              settled = true;
+              cancel();
+              onDispose.delete(interrupt);
+            });
+          }),
+          (context) => Effect.provideContext(effect, context as Context.Context<R>)
         ),
       (release) => Effect.sync(release)
     );
@@ -259,6 +316,10 @@ export const bind = <Self, Meta, RR, RE>(
   ): A => {
     const registry = React.useContext(RegistryContext);
     const [value, setValue] = React.useState<A>(() => initial);
+    const initialRef = React.useRef(initial);
+    React.useEffect(() => {
+      initialRef.current = initial;
+    });
     React.useEffect(() => {
       let leave = () => {};
       // Stays with the runtime while mounted, and moves on when it is built anew.
@@ -267,7 +328,10 @@ export const bind = <Self, Meta, RR, RE>(
         (built) => {
           leave();
           leave = () => {};
-          if (!AsyncResult.isSuccess(built)) return;
+          if (!AsyncResult.isSuccess(built)) {
+            setValue(() => initialRef.current);
+            return;
+          }
           const context = built.value as Context.Context<R>;
           let alive = true;
           let stop = () => {};
@@ -331,7 +395,7 @@ export const bind = <Self, Meta, RR, RE>(
       return () => {
         current.mounted = false;
         current.leave();
-        if (cancels.current) for (const run of current.runs) Effect.runFork(run.cancel);
+        for (const release of current.runs.values()) Effect.runFork(release(cancels.current));
         current.runs.clear();
       };
     }, []);
@@ -356,18 +420,23 @@ export const bind = <Self, Meta, RR, RE>(
             Effect.gen(function* () {
               // Unmounted while the runtime was being built: nothing was sent, so nothing is.
               if (cancels.current && !mine.mounted) return yield* Effect.interrupt;
-              const run = yield* mutation.start(input, meta);
+              const core = yield* service;
+              const owned = yield* core['~writer'].startOwned(mutation['~op'], input, meta);
+              const run = owned.run as R;
               if (mine.mounted) {
-                const runs = yield* service.runs;
+                const runs = core.runs;
                 // Trying again after a failure shown here means it was seen here.
                 if (showsRun && seen.current !== undefined && isSettled(seen.current.state)) {
                   runs.dismiss(seen.current.run);
                 }
                 mine.leave();
-                mine.runs.add(run);
+                mine.runs.set(run, owned.release);
                 const show = (state: RunState<A, E, P>) => {
                   setLast({ run, state, runs });
-                  if (isSettled(state)) mine.runs.delete(run);
+                  if (isSettled(state)) {
+                    mine.runs.delete(run);
+                    Effect.runSync(owned.release(false));
+                  }
                 };
                 const stop = run.state.subscribe(show);
                 // At once, so no notice flashes up before React has drawn the run.
@@ -377,6 +446,8 @@ export const bind = <Self, Meta, RR, RE>(
                   mine.shown();
                 };
                 show(run.state.current());
+              } else {
+                yield* owned.release(false);
               }
               return yield* run.join;
             })

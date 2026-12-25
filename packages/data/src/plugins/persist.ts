@@ -32,6 +32,14 @@ const resolveLocalStorage = (): Storage => {
       'PersistStore.layerLocalStorage requires a working Storage API on window.localStorage. Provide PersistStore.layerMemory or a custom PersistStore instead.'
     );
   }
+  try {
+    storage.getItem('__pantrykit_storage_probe__');
+  } catch (cause) {
+    throw new Error(
+      'PersistStore.layerLocalStorage could not access window.localStorage (storage may be blocked by browser privacy or iframe sandbox settings).',
+      { cause }
+    );
+  }
   return storage;
 };
 
@@ -81,7 +89,9 @@ export class PersistStore extends Context.Service<
  * **Details**
  *
  * Stored JSON is validated through `options.schema`; values that no longer decode are ignored. Invalidated
- * `seeded` entries are also evicted from storage so stale local rows do not come back later.
+ * `seeded` entries are also evicted from storage so stale local rows do not come back later. Note that
+ * restoring a `Data.pull` entry restores its saved items but resets its chunk count to 0, so the first
+ * revalidation re-pulls chunk 1.
  *
  * **Example** (Persisting a local counter)
  *
@@ -122,34 +132,60 @@ export const persist = <K, S extends Schema.ConstraintCodec<any, any>>(options: 
     name: 'persist',
     setup: (host) => {
       const store = Context.get(host.services, PersistStore);
+      const inFlight = new Map<string, number>();
+      let seq = 0;
+      host.onClose(() => inFlight.clear());
       return {
         created: (entry) => {
-          const saved = store.get(options.id(entry.key as K));
+          const storageId = options.id(entry.key as K);
+          const saved = store.get(storageId);
           if (saved === null) return;
           const value = Schema.decodeUnknownOption(json)(saved);
           if (Option.isSome(value)) host.restore(entry, value.value);
           // Not taken: the row was invalidated before anyone opened it.
-          if (Option.isNone(entry.confirmed)) store.remove(options.id(entry.key as K));
+          if (Option.isNone(entry.confirmed)) {
+            inFlight.delete(storageId);
+            store.remove(storageId);
+          }
         },
         event: (event) => {
+          if (event._tag === 'Swept') {
+            inFlight.delete(options.id(event.entry.key as K));
+            return;
+          }
           if (event._tag === 'Invalidated') {
             for (const { op, key, confirmed } of event.entries) {
-              if (op.kind === 'seeded' && Option.isNone(confirmed)) store.remove(options.id(key as K));
+              if (op.kind === 'seeded' && Option.isNone(confirmed)) {
+                const storageId = options.id(key as K);
+                inFlight.delete(storageId);
+                store.remove(storageId);
+              }
             }
             return;
           }
           if (event._tag !== 'Answered' && event._tag !== 'Written') return;
           const { key, confirmed } = event.entry;
           if (Option.isNone(confirmed)) return;
+          const storageId = options.id(key as K);
+          const token = ++seq;
+          inFlight.set(storageId, token);
           host.fork(
             Schema.encodeUnknownEffect(json)(confirmed.value).pipe(
               Effect.flatMap((text) =>
                 Effect.sync(() => {
-                  // Encoding takes time, and the entry may have moved on.
-                  if (event.entry.confirmed === confirmed) store.set(options.id(key as K), text);
+                  // Encoding takes time; skip if the entry was evicted, invalidated, or superseded.
+                  if (inFlight.get(storageId) === token && event.entry.confirmed === confirmed) {
+                    inFlight.delete(storageId);
+                    store.set(storageId, text);
+                  }
                 })
               ),
-              Effect.catchCause((cause) => Effect.logError('An answer was not persisted', cause))
+              Effect.catchCause((cause) =>
+                Effect.suspend(() => {
+                  if (inFlight.get(storageId) === token) inFlight.delete(storageId);
+                  return Effect.logError('An answer was not persisted', cause);
+                })
+              )
             )
           );
         },

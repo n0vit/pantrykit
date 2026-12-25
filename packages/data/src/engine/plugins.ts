@@ -1,4 +1,4 @@
-import { type Context, Effect, Option } from 'effect';
+import { type Context, Effect, type Fiber, Option } from 'effect';
 import { EMPTY_ARRAY, type Entry } from './entry.ts';
 import type { Address, AnyOp, EngineEvent, EntryView, Hooks, Host, Plugin } from './model.ts';
 import type { CacheIndex } from './store.ts';
@@ -34,8 +34,8 @@ export interface PluginRegistryOptions {
   readonly refresh: (entry: EntryView) => Effect.Effect<void>;
   readonly askEntry: (entry: Entry) => void;
   readonly onRestore: (entry: Entry) => void;
-  readonly fork: (effect: Effect.Effect<unknown, unknown, any>) => void;
-  readonly onClose: (f: () => void) => void;
+  readonly fork: (effect: Effect.Effect<unknown, unknown, any>) => Fiber.Fiber<unknown, unknown>;
+  readonly onClose: (f: () => void) => () => void;
   readonly guard: (f: () => void) => void;
 }
 
@@ -99,8 +99,34 @@ export class PluginRegistry {
         this.compiledByOp.set(op.id, this.sharedCompiled);
         return this.sharedCompiled;
       }
-      const host = this.hostOf(op);
-      const own = extra.map((plugin) => plugin.setup(host));
+      const cleanups: Array<() => void> = [];
+      const baseHost = this.hostOf(op);
+      let initializing = true;
+      const host: Host<any> = {
+        ...baseHost,
+        fork: (effect) => {
+          const fiber = this.opts.fork(effect);
+          if (initializing) cleanups.push(() => fiber.interruptUnsafe());
+        },
+        onClose: (f) => {
+          const unreg = this.opts.onClose(f);
+          if (initializing) {
+            cleanups.push(() => {
+              unreg();
+              this.opts.guard(f);
+            });
+          }
+        },
+      };
+      const own: Array<Hooks<any>> = [];
+      try {
+        for (const plugin of extra) own.push(plugin.setup(host));
+        initializing = false;
+      } catch (error) {
+        initializing = false;
+        for (let i = cleanups.length - 1; i >= 0; i--) cleanups[i]!();
+        throw error;
+      }
       const ownEvent = own.filter((h) => h.event !== undefined);
       if (ownEvent.length > 0) {
         this.hasOwnEventHooks = true;

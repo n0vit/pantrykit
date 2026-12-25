@@ -48,14 +48,22 @@ export class Batcher {
       return f();
     } finally {
       try {
-        while (
-          this.depth === 1 &&
-          (this.toAsk.size > 0 || this.changed.size > 0 || this.after.length > 0)
-        ) {
-          this.flush();
-        }
-        if (this.depth === 1 && this.watchers.size > 0) {
-          for (const look of this.watchers) look();
+        if (this.depth === 1) {
+          const pending = () =>
+            this.toAsk.size > 0 || this.changed.size > 0 || this.after.length > 0;
+          let again = true;
+          while (again) {
+            while (pending()) this.flush();
+            again = false;
+            if (this.watchers.size > 0) {
+              for (const look of Array.from(this.watchers)) {
+                if (!this.watchers.has(look)) continue;
+                look();
+                if (!this.watchers.has(look)) again = true;
+              }
+            }
+            if (pending()) again = true;
+          }
         }
       } finally {
         this.depth--;

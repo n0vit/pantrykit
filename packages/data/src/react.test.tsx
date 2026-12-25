@@ -1,8 +1,8 @@
-import { RegistryProvider } from '@effect/atom-react';
+import { RegistryContext, RegistryProvider } from '@effect/atom-react';
 import { describe, expect, it } from '@effect/vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { Context, Deferred, Effect, Exit, Layer, Option, Stream } from 'effect';
-import { AsyncResult, Atom } from 'effect/reactivity';
+import { AsyncResult, Atom, AtomRegistry } from 'effect/reactivity';
 import * as React from 'react';
 import { afterEach } from 'vitest';
 import * as Api from './api.ts';
@@ -407,11 +407,6 @@ describe('react', () => {
     });
     await settle();
     expect(pulled.items).toEqual(['a-0', 'a-1']);
-    expect(pulled.done).toBe(false);
-    await act(async () => {
-      await pulled.pull();
-    });
-    await settle();
     expect(pulled.done).toBe(true);
 
     // Pausing with Option.none() does not call the server.
@@ -429,5 +424,284 @@ describe('react', () => {
     await settle();
     expect(pulled.items).toEqual(['b-0']);
     expect(pulled.done).toBe(false);
+  });
+
+  it('usePull targets committed key instead of suspended transition key', async () => {
+    class Data extends Api.service<Data>()('Data', policy) {}
+    const opened: Array<string> = [];
+    const feed = Data.pull('feed', {
+      open: (key: string) =>
+        Stream.suspend(() => {
+          opened.push(key);
+          return Stream.make(key);
+        }),
+    });
+    const hooks = bind(Data, Atom.runtime(Data.layer));
+    const pending = new Promise<never>(() => {});
+    let renderedB = false;
+    let change!: () => void;
+    let committedPull!: () => Promise<Exit.Exit<Api.PullData<string>>>;
+    let committedRefresh!: () => Promise<Exit.Exit<Api.PullData<string>>>;
+    const Feed = () => {
+      const [key, setKey] = React.useState('A');
+      change = () => React.startTransition(() => setKey('B'));
+      const value = hooks.usePull(feed, key);
+      React.useLayoutEffect(() => {
+        committedPull = value.pull;
+        committedRefresh = value.refresh;
+      });
+      if (key === 'B') {
+        renderedB = true;
+        React.use(pending);
+      }
+      return <div>{key}</div>;
+    };
+    const view = render(
+      <React.StrictMode>
+        <RegistryProvider>
+          <React.Suspense fallback="loading">
+            <Feed />
+          </React.Suspense>
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await settle();
+    expect(opened).toContain('A');
+    await act(async () => change());
+    expect(renderedB).toBe(true);
+    expect(view.container.textContent).toBe('A');
+    await act(async () => {
+      expect(await committedPull()).toMatchObject({ _tag: 'Success', value: { items: ['A'] } });
+      expect(await committedRefresh()).toMatchObject({ _tag: 'Success', value: { items: ['A'] } });
+    });
+  });
+
+  it('useMutation cancelOnUnmount does not interrupt another owner sharing a deduped run', async () => {
+    class Data extends Api.service<Data>()('Data', policy) {}
+    const finish = Deferred.makeUnsafe<void>();
+    let writes = 0;
+    const save = Data.mutation('save', {
+      run: (key: string) =>
+        Effect.sync(() => {
+          writes++;
+        }).pipe(Effect.andThen(Deferred.await(finish)), Effect.as(key)),
+      invalidates: () => [],
+      dedupe: true,
+    });
+    const hooks = bind(Data, Atom.runtime(Data.layer));
+    let owner!: ReturnType<typeof hooks.useMutation<string, string, never, never>>;
+    let joiner!: typeof owner;
+    const Owner = () => {
+      owner = hooks.useMutation(save);
+      return null;
+    };
+    const Joiner = () => {
+      joiner = hooks.useMutation(save, { cancelOnUnmount: true });
+      return null;
+    };
+    const tree = (withJoiner: boolean) =>
+      app(
+        <>
+          <Owner />
+          {withJoiner && <Joiner />}
+        </>
+      );
+    const view = render(tree(true));
+    let pOwner!: ReturnType<typeof owner.start>;
+    let pJoiner!: ReturnType<typeof joiner.start>;
+    await act(async () => {
+      pOwner = owner.start('same');
+    });
+    await settle();
+    await act(async () => {
+      pJoiner = joiner.start('same');
+    });
+    await settle();
+    expect(joiner.run).toBe(owner.run);
+    expect(writes).toBe(1);
+    await act(async () => view.rerender(tree(false)));
+    expect(owner.pending).toBe(true);
+    await act(async () => void Deferred.doneUnsafe(finish, Effect.void));
+    expect(await pOwner).toEqual(Exit.succeed('same'));
+    expect(await pJoiner).toEqual(Exit.succeed('same'));
+
+    // Two cancelling views cancel only once both unmount.
+    const gate2 = Deferred.makeUnsafe<void>();
+    const save2 = Data.mutation('save2', {
+      run: (key: string) => Deferred.await(gate2).pipe(Effect.as(key)),
+      invalidates: () => [],
+      dedupe: true,
+    });
+    let a!: ReturnType<typeof hooks.useMutation<string, string, never, never>>;
+    let b!: typeof a;
+    const A = () => {
+      a = hooks.useMutation(save2, { cancelOnUnmount: true });
+      return null;
+    };
+    const B = () => {
+      b = hooks.useMutation(save2, { cancelOnUnmount: true });
+      return null;
+    };
+    const view2 = render(
+      app(
+        <>
+          <A key="a" />
+          <B key="b" />
+        </>
+      )
+    );
+    let pA!: ReturnType<typeof a.start>;
+    let pB!: ReturnType<typeof b.start>;
+    await act(async () => {
+      pA = a.start('k');
+    });
+    await settle();
+    await act(async () => {
+      pB = b.start('k');
+    });
+    await settle();
+    await act(async () => view2.rerender(app(<B key="b" />)));
+    expect(b.pending).toBe(true);
+    await act(async () => view2.unmount());
+    expect(await pA).toMatchObject({ _tag: 'Failure' });
+    expect(await pB).toMatchObject({ _tag: 'Failure' });
+
+    // Non-cancelling owner unmounting before a cancelling joiner still keeps the write alive.
+    const gate3 = Deferred.makeUnsafe<void>();
+    const save3 = Data.mutation('save3', {
+      run: (key: string) => Deferred.await(gate3).pipe(Effect.as(key)),
+      invalidates: () => [],
+      dedupe: true,
+    });
+    let own3!: ReturnType<typeof hooks.useMutation<string, string, never, never>>;
+    let join3!: typeof own3;
+    const Own3 = () => {
+      own3 = hooks.useMutation(save3);
+      return null;
+    };
+    const Join3 = () => {
+      join3 = hooks.useMutation(save3, { cancelOnUnmount: true });
+      return null;
+    };
+    const tree3 = (showOwn: boolean, showJoin: boolean) =>
+      app(
+        <>
+          {showOwn && <Own3 />}
+          {showJoin && <Join3 />}
+        </>
+      );
+    const view3 = render(tree3(true, true));
+    let p3a!: ReturnType<typeof own3.start>;
+    let p3b!: ReturnType<typeof join3.start>;
+    await act(async () => {
+      p3a = own3.start('x');
+    });
+    await settle();
+    await act(async () => {
+      p3b = join3.start('x');
+    });
+    await settle();
+    await act(async () => view3.rerender(tree3(false, true)));
+    await act(async () => view3.rerender(tree3(false, false)));
+    await act(async () => void Deferred.doneUnsafe(gate3, Effect.void));
+    expect(await p3a).toEqual(Exit.succeed('x'));
+    expect(await p3b).toEqual(Exit.succeed('x'));
+  });
+
+  it('useQuery keepPrevious isolates results across RegistryContext switches', async () => {
+    class Data extends Api.service<Data>()('Data', policy) {}
+    const query = Data.query('get', { fetch: (): Effect.Effect<string> => Effect.never });
+    const runtime = Atom.runtime(Data.layer);
+    const hooks = bind(Data, runtime);
+    const first = AtomRegistry.make({
+      initialValues: [hooks.replaceLayer(Data.layerTest(Api.fake(query, () => Effect.succeed('account A'))))],
+    });
+    const second = AtomRegistry.make();
+    const View = () => {
+      const result = hooks.useQuery(query, undefined, { keepPrevious: true });
+      return <div>{result._tag === 'Success' ? result.value : result._tag}</div>;
+    };
+    const provider = (registry: AtomRegistry.AtomRegistry) => (
+      <RegistryContext.Provider value={registry}>
+        <View />
+      </RegistryContext.Provider>
+    );
+    const view = render(provider(first));
+    try {
+      await settle();
+      expect(view.container.textContent).toBe('account A');
+      await act(async () => view.rerender(provider(second)));
+      expect(view.container.textContent).toBe('Initial');
+    } finally {
+      view.unmount();
+      first.dispose();
+      second.dispose();
+    }
+  });
+
+  it('useSubscribable resets to initial when runtime rebuild fails', async () => {
+    class Data extends Api.service<Data>()('Data', policy) {}
+    const layer = Atom.make<Layer.Layer<Data, 'broken'>>(Data.layer);
+    const runtime = Atom.runtime((get) => get(layer));
+    const hooks = bind(Data, runtime);
+    const registry = AtomRegistry.make();
+    const source = Effect.succeed({
+      get: Effect.succeed('old'),
+      changes: Stream.never,
+      current: () => 'old',
+      subscribe: () => () => {},
+    });
+    const View = () => <div>{hooks.useSubscribable(source, 'initial')}</div>;
+    const view = render(
+      <RegistryContext.Provider value={registry}>
+        <View />
+      </RegistryContext.Provider>
+    );
+    try {
+      await settle();
+      expect(view.container.textContent).toBe('old');
+      await act(async () => {
+        registry.set(layer, Layer.effect(Data, Effect.fail('broken' as const)));
+      });
+      await Effect.runPromiseExit(AtomRegistry.getResult(registry, runtime));
+      await settle();
+      expect(view.container.textContent).toBe('initial');
+    } finally {
+      view.unmount();
+      registry.dispose();
+    }
+  });
+
+  it('disposing a registry during boot interrupts imperative hooks and usePull without hanging', async () => {
+    class Data extends Api.service<Data>()('Data', policy) {}
+    const boot = Deferred.makeUnsafe<void>();
+    const hooks = bind(Data, Atom.runtime(Layer.unwrap(Effect.as(Deferred.await(boot), Data.layer))));
+    const registry = AtomRegistry.make();
+    const save = Data.mutation('save', { run: () => Effect.void, invalidates: () => [] });
+    const feed = Data.pull('feed', { open: () => Stream.make('x') });
+    let execute!: ReturnType<typeof hooks.useEffectRunner>;
+    let start!: () => Promise<Exit.Exit<void>>;
+    let pull!: () => Promise<Exit.Exit<Api.PullData<string>>>;
+    const View = () => {
+      execute = hooks.useEffectRunner();
+      start = hooks.useMutation(save, { cancelOnUnmount: true }).start;
+      pull = hooks.usePull(feed).pull;
+      return null;
+    };
+    const view = render(
+      <RegistryContext.Provider value={registry}>
+        <View />
+      </RegistryContext.Provider>
+    );
+    const task = execute(Effect.void);
+    const mutation = start();
+    const pulling = pull();
+    view.unmount();
+    registry.dispose();
+    const [taskExit, mutationExit, pullExit] = await Promise.all([task, mutation, pulling]);
+    expect(Exit.isFailure(taskExit)).toBe(true);
+    expect(Exit.isFailure(mutationExit)).toBe(true);
+    expect(Exit.isFailure(pullExit)).toBe(true);
+    Deferred.doneUnsafe(boot, Effect.void);
   });
 });

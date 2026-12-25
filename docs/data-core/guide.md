@@ -99,6 +99,7 @@ render(
 | An answer that can be asked for again | `Data.query` |
 | A row only lists and writes know | `Data.seeded` |
 | A socket, SSE or streaming RPC that stays open | `Data.live` |
+| A forward-only infinite feed or paginated accumulation | `Data.pull` |
 | A write | `Data.mutation` |
 | A write that reports progress | `Data.mutationStream` |
 | A POST that only searches | `Data.query`: the word says the kind, not the HTTP method |

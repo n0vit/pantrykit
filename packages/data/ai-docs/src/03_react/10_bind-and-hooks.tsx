@@ -52,6 +52,7 @@ export const TodoPanel = ({ id }: { readonly id: TodoId | undefined }) => {
     onInterrupted: () => 'Cancelled',
   });
 
+  const current = Option.getOrUndefined(AsyncResult.value(result));
   const title = AsyncResult.builder(result)
     .onInitial(() => 'Loading...')
     .onFailure(() => 'Could not load todo')
@@ -61,7 +62,13 @@ export const TodoPanel = ({ id }: { readonly id: TodoId | undefined }) => {
   return (
     <section data-active-runs={activeRuns.length}>
       <h2>{title}</h2>
-      <button type="button" disabled={save.pending} onClick={() => void save.start}>
+      <button
+        type="button"
+        disabled={save.pending || current === undefined}
+        onClick={() => {
+          if (current !== undefined) void save.start({ ...current, done: !current.done });
+        }}
+      >
         {saveLabel}
       </button>
       <button type="button" onClick={() => void importing.start(5)}>

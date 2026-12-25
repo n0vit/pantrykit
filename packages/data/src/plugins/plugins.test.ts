@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Cause, Effect, Exit, Layer, Option, PubSub, Schema, Stream } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Schema, SchemaGetter, Stream } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { gates, policy, screen, ticks, valueOf } from '../../test/api.ts';
@@ -443,4 +443,160 @@ describe('browser environment checks', () => {
       })
     )
   );
+
+  it.effect('guardUnload cleans up listener when initial blocks predicate throws', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const save = D.mutation('save', { run: () => Effect.never, invalidates: () => [] });
+    let calls = 0;
+    return Effect.gen(function* () {
+      const first = yield* save.start();
+      const guard = yield* Effect.exit(
+        Effect.scoped(
+          Plugins.guardUnload(D, () => {
+            if (++calls === 1) throw new Error('invalid predicate');
+            return true;
+          })
+        )
+      );
+      expect(Exit.isFailure(guard) && Cause.pretty(guard.cause)).toContain('invalid predicate');
+      const second = yield* save.start();
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      yield* first.cancel;
+      yield* second.cancel;
+      expect(event.defaultPrevented).toBe(false);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.live('persist ignores corrupt JSON, logs QuotaExceededError, and blocks stale async encodes after eviction or invalidation', () => {
+    class D extends Api.service<D, Plugins.PersistStore>()('D', { ...policy, gcTime: 0 }) {}
+    const gate = Deferred.makeUnsafe<void>();
+    const schema = Schema.String.pipe(
+      Schema.decodeTo(Schema.String, {
+        decode: SchemaGetter.transform((s: string) => s),
+        encode: SchemaGetter.transformEffect((s: string) =>
+          s === 'old' ? Deferred.await(gate).pipe(Effect.as(s)) : Effect.succeed(s)
+        ),
+      })
+    );
+    const row = D.query('row', {
+      fetch: () => Effect.succeed('old'),
+      use: [Plugins.persist({ schema, id: () => 'row' })],
+    });
+    const seedRow = D.seeded<string, string>('seedRow', {
+      use: [Plugins.persist({ schema, id: (k) => `seed/${k}` })],
+    });
+    const corrupt = D.seeded<string, number>('corrupt', {
+      use: [Plugins.persist({ schema: Schema.Number, id: (k) => `corrupt/${k}` })],
+    });
+    const storage = new Map<string, string>([['corrupt/1', '{not-json']]);
+    let throwQuota = false;
+    const store = Layer.succeed(Plugins.PersistStore, {
+      get: (key) => storage.get(key) ?? null,
+      set: (key, value) => {
+        if (throwQuota) throw new DOMException('quota', 'QuotaExceededError');
+        storage.set(key, value);
+      },
+      remove: (key) => void storage.delete(key),
+    });
+    return Effect.gen(function* () {
+      expect(Exit.isFailure(yield* Effect.exit(corrupt.read('1')))).toBe(true);
+      expect(storage.get('corrupt/1')).toBeUndefined();
+
+      yield* row.read();
+      yield* Effect.sleep('1100 millis');
+      expect(Option.isNone(yield* row.peek())).toBe(true);
+      yield* row.set(undefined, 'new');
+      yield* Effect.sleep('20 millis');
+      expect(storage.get('row')).toBe('"new"');
+      yield* Deferred.succeed(gate, undefined);
+      yield* Effect.sleep('20 millis');
+      expect(storage.get('row')).toBe('"new"');
+
+      // QuotaExceededError is logged without breaking cache reads/writes.
+      throwQuota = true;
+      yield* seedRow.set('q', 'ok');
+      yield* Effect.sleep('10 millis');
+      expect(yield* seedRow.read('q')).toBe('ok');
+      throwQuota = false;
+    }).pipe(Effect.provide(D.layer.pipe(Layer.provide(store))));
+  });
+
+  it.live('two overlapping reactivityBridge services terminate without ping-pong loops', () => {
+    type Routes = ReadonlyArray<readonly [string, ReadonlyArray<Api.Target<any>>]>;
+    class A extends Api.service<A, Reactivity.Reactivity>()('bridge-a', {
+      ...policy,
+      plugins: [Plugins.reactivityBridge((): Routes => [['X', [a, initial]], ['Y', [a]]])],
+    }) {}
+    class B extends Api.service<B, Reactivity.Reactivity>()('bridge-b', {
+      ...policy,
+      plugins: [Plugins.reactivityBridge((): Routes => [['X', [b]], ['Y', [b]]])],
+    }) {}
+    const a = A.query('a', { fetch: () => Effect.void });
+    const initial = A.query('initial', { fetch: () => Effect.void });
+    const b = B.query('b', { fetch: () => Effect.void });
+    const forwarded: Array<unknown> = [];
+    const tracked = Layer.effect(
+      Reactivity.Reactivity,
+      Effect.map(Reactivity.Reactivity, (service) => ({
+        ...service,
+        invalidateUnsafe: (keys: Parameters<typeof service.invalidateUnsafe>[0]) => {
+          forwarded.push(keys);
+          if (forwarded.length < 8) service.invalidateUnsafe(keys);
+        },
+      }))
+    ).pipe(Layer.provide(Reactivity.layer));
+    return Effect.gen(function* () {
+      yield* A.invalidate([initial]);
+      yield* Effect.sleep('20 millis');
+      expect(forwarded).toEqual([['X']]);
+    }).pipe(Effect.provide(Layer.mergeAll(A.layer, B.layer, tracked).pipe(Layer.provide(tracked))));
+  });
+
+  it.effect('layerLocalStorage fails eagerly when storage methods throw SecurityError', () => {
+    const blocked = () => {
+      throw new DOMException('blocked', 'SecurityError');
+    };
+    return withDescriptor(
+      globalThis,
+      'window',
+      { value: { localStorage: { getItem: blocked, setItem: blocked, removeItem: blocked } }, writable: true },
+      Effect.gen(function* () {
+        const exit = yield* Effect.exit(
+          Effect.provide(Plugins.PersistStore, Plugins.PersistStore.layerLocalStorage)
+        );
+        expect(Exit.isFailure(exit) && Cause.pretty(exit.cause)).toContain('could not access window.localStorage');
+      })
+    );
+  });
+
+  it.effect('windowFocus emits only when visibilityState is visible', () => {
+    const seen: Array<void> = [];
+    return Effect.gen(function* () {
+      let state: DocumentVisibilityState = 'hidden';
+      const restore = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+      Object.defineProperty(document, 'visibilityState', {
+        get: () => state,
+        configurable: true,
+      });
+      try {
+        const fiber = yield* Effect.forkChild(
+          Stream.runForEach(Plugins.windowFocus, (value) =>
+            Effect.sync(() => void seen.push(value))
+          )
+        );
+        yield* ticks;
+        document.dispatchEvent(new Event('visibilitychange'));
+        yield* ticks;
+        expect(seen).toHaveLength(0);
+        state = 'visible';
+        document.dispatchEvent(new Event('visibilitychange'));
+        yield* ticks;
+        expect(seen).toHaveLength(1);
+        yield* Fiber.interrupt(fiber);
+      } finally {
+        if (restore !== undefined) Object.defineProperty(document, 'visibilityState', restore);
+      }
+    });
+  });
 });

@@ -42,6 +42,8 @@ export interface Notices<Meta = unknown> {
  *
  * - Runs marked visible via `runs.show` suppress duplicate notices while on screen.
  * - Retries share the original notice `id`, and succeeded notices clear after `keepSuccess`.
+ * - Mount in the app layer before runs start (`Stream.fromPubSub` does not replay earlier events).
+ * - `runs.dismiss` targets the retry chain's latest run.
  *
  * @stability experimental
  * @category plugins

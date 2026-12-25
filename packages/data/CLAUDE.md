@@ -116,6 +116,7 @@ export const toggleTodo = Data.mutation('toggleTodo', {
 // Opt-in in-flight deduplication: overlapping calls with an equal dedupe key join the active
 // `Run` instead of queuing or starting a duplicate server request. Calling fibers use
 // ref-counted cancellation so interrupting one caller never aborts the shared run for others.
+// A joining `mutationStream` consumer receives only elements emitted after it joins; `run.join` still resolves with `Option<lastItem>`.
 export const importBatch = Data.mutationStream('importBatch', {
   run: (count: number) =>
     Stream.unwrap(TodoClient.use((client) => Effect.succeed(client.importBatch(count)))),

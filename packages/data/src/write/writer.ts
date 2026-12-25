@@ -19,6 +19,15 @@ export interface Writer {
   readonly stream: (op: WriteOp, input: unknown) => Stream.Stream<any, any>;
   /** Runs in the service's lifetime. */
   readonly start: (op: WriteOp, input: unknown, meta?: object) => Effect.Effect<Run<any, any, any, any, any>>;
+  /** Internal ref-counted starter for React `useMutation`. */
+  readonly startOwned: (
+    op: WriteOp,
+    input: unknown,
+    meta?: object
+  ) => Effect.Effect<{
+    readonly run: Run<any, any, any, any, any>;
+    readonly release: (cancel: boolean) => Effect.Effect<void>;
+  }>;
 }
 
 interface Begin {
@@ -74,7 +83,10 @@ export const makeWriter = (
       detach: boolean,
       element?: (value: unknown) => Effect.Effect<void>
     ): { readonly active: ActiveRun; readonly immediate: Exit.Exit<unknown, unknown> | undefined } => {
-      const deduped = engine.isOpen() ? dedupeKey(op, input) : undefined;
+      const deduped =
+        engine.isOpen() && (detach || Context.get(context, Within).length === 0)
+          ? dedupeKey(op, input)
+          : undefined;
       if (deduped !== undefined) {
         const known = inFlight.get(op.id)?.get(deduped.key);
         if (known !== undefined && !isSettled(known.run.state.current())) {
@@ -93,6 +105,16 @@ export const makeWriter = (
       let cancelled = false;
       let immediate: Exit.Exit<unknown, unknown> | undefined;
 
+      const clearInFlight = () => {
+        if (deduped === undefined) return;
+        const byOp = inFlight.get(op.id);
+        if (byOp === undefined) return;
+        if (byOp.get(deduped.key)?.run === run) {
+          byOp.delete(deduped.key);
+          if (byOp.size === 0) inFlight.delete(op.id);
+        }
+      };
+
       const run: Run<any, any, any, any, any> = {
         id: ++ids,
         mutation: { id: op.id, label: op.label },
@@ -103,6 +125,7 @@ export const makeWriter = (
         join: Deferred.await(ended),
         cancel: Effect.suspend(() => {
           cancelled = true;
+          clearInFlight();
           return fiber === undefined ? Effect.void : Effect.asVoid(Fiber.interrupt(fiber));
         }),
         retry: Effect.suspend(() =>
@@ -123,15 +146,8 @@ export const makeWriter = (
         return { active, immediate: exit };
       }
 
-      const clearInFlight = () => {
-        if (deduped === undefined) return;
-        const byOp = inFlight.get(op.id);
-        if (byOp === undefined) return;
-        if (byOp.get(deduped.key)?.run === run) {
-          byOp.delete(deduped.key);
-          if (byOp.size === 0) inFlight.delete(op.id);
-        }
-      };
+      // Evaluate per-operation plugin hooks before registering in `runs` or `inFlight` so a setup throw leaves no stuck state.
+      const mHooks = engine.mutationHooksOf(op);
 
       /** How the write itself ended. Cancelling the wait for a refetch does not change that. */
       let outcome: Exit.Exit<unknown, unknown> | undefined;
@@ -172,7 +188,6 @@ export const makeWriter = (
           () => last
         );
       });
-      const mHooks = engine.mutationHooksOf(op);
       const hooked =
         mHooks.length === 0
           ? call
@@ -223,12 +238,20 @@ export const makeWriter = (
         stale = engine.endWrite(write ?? engine.beginWrite(EMPTY_ARRAY), {
           landed,
           seeds,
-          targets: safely(op, 'invalidates', () => op.invalidates(input, answer), EMPTY_ARRAY),
+          // A write cancelled while still queued never reached the server, so skip invalidation.
+          targets:
+            !landed && write?.sent === undefined
+              ? EMPTY_ARRAY
+              : safely(op, 'invalidates', () => op.invalidates(input, answer), EMPTY_ARRAY),
         });
       };
       const [spanName, spanOpts] = spanOf(op);
       const body = Effect.suspend(() => {
-        write = engine.beginWrite(op.optimistic === undefined ? EMPTY_ARRAY : op.optimistic(input));
+        write = engine.beginWrite(
+          op.optimistic === undefined
+            ? EMPTY_ARRAY
+            : safely(op, 'optimistic', () => op.optimistic!(input), EMPTY_ARRAY)
+        );
         return lane;
       }).pipe(
         Effect.withSpan(spanName, spanOpts),
@@ -267,6 +290,28 @@ export const makeWriter = (
     return {
       runs,
       start: (op, input, meta) => detached(options(op, input, meta)),
+      startOwned: (op, input, meta) =>
+        Effect.map(Effect.context<never>(), (context) => {
+          const { active, immediate } = acquire(options(op, input, meta), context, false);
+          let released = immediate !== undefined;
+          return {
+            run: active.run,
+            release: (cancel: boolean) =>
+              Effect.suspend(() => {
+                if (released) return Effect.void;
+                released = true;
+                if (!cancel) {
+                  active.detached = true;
+                  active.callers--;
+                  return Effect.void;
+                }
+                active.callers--;
+                return !isSettled(active.run.state.current()) && !active.detached && active.callers === 0
+                  ? active.run.cancel
+                  : Effect.void;
+              }),
+          };
+        }).pipe(holdingNone),
       call: (op, input) =>
         Effect.contextWith((context: Context.Context<never>) =>
           Effect.acquireUseRelease(
@@ -281,31 +326,37 @@ export const makeWriter = (
             }
           )
         ),
-      stream: (op, input) =>
-        Stream.callback<unknown, unknown>((queue) =>
-          Effect.contextWith((context: Context.Context<never>) => {
-            const offer = (value: unknown) => Effect.asVoid(Queue.offer(queue, value));
-            return Effect.acquireRelease(
-              Effect.sync(() => acquire(options(op, input), context, false, offer).active),
-              (active) => {
-                active.elements.delete(offer);
-                active.callers--;
-                return !active.detached && active.callers === 0 ? active.run.cancel : Effect.void;
-              }
-            ).pipe(
-              // In the consumer's scope: the service may close while the consumer waits.
-              Effect.flatMap((active) =>
-                Effect.exit(active.run.join).pipe(
-                  Effect.flatMap((exit) =>
-                    Exit.isSuccess(exit) ? Queue.end(queue) : Queue.failCause(queue, exit.cause)
-                  ),
-                  Effect.forkScoped
+      stream: (op, input) => {
+        const shared = op.dedupe !== undefined;
+        return Stream.callback<unknown, unknown>(
+          (queue) =>
+            Effect.contextWith((context: Context.Context<never>) => {
+              // Deduped streams use non-blocking offers so one slow joiner never stalls the shared run.
+              const offer = shared
+                ? (value: unknown) => Effect.sync(() => void Queue.offerUnsafe(queue, value))
+                : (value: unknown) => Effect.asVoid(Queue.offer(queue, value));
+              return Effect.acquireRelease(
+                Effect.sync(() => acquire(options(op, input), context, false, offer).active),
+                (active) => {
+                  active.elements.delete(offer);
+                  active.callers--;
+                  return !active.detached && active.callers === 0 ? active.run.cancel : Effect.void;
+                }
+              ).pipe(
+                // In the consumer's scope: the service may close while the consumer waits.
+                Effect.flatMap((active) =>
+                  Effect.exit(active.run.join).pipe(
+                    Effect.flatMap((exit) =>
+                      Exit.isSuccess(exit) ? Queue.end(queue) : Queue.failCause(queue, exit.cause)
+                    ),
+                    Effect.forkScoped
+                  )
                 )
-              )
-            );
-          }),
-          { bufferSize: 1 }
-        ),
+              );
+            }),
+          shared ? undefined : { bufferSize: 1 }
+        );
+      },
     };
   });
 

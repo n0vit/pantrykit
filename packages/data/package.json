@@ -4,6 +4,9 @@
   "description": "Effect-first data core, tracked runs, optimistic writes, plugins and React bindings",
   "type": "module",
   "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
   "homepage": "https://pantrykit-357.pages.dev/data/",
   "repository": {
     "type": "git",
@@ -61,6 +64,7 @@
   "scripts": {
     "clean": "rm -rf dist",
     "build": "npm run clean && tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run build",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ai-docs/tsconfig.json --noEmit"
   },
   "peerDependencies": {

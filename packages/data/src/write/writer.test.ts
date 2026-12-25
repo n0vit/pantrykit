@@ -485,4 +485,178 @@ describe('dedupe', () => {
       expect(stops).toBe(2);
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('cancelling a deduped run removes it from inFlight immediately before async cleanup finishes', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    let runs = 0;
+    const cleanup = Deferred.makeUnsafe<void>();
+    const secondGate = Deferred.makeUnsafe<void>();
+    const m = D.mutation('m', {
+      run: (_: string) =>
+        Effect.suspend(() =>
+          ++runs === 1
+            ? Effect.onInterrupt(Effect.never, () => Deferred.await(cleanup))
+            : Effect.as(Deferred.await(secondGate), 'ok')
+        ),
+      dedupe: true,
+      invalidates: nothing,
+    });
+    return Effect.gen(function* () {
+      const a = yield* Effect.forkChild(m('x'));
+      yield* ticks;
+      yield* Effect.forkChild(Fiber.interrupt(a));
+      yield* ticks;
+      const b = yield* Effect.forkChild(Effect.exit(m('x')));
+      const s = yield* m.start('x');
+      yield* ticks;
+      yield* Deferred.succeed(cleanup, undefined);
+      yield* Deferred.succeed(secondGate, undefined);
+      yield* ticks;
+      expect(yield* Fiber.join(b)).toEqual(Exit.succeed('ok'));
+      expect(yield* s.join).toBe('ok');
+      expect(runs).toBe(2);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.live('nested deduped calls inside a parent mutation do not deadlock on lanes or awaitRefetch', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const goLane = Deferred.makeUnsafe<void>();
+    const lane = Api.tag('lane');
+    const innerLane = D.mutation('innerLane', {
+      run: (_: string) => Effect.succeed('in'),
+      dedupe: true,
+      serial: () => lane,
+      invalidates: nothing,
+    });
+    const outerLane = D.mutation('outerLane', {
+      run: () => Effect.andThen(Deferred.await(goLane), innerLane('x')),
+      serial: () => lane,
+      invalidates: nothing,
+    });
+
+    const goRefetch = Deferred.makeUnsafe<void>();
+    const gateInner = Deferred.makeUnsafe<void>();
+    const q = D.query('q', { fetch: () => Effect.succeed(1) });
+    const innerRefetch = D.mutation('innerRefetch', {
+      run: (_: string) => Deferred.await(gateInner),
+      dedupe: true,
+      awaitRefetch: true,
+      invalidates: () => [q],
+    });
+    const outerRefetch = D.mutation('outerRefetch', {
+      run: () => Effect.andThen(Deferred.await(goRefetch), innerRefetch('x')),
+      optimistic: () => [q.edit(undefined, (n) => n + 1)],
+      invalidates: () => [q],
+    });
+    return Effect.gen(function* () {
+      const o1 = yield* Effect.forkChild(outerLane());
+      yield* ticks;
+      const i1 = yield* innerLane.start('x');
+      yield* ticks;
+      yield* Deferred.succeed(goLane, undefined);
+      expect(yield* Effect.timeoutOption(Fiber.join(o1), '300 millis')).toEqual(Option.some('in'));
+      expect(yield* Effect.timeoutOption(i1.join, '300 millis')).toEqual(Option.some('in'));
+
+      yield* screen(q.watch());
+      const o2 = yield* Effect.forkChild(outerRefetch());
+      yield* ticks;
+      yield* innerRefetch.start('x');
+      yield* ticks;
+      yield* Deferred.succeed(goRefetch, undefined);
+      yield* ticks;
+      yield* Deferred.succeed(gateInner, undefined);
+      expect(Option.isSome(yield* Effect.timeoutOption(Fiber.join(o2), '300 millis'))).toBe(true);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.live('stalled deduped mutationStream joiner does not stall start() and late joiner sees subsequent items', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const m = D.mutationStream('m', {
+      run: (_: string) =>
+        Stream.fromIterable([1, 2, 3, 4, 5, 6]).pipe(
+          Stream.rechunk(1),
+          Stream.tap(() => Effect.sleep('5 millis'))
+        ),
+      dedupe: true,
+      invalidates: nothing,
+    });
+    const gate = Deferred.makeUnsafe<void>();
+    const late = D.mutationStream('late', {
+      run: (_: string) =>
+        Stream.concat(Stream.make(1, 2), Stream.fromEffect(Effect.as(Deferred.await(gate), 3))),
+      dedupe: true,
+      invalidates: nothing,
+    });
+    return Effect.gen(function* () {
+      const run = yield* m.start('x');
+      const stalled = yield* Effect.forkChild(Stream.runForEach(m('x'), () => Effect.never));
+      yield* ticks;
+      expect(yield* Effect.timeoutOption(run.join, '300 millis')).toEqual(Option.some(Option.some(6)));
+      yield* Fiber.interrupt(stalled);
+
+      const first = yield* Effect.forkChild(Stream.runCollect(late('k')));
+      yield* ticks;
+      const second = yield* Effect.forkChild(Stream.runCollect(late('k')));
+      yield* ticks;
+      yield* Deferred.succeed(gate, undefined);
+      expect(Array.from(yield* Fiber.join(first))).toEqual([1, 2, 3]);
+      expect(Array.from(yield* Fiber.join(second))).toEqual([3]);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('mutation plugin setup defect leaves no active or stuck dedupe entry', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const save = D.mutation('save', {
+      run: (key: string) => Effect.succeed(key),
+      invalidates: nothing,
+      dedupe: true,
+      use: [{ name: 'broken', setup: () => { throw new Error('broken plugin'); } }],
+    });
+    return Effect.gen(function* () {
+      const first = yield* Effect.exit(save('A'));
+      const active = (yield* D.runs).active.current();
+      const second = yield* Effect.exit(save('A'));
+      expect(Exit.isFailure(first) && Cause.pretty(first.cause)).toContain('broken plugin');
+      expect(Exit.isFailure(second) && Cause.pretty(second.cause)).toContain('broken plugin');
+      expect(active).toHaveLength(0);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('throwing optimistic logs and continues; cancelling Queued skips invalidates', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const badOpt = D.mutation('badOpt', {
+      run: () => Effect.succeed('done'),
+      optimistic: () => {
+        throw new Error('bad optimistic');
+      },
+      invalidates: nothing,
+    });
+    const gate = Deferred.makeUnsafe<void>();
+    const q = D.query('q', { fetch: () => Effect.succeed(0) });
+    let invalidated = 0;
+    const queued = D.mutation('queued', {
+      run: (n: number) => Deferred.await(gate).pipe(Effect.as(n)),
+      serial: () => 's',
+      optimistic: (n) => [q.edit(undefined, () => n)],
+      invalidates: () => {
+        invalidated++;
+        return [q];
+      },
+    });
+    return Effect.gen(function* () {
+      expect(yield* badOpt()).toBe('done');
+      yield* q.read();
+      const r1 = yield* queued.start(1);
+      const r2 = yield* queued.start(2);
+      yield* ticks;
+      expect(yield* q.peek()).toEqual(Option.some(2));
+      yield* r2.cancel;
+      yield* ticks;
+      expect(invalidated).toBe(0);
+      expect(yield* q.peek()).toEqual(Option.some(1));
+      yield* Deferred.succeed(gate, undefined);
+      yield* r1.join;
+      expect(invalidated).toBe(1);
+    }).pipe(Effect.provide(D.layer));
+  });
 });

@@ -93,10 +93,10 @@ describe('Data.pull', () => {
       expect(yield* feed.read()).toEqual({ items: ['a', 'b'], done: false });
       expect(attempts).toBe(2);
 
-      // Retrying pull asks for chunk 2 again on the open stream and appends it.
+      // Retrying pull closes the failed session and replays chunk 1 + chunk 2 cleanly.
       expect(yield* feed.pull()).toEqual({ items: ['a', 'b', 'c'], done: false });
       yield* ticks;
-      expect(attempts).toBe(3);
+      expect(attempts).toBe(4);
       expect(AsyncResult.isSuccess(view.last())).toBe(true);
       expect(valueOf(view.last())).toEqual({ items: ['a', 'b', 'c'], done: false });
       yield* view.leave;
@@ -348,11 +348,12 @@ describe('Data.pull', () => {
       expect(valueOf(view.last())).toBe(1);
       expect(yield* feed.pull()).toEqual({ items: ['a', 'b'], done: false });
       yield* ticks;
-      expect(calls).toBe(3); // 1 (chunk 0) + 1 fail + 1 retry
+      // 1 (chunk 0) + 1 (chunk 1 fail) + 2 (retry replays chunk 0 and chunk 1)
+      expect(calls).toBe(4);
       expect(valueOf(view.last())).toBe(2);
       // Reaching end of stream must not trigger retry.
       expect(yield* feed.pull()).toEqual({ items: ['a', 'b'], done: true });
-      expect(calls).toBe(3);
+      expect(calls).toBe(4);
       yield* view.leave;
 
       // Also verify layerTest + Api.fake.
@@ -387,4 +388,414 @@ describe('Data.pull', () => {
       expect(closes).toBe(1);
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('does not drop items when a chunk pull is interrupted or updated (mapEffect)', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const gate1 = Deferred.makeUnsafe<void>();
+    const gate2 = Deferred.makeUnsafe<void>();
+    let n1 = 0;
+    let n2 = 0;
+    const feed1 = D.pull('feed1', {
+      open: () =>
+        Stream.fromIterable([1, 2, 3, 4]).pipe(
+          Stream.rechunk(1),
+          Stream.mapEffect((n) => (n === 2 && n1++ === 0 ? Effect.as(Deferred.await(gate1), n) : Effect.succeed(n)))
+        ),
+    });
+    const feed2 = D.pull('feed2', {
+      open: () =>
+        Stream.fromIterable([1, 2, 3, 4]).pipe(
+          Stream.rechunk(1),
+          Stream.mapEffect((n) => (n === 2 && n2++ === 0 ? Effect.as(Deferred.await(gate2), n) : Effect.succeed(n)))
+        ),
+    });
+    return Effect.gen(function* () {
+      yield* feed1.read();
+      const f1 = yield* Effect.forkChild(feed1.pull());
+      yield* ticks;
+      yield* Fiber.interrupt(f1);
+      yield* ticks;
+      expect((yield* feed1.pull()).items).toEqual([1, 2]);
+
+      yield* feed2.read();
+      const f2 = yield* Effect.forkChild(feed2.pull());
+      yield* ticks;
+      yield* feed2.update(undefined, (d) => ({ ...d }));
+      const got = yield* Fiber.join(f2);
+      expect(got.items).toEqual([1, 2]);
+      expect((yield* feed2.pull()).items).toEqual([1, 2, 3]);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('never skips items or sticks after failure across mapEffect, retry, flatMap, and concurrency', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    let c1 = 0;
+    const fMap = D.pull('fMap', {
+      open: () =>
+        Stream.fromIterable([1, 2, 3, 4]).pipe(
+          Stream.rechunk(1),
+          Stream.mapEffect((n) => (n === 2 && c1++ === 0 ? Effect.fail('boom') : Effect.succeed(n)))
+        ),
+    });
+    let c2 = 0;
+    const fRetry = D.pull('fRetry', {
+      open: () =>
+        Stream.fromIterable([1, 2, 3, 4]).pipe(
+          Stream.rechunk(1),
+          Stream.mapEffect((n) => (n === 2 && c2++ === 0 ? Effect.fail('boom') : Effect.succeed(n)))
+        ),
+      use: [Plugins.retry({ times: 1 })],
+    });
+    let c3 = 0;
+    const fConc = D.pull('fConc', {
+      open: () =>
+        Stream.fromIterable([1, 2, 3, 4]).pipe(
+          Stream.rechunk(1),
+          Stream.mapEffect((n) => (n === 2 && c3++ === 0 ? Effect.fail('boom') : Effect.succeed(n)), {
+            concurrency: 2,
+          })
+        ),
+    });
+    let c4 = 0;
+    const fFlat = D.pull('fFlat', {
+      open: () =>
+        Stream.paginate(1, (p) =>
+          Effect.succeed([[p], p < 4 ? Option.some(p + 1) : Option.none()] as const)
+        ).pipe(
+          Stream.flatMap((n) =>
+            Stream.fromEffect(Effect.suspend(() => (n === 2 && c4++ === 0 ? Effect.fail('boom') : Effect.succeed(n))))
+          )
+        ),
+    });
+    return Effect.gen(function* () {
+      yield* fMap.read();
+      expect(Exit.isFailure(yield* Effect.exit(fMap.pull()))).toBe(true);
+      expect((yield* fMap.pull()).items).toEqual([1, 2]);
+
+      yield* fRetry.read();
+      expect((yield* fRetry.pull()).items).toEqual([1, 2]);
+
+      yield* fConc.read();
+      expect(Exit.isFailure(yield* Effect.exit(fConc.pull()))).toBe(true);
+      expect((yield* fConc.pull()).items).toEqual([1, 2]);
+
+      yield* fFlat.read();
+      expect(Exit.isFailure(yield* Effect.exit(fFlat.pull()))).toBe(true);
+      expect((yield* fFlat.pull()).items).toEqual([1, 2]);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('keeps invalidations during pull more, keeps stale freshUntil, and tracks concurrent deps', () => {
+    class D extends Api.service<D>()('D', { staleTime: '10 seconds', gcTime: '1 day' }) {}
+    let srcVal = 'A';
+    const src = D.query('src', { fetch: () => Effect.sync(() => srcVal) });
+    const g = gates<void>();
+    const feed = D.pull('feed', {
+      open: () =>
+        Stream.paginate(0, (p) =>
+          p === 0
+            ? Effect.map(src.read(), (s) => [[`${s}0`], Option.some(1)] as const)
+            : Effect.map(g.ask, () => [[`p${p}`], Option.some(p + 1)] as const)
+        ),
+    });
+    let gen = 1;
+    const staleFeed = D.pull('staleFeed', {
+      open: () => Stream.paginate(0, (p) => Effect.sync(() => [[`g${gen}p${p}`], Option.some(p + 1)] as const)),
+    });
+    let depV = 'A';
+    const depSrc = D.query<number, string>('depSrc', { fetch: (n) => Effect.sync(() => depV + n) });
+    const concFeed = D.pull('concFeed', {
+      open: () =>
+        Stream.fromIterable([0, 1, 2]).pipe(
+          Stream.rechunk(1),
+          Stream.mapEffect((n) => depSrc.read(n), { concurrency: 2 })
+        ),
+    });
+    return Effect.gen(function* () {
+      const view = yield* screen(feed.watch());
+      const f = yield* Effect.forkChild(feed.pull());
+      yield* ticks;
+      srcVal = 'B';
+      yield* D.invalidate([src]);
+      yield* src.read();
+      yield* ticks;
+      // Invalidation superseded the stale chunk-1 pull and refreshed chunk 0 immediately to B0.
+      expect(valueOf(view.last())?.items[0]).toBe('B0');
+      yield* g.answer(1, undefined);
+      yield* Fiber.join(f);
+      yield* ticks;
+      expect((yield* feed.read()).items[0]).toBe('B0');
+      yield* view.leave;
+
+      yield* staleFeed.read();
+      gen = 2;
+      yield* TestClock.adjust('1 hour');
+      yield* staleFeed.pull();
+      expect((yield* staleFeed.read()).items[0]).toBe('g2p0');
+
+      yield* concFeed.read();
+      yield* concFeed.pull();
+      yield* concFeed.pull();
+      depV = 'B';
+      yield* D.invalidate([depSrc.at(2)]);
+      expect((yield* concFeed.read()).items).toContain('B2');
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('retries pull via pullIn on supersede, pulls past reset, preserves done on refresh, and avoids overlaps', () => {
+    class D extends Api.service<D>()('D', { staleTime: '1 hour', gcTime: '2 seconds' }) {}
+    const g1 = gates<readonly [ReadonlyArray<string | number>, Option.Option<number>]>();
+    const supFeed = D.pull('supFeed', {
+      open: () =>
+        Stream.paginate(0, (p) =>
+          p === 1 ? g1.ask : Effect.succeed([[p], Option.some(p + 1)] as const)
+        ),
+    });
+    const g2 = gates<readonly [ReadonlyArray<string>, Option.Option<number>]>();
+    const rstFeed = D.pull('rstFeed', {
+      open: () => Stream.paginate(0, () => g2.ask),
+    });
+    let maxPage = 1;
+    const doneFeed = D.pull('doneFeed', {
+      open: () =>
+        Stream.paginate(0, (p) =>
+          Effect.succeed([[p], p < maxPage ? Option.some(p + 1) : Option.none()] as const)
+        ),
+    });
+    let openNow = 0;
+    let maxOpen = 0;
+    const slowClose = D.pull('slowClose', {
+      open: () =>
+        Stream.unwrap(
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              openNow++;
+              maxOpen = Math.max(maxOpen, openNow);
+            }),
+            () =>
+              Effect.andThen(
+                Effect.sleep('10 seconds'),
+                Effect.sync(() => void openNow--)
+              )
+          ).pipe(Effect.as(Stream.paginate(0, (p) => Effect.succeed([[p], Option.some(p + 1)] as const))))
+        ),
+    });
+    return Effect.gen(function* () {
+      yield* supFeed.read();
+      const pf = yield* Effect.forkChild(supFeed.pull());
+      yield* ticks;
+      yield* supFeed.update(undefined, (d) => ({ ...d, items: [...d.items, 'live'] }));
+      yield* ticks;
+      expect(pf.pollUnsafe()).toBeUndefined();
+      yield* g1.answer(1, [[1], Option.some(2)]);
+      expect((yield* Fiber.join(pf)).items).toContain(1);
+
+      const view = yield* screen(rstFeed.watch());
+      yield* g2.answer(0, [['a'], Option.some(1)]);
+      yield* D.invalidate([rstFeed]);
+      yield* ticks;
+      const pullDuringReset = yield* Effect.forkChild(rstFeed.pull());
+      yield* ticks;
+      yield* g2.answer(1, [['a'], Option.some(1)]);
+      yield* ticks;
+      expect(g2.asked.length).toBe(3);
+      yield* g2.answer(2, [['b'], Option.none()]);
+      expect((yield* Fiber.join(pullDuringReset)).items).toEqual(['a', 'b']);
+      yield* view.leave;
+
+      yield* doneFeed.read();
+      yield* doneFeed.pull();
+      const finished = yield* doneFeed.pull();
+      expect(finished.done).toBe(true);
+      expect((yield* doneFeed.refresh()).done).toBe(true);
+      maxPage = 2;
+      expect(yield* doneFeed.refresh()).toEqual({ items: [0, 1, 2], done: false });
+
+      // Swept entry with slow finalizer must not overlap a newly opened stream for the same key.
+      yield* slowClose.read();
+      yield* TestClock.adjust('4 seconds');
+      yield* ticks;
+      const reopen = yield* Effect.forkChild(slowClose.read());
+      yield* ticks;
+      expect(maxOpen).toBe(1);
+      yield* TestClock.adjust('20 seconds');
+      yield* ticks;
+      yield* Fiber.join(reopen);
+      expect(maxOpen).toBe(1);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('does not leak reader links when seeds throws during pull', () => {
+    class D extends Api.service<D>()('D', { staleTime: '1 hour', gcTime: '2 seconds' }) {}
+    const src = D.query('src', { fetch: () => Effect.succeed(1) });
+    const feed = D.pull('feed', {
+      open: () =>
+        Stream.paginate(0, (p) => Effect.map(src.read(), () => [[p], Option.some(p + 1)] as const)),
+      seeds: () => {
+        throw new Error('boom');
+      },
+    });
+    return Effect.gen(function* () {
+      yield* Effect.exit(feed.read());
+      yield* TestClock.adjust('10 seconds');
+      yield* ticks;
+      yield* TestClock.adjust('10 seconds');
+      yield* ticks;
+      const engine = (yield* D)['~engine'];
+      expect(engine.entries().length).toBe(0);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('supports awaitRefetch, watchFrom switching, layerWith, stacked optimistic writes, and revalidation cost', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    let chunkCalls = 0;
+    const g = gates<readonly [ReadonlyArray<string>, Option.Option<number>]>();
+    const feed = D.pull('feed', {
+      open: (prefix: string) =>
+        prefix === 'gate'
+          ? Stream.paginate(0, () => g.ask)
+          : Stream.paginate(0, (p) =>
+              Effect.sync(() => {
+                chunkCalls++;
+                return [[`${prefix}-${p}`], p < 3 ? Option.some(p + 1) : Option.none()] as const;
+              })
+            ),
+    });
+    const m1 = D.mutation('m1', {
+      run: () => g.ask.pipe(Effect.asVoid),
+      optimistic: () => [feed.edit('a', (d) => ({ ...d, items: ['m1', ...d.items] }))],
+      invalidates: () => [],
+    });
+    const m2 = D.mutation('m2', {
+      run: () => g.ask.pipe(Effect.asVoid),
+      optimistic: () => [feed.edit('a', (d) => ({ ...d, items: ['m2', ...d.items] }))],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      // Revalidation re-pulls loaded chunk count (3 -> 6).
+      const view = yield* screen(feed.watch('a'));
+      yield* feed.pull('a');
+      yield* feed.pull('a');
+      expect(chunkCalls).toBe(3);
+      yield* D.invalidate([feed.at('a')], { awaitRefetch: true });
+      expect(chunkCalls).toBe(6);
+
+      // Two concurrent optimistic edits stack across a pull arrival.
+      const r1 = yield* m1.start();
+      const r2 = yield* m2.start();
+      yield* ticks;
+      expect(valueOf(view.last())?.items.slice(0, 2)).toEqual(['m2', 'm1']);
+      yield* g.answer(0, [[], Option.none()]);
+      yield* g.answer(1, [[], Option.none()]);
+      yield* r1.join;
+      yield* r2.join;
+      yield* view.leave;
+
+      // watchFrom switches keys rapidly across a pull op.
+      const keys = yield* Effect.succeed(Stream.make('k1', 'k2', Option.none<string>(), 'k3'));
+      const seen = yield* feed.watchFrom(keys).pipe(Stream.take(4), Stream.runCollect);
+      expect(Array.from(seen).length).toBe(4);
+
+      // layerWith overrides a pull op while keeping other ops real.
+      const overridden = yield* feed
+        .read('x')
+        .pipe(
+          Effect.provide(D.layerWith(Api.fake(feed, () => Stream.make('fake-only'))))
+        );
+      expect(overridden).toEqual({ items: ['fake-only'], done: false });
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it('fuzz: pull scopes balance, streams never overlap, prefixes stay contiguous, and fibers settle', async () => {
+    const rng = (seed: number) => () => {
+      seed |= 0;
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const bad: Array<string> = [];
+    for (let seed = 1; seed <= 100; seed++) {
+      const r = rng(seed);
+      class D extends Api.service<D>()('D', { staleTime: '20 millis', gcTime: '1 day' }) {}
+      let open = 0;
+      let max = 0;
+      const src = D.query('src', { fetch: () => Effect.as(Effect.yieldNow, 1) });
+      const feed = D.pull('feed', {
+        open: () =>
+          Stream.unwrap(
+            Effect.acquireRelease(
+              Effect.sync(() => {
+                open++;
+                max = Math.max(max, open);
+              }),
+              () => Effect.andThen(Effect.yieldNow, Effect.sync(() => void open--))
+            ).pipe(
+              Effect.as(
+                Stream.paginate(0, (p) =>
+                  Effect.gen(function* () {
+                    if (p % 2 === 0) yield* src.read();
+                    for (let i = r() * 4; i > 0; i--) yield* Effect.yieldNow;
+                    if (r() < 0.15) return yield* Effect.fail('boom');
+                    return [[p], p < 5 ? Option.some(p + 1) : Option.none()] as readonly [
+                      ReadonlyArray<number>,
+                      Option.Option<number>,
+                    ];
+                  })
+                )
+              )
+            )
+          ),
+      });
+      const edit = D.mutation('edit', {
+        run: () => Effect.andThen(Effect.yieldNow, r() < 0.5 ? Effect.void : Effect.fail('no')),
+        optimistic: () => [feed.edit(undefined, (d) => d)],
+        invalidates: () => (r() < 0.5 ? [feed] : []),
+        awaitRefetch: r() < 0.5,
+      });
+      const stuck = await Effect.runPromise(
+        Effect.gen(function* () {
+          let count = 0;
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const fibers: Array<Fiber.Fiber<unknown, unknown>> = [];
+              let view: Fiber.Fiber<unknown, unknown> | undefined;
+              for (let i = 0; i < 30; i++) {
+                const k = Math.floor(r() * 9);
+                if (k <= 1) fibers.push(yield* Effect.forkChild(Effect.exit(feed.pull())));
+                else if (k === 2) fibers.push(yield* Effect.forkChild(Effect.exit(feed.read())));
+                else if (k === 3) fibers.push(yield* Effect.forkChild(Effect.exit(feed.refresh())));
+                else if (k === 4) yield* D.invalidate([r() < 0.5 ? feed : src]);
+                else if (k === 5) fibers.push(yield* Effect.forkChild(Effect.exit(edit())));
+                else if (k === 6 && fibers.length > 0) {
+                  yield* Effect.forkChild(Fiber.interrupt(fibers[Math.floor(r() * fibers.length)]!));
+                } else if (k === 7) {
+                  if (view !== undefined) {
+                    yield* Fiber.interrupt(view);
+                    view = undefined;
+                  } else {
+                    view = yield* Effect.forkChild(Stream.runDrain(feed.watch()));
+                  }
+                } else {
+                  yield* feed.update(undefined, (d) => ({ ...d }));
+                }
+                for (let j = r() * 5; j > 0; j--) yield* Effect.yieldNow;
+                const v = yield* feed.peek();
+                if (Option.isSome(v) && v.value.items.some((x, n) => x !== n)) {
+                  bad.push(`seed ${seed} not contiguous ${v.value.items}`);
+                }
+              }
+              yield* Effect.sleep('30 millis');
+              for (const f of fibers) if (f.pollUnsafe() === undefined) count++;
+            }).pipe(Effect.provide(D.layer))
+          );
+          return count;
+        })
+      );
+      if (stuck > 0) bad.push(`seed ${seed} stuck ${stuck}`);
+      if (open !== 0) bad.push(`seed ${seed} leaked ${open}`);
+      if (max > 1) bad.push(`seed ${seed} overlap ${max}`);
+    }
+    expect(bad).toEqual([]);
+  }, 60000);
 });

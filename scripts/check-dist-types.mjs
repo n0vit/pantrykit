@@ -142,4 +142,79 @@ if (!Array.from(files).some((packed) => packed.startsWith('ai-docs/src/'))) {
   process.exit(1);
 }
 
+// 4. Pack a real tarball into a temp dir and smoke-test ESM runtime imports from a clean consumer.
+const packTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pk-tarball-smoke-'));
+try {
+  const packedName = execFileSync('npm', ['pack', '--pack-destination', packTmp, '--silent'], {
+    cwd: pkgDir,
+    encoding: 'utf8',
+  })
+    .trim()
+    .split('\n')
+    .pop();
+  const tarball = path.join(packTmp, packedName);
+  const consumerDir = path.join(packTmp, 'consumer');
+  const pkgInstallDir = path.join(consumerDir, 'node_modules/@pantrykit/data');
+  fs.mkdirSync(pkgInstallDir, { recursive: true });
+  execFileSync('tar', ['-xzf', tarball, '-C', pkgInstallDir, '--strip-components=1'], {
+    stdio: 'inherit',
+  });
+  for (const dep of ['effect', '@effect', 'react', 'react-dom']) {
+    const src = path.join(root, 'node_modules', dep);
+    if (fs.existsSync(src)) {
+      fs.symlinkSync(src, path.join(consumerDir, 'node_modules', dep), 'dir');
+    }
+  }
+  fs.writeFileSync(
+    path.join(consumerDir, 'package.json'),
+    JSON.stringify({ name: 'pk-smoke', private: true, type: 'module' }, null, 2)
+  );
+  const smokeScript = `
+import assert from 'node:assert/strict';
+import { Effect, Option, Stream } from 'effect';
+import { Atom } from 'effect/reactivity';
+import { Api, RunResult } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
+import { bind } from '@pantrykit/data/react';
+
+class S extends Api.service()('Smoke', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+  plugins: [Plugins.retry({ times: 1 })],
+}) {}
+const q = S.query('q', { fetch: (n) => Effect.succeed(n * 2) });
+const feed = S.pull('feed', {
+  open: () => Stream.paginate(0, (p) => Effect.succeed([[p], p < 1 ? Option.some(p + 1) : Option.none()])),
+});
+const m = S.mutation('m', { run: (n) => Effect.succeed(n + 1), invalidates: () => [q] });
+const hooks = bind(S, Atom.runtime(S.layer));
+assert.equal(typeof hooks.useQuery, 'function');
+assert.equal(typeof hooks.usePull, 'function');
+assert.equal(typeof RunResult.match, 'function');
+
+const out = await Effect.runPromise(
+  Effect.gen(function* () {
+    const v = yield* q.read(3);
+    const f0 = yield* feed.read();
+    const f1 = yield* feed.pull();
+    const f2 = yield* feed.pull();
+    const mv = yield* m(4);
+    return { v, f0, f1, f2, mv };
+  }).pipe(Effect.provide(S.layer))
+);
+assert.deepEqual(out, {
+  v: 6,
+  f0: { items: [0], done: false },
+  f1: { items: [0, 1], done: false },
+  f2: { items: [0, 1], done: true },
+  mv: 5,
+});
+console.log('Tarball consumer ESM smoke passed.');
+`;
+  fs.writeFileSync(path.join(consumerDir, 'smoke.mjs'), smokeScript);
+  execFileSync(process.execPath, ['smoke.mjs'], { cwd: consumerDir, stdio: 'inherit' });
+} finally {
+  fs.rmSync(packTmp, { recursive: true, force: true });
+}
+
 console.log(`Dist & pack verification passed (${files.size} tarball files).`);

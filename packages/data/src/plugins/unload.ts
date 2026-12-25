@@ -46,11 +46,11 @@ export const guardUnload = <Meta, S>(
       else win.removeEventListener('beforeunload', ask);
     };
     const stop = runs.active.subscribe(update);
-    update();
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         stop();
         win.removeEventListener('beforeunload', ask);
       })
     );
+    update();
   });

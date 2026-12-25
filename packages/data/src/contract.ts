@@ -29,7 +29,7 @@ import { HttpClient, type HttpClientError } from 'effect/http';
  * @since 0.1.0
  */
 import {
-  type HttpApi,
+  HttpApi,
   HttpApiClient,
   type HttpApiEndpoint,
   type HttpApiGroup,
@@ -134,14 +134,60 @@ interface RuntimeGroup {
 const isStreamSchema = (schema: unknown) =>
   Predicate.hasProperty(schema, '~effect/http-api/HttpApiSchema/Stream');
 
+const httpMiddlewareKeys = new WeakMap<object, ReadonlyArray<string>>();
+const middlewareKeysOfHttp = (api: HttpApi.Top): ReadonlyArray<string> => {
+  let keys = httpMiddlewareKeys.get(api);
+  if (keys !== undefined) return keys;
+  const set = new Set<string>();
+  HttpApi.reflect(api, {
+    onGroup: () => {},
+    onEndpoint: ({ middleware }) => {
+      for (const tag of middleware) set.add(`${tag.key}/Client`);
+    },
+  });
+  keys = Array.from(set);
+  httpMiddlewareKeys.set(api, keys);
+  return keys;
+};
+
+const rpcMiddlewareKeys = new WeakMap<object, ReadonlyArray<string>>();
+const middlewareKeysOfRpc = (group: RpcGroup.Any): ReadonlyArray<string> => {
+  let keys = rpcMiddlewareKeys.get(group);
+  if (keys !== undefined) return keys;
+  const set = new Set<string>();
+  for (const rpc of (
+    group as unknown as { readonly requests: ReadonlyMap<string, Rpc.AnyWithProps> }
+  ).requests.values()) {
+    for (const tag of rpc.middlewares) set.add(`${tag.key}/Client`);
+  }
+  keys = Array.from(set);
+  rpcMiddlewareKeys.set(group, keys);
+  return keys;
+};
+
+const sameServices = (
+  a: Context.Context<never>,
+  b: Context.Context<never>,
+  keys: ReadonlyArray<string>
+): boolean => {
+  for (const key of keys) {
+    if (a.mapUnsafe.get(key) !== b.mapUnsafe.get(key)) return false;
+  }
+  return true;
+};
+
 const httpClient = (api: object) =>
   Effect.gen(function* () {
     const transport = yield* HttpClient.HttpClient;
     const cache = yield* ClientCache;
-    const known = Option.isSome(cache) ? cache.value.http.get(transport)?.get(api) : undefined;
+    const caller = yield* Effect.context<never>();
+    const useCache =
+      Option.isSome(cache) &&
+      sameServices(caller, cache.value.services, middlewareKeysOfHttp(api as HttpApi.Top));
+    const known = useCache ? cache.value.http.get(transport)?.get(api) : undefined;
     if (known !== undefined) return known;
     const made = (yield* HttpApiClient.make(api as HttpApi.Top)) as unknown as Record<string, any>;
-    if (Option.isSome(cache)) {
+    if (useCache) {
       const byApi = cache.value.http.get(transport) ?? new Map();
       cache.value.http.set(transport, byApi.set(api, made));
     }
@@ -213,6 +259,7 @@ export type RpcOperations<Rpcs extends Rpc.Any> = {
  */
 export interface ClientCache {
   readonly scope: Scope.Scope;
+  readonly services: Context.Context<never>;
   readonly http: Map<object, Map<object, Record<string, any>>>;
   readonly rpc: Map<object, Map<object, Fiber.Fiber<Record<string, (payload: unknown) => unknown>>>>;
 }
@@ -235,6 +282,8 @@ const rpcClient = (group: RpcGroup.Any) =>
       RpcClient.Protocol | Scope.Scope
     >;
     if (Option.isNone(cache)) return { make };
+    const caller = yield* Effect.context<never>();
+    if (!sameServices(caller, cache.value.services, middlewareKeysOfRpc(group))) return { make };
     const protocol = yield* RpcClient.Protocol;
     let byProtocol = cache.value.rpc.get(protocol);
     if (byProtocol === undefined) {

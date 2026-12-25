@@ -681,4 +681,129 @@ describe('closing', () => {
       expect(Exit.isSuccess(yield* Fiber.await(last.ended))).toBe(true);
     });
   });
+
+  it.live('flushes work queued synchronously after awaitRefetch without hanging', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const g = gates<number>();
+    let otherCalls = 0;
+    const q = D.query('q', { fetch: () => g.ask });
+    const other = D.query('other', { fetch: () => Effect.sync(() => ++otherCalls) });
+    const save = D.mutation('save', { run: () => Effect.void, invalidates: () => [q], awaitRefetch: true });
+    return Effect.gen(function* () {
+      yield* screen(q.watch());
+      yield* g.answer(0, 1);
+      const o = yield* screen(other.watch());
+
+      const afterInvalidate = yield* Effect.forkChild(
+        Effect.gen(function* () {
+          yield* D.invalidate([q], { awaitRefetch: true });
+          yield* other.set(undefined, 42);
+          return yield* other.refresh();
+        })
+      );
+      yield* ticks;
+      yield* g.answer(1, 2);
+      yield* ticks;
+      expect(yield* Effect.timeoutOption(Fiber.join(afterInvalidate), '300 millis')).toEqual(
+        Option.some(2)
+      );
+      expect(valueOf(o.last())).toBe(2);
+
+      const afterMutation = yield* Effect.forkChild(
+        Effect.andThen(save(), D.invalidate([other]))
+      );
+      yield* ticks;
+      yield* g.answer(2, 3);
+      yield* Effect.sleep('50 millis');
+      yield* Fiber.join(afterMutation);
+      expect(otherCalls).toBe(3);
+
+      const afterSet = yield* Effect.forkChild(
+        Effect.andThen(D.invalidate([q], { awaitRefetch: true }), other.set(undefined, 99))
+      );
+      yield* ticks;
+      yield* g.answer(3, 4);
+      yield* ticks;
+      yield* Fiber.join(afterSet);
+      expect(valueOf(o.last())).toBe(99);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('update keeps derived dependencies and preserves staleness during an invalidation refetch', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    let v = 1;
+    const src = D.query('src', { fetch: () => Effect.sync(() => v) });
+    const derived = D.query('derived', {
+      fetch: () => Effect.map(src.read(), (n) => ({ n, liked: false })),
+    });
+    let qv = 1;
+    let first = true;
+    const g = gates<void>();
+    const q = D.query('q', {
+      fetch: () =>
+        first
+          ? ((first = false), Effect.sync(() => ({ n: qv, l: 0 })))
+          : Effect.map(g.ask, () => ({ n: qv, l: 0 })),
+    });
+    return Effect.gen(function* () {
+      yield* derived.read();
+      yield* derived.update(undefined, (d) => ({ ...d, liked: true }));
+      v = 2;
+      yield* D.invalidate([src]);
+      expect((yield* derived.read()).n).toBe(2);
+
+      const view = yield* screen(q.watch());
+      qv = 2;
+      yield* D.invalidate([q]);
+      yield* ticks;
+      yield* q.update(undefined, (d) => ({ ...d, l: 1 }));
+      yield* ticks;
+      expect(view.last().waiting).toBe(true);
+      yield* g.answer(1, undefined);
+      yield* ticks;
+      expect(valueOf(view.last())).toEqual({ n: 2, l: 0 });
+      yield* view.leave;
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('per-op plugin setup failure leaves no ghost flight and rolls back earlier plugins', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const events: Array<string> = [];
+    const tracked: Api.Plugin = {
+      name: 'tracked',
+      setup: (host) => {
+        host.onClose(() => events.push('closed'));
+        host.fork(
+          Effect.never.pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                events.push('interrupted');
+              })
+            )
+          )
+        );
+        return {};
+      },
+    };
+    const broken: Api.Plugin = {
+      name: 'broken',
+      setup: () => {
+        throw new Error('setup failed');
+      },
+    };
+    const q = D.query('q', {
+      fetch: (key: string) => Effect.succeed(key),
+      use: [tracked, broken],
+    });
+    return Effect.gen(function* () {
+      const first = yield* Effect.exit(q.read('A'));
+      const second = yield* Effect.exit(q.read('A'));
+      const third = yield* Effect.exit(Effect.timeoutOption(q.read('A'), '50 millis'));
+      expect(Exit.isFailure(first) && Cause.pretty(first.cause)).toContain('setup failed');
+      expect(Exit.isFailure(second) && Cause.pretty(second.cause)).toContain('setup failed');
+      expect(Exit.isFailure(third) && Cause.pretty(third.cause)).toContain('setup failed');
+      expect(events).toContain('closed');
+      expect(events).toContain('interrupted');
+    }).pipe(Effect.provide(D.layer));
+  });
 });

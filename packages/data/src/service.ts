@@ -213,6 +213,10 @@ export interface PullData<A> {
  * Pull-driven accumulating stream operation (`Data.pull`), combining `Stream.toPull` with cache
  * staleness, tags, `seeds`, optimistic edits, and GC.
  *
+ * Revalidating a pull entry re-opens the stream and sequentially re-pulls the loaded chunk count
+ * (keep `staleTime` long and tags narrow for long feeds). Entries restored from `persist` or filled
+ * via `set` start with chunk count 0, so their first revalidation re-pulls chunk 1.
+ *
  * **Example** (Paginating chunks on demand)
  *
  * ```ts import.meta.vitest
@@ -246,9 +250,9 @@ export interface PullData<A> {
  */
 export interface Pull<S, K, A, E> extends Source<S, K, PullData<A>, E>, Target<S> {
   readonly '~function': (key: K) => Stream.Stream<A, E>;
-  /** Reads the accumulated value from cache while fresh, or opens the stream and pulls the first chunk. */
+  /** Reads the accumulated value from cache while fresh, or opens the stream and re-pulls the loaded chunk count. */
   readonly read: (key: K) => Effect.Effect<PullData<A>, E, S>;
-  /** Pulls the next chunk from the open stream and appends it to `items` (no-op when `done` and fresh). */
+  /** Pulls the next chunk from the open stream and appends it to `items` (no-op when `done` and fresh; pulls once more after joining an in-flight reset). */
   readonly pull: (key: K) => Effect.Effect<PullData<A>, E, S>;
   /** Closes the open stream, re-opens it, and re-pulls the previously loaded chunk count. */
   readonly refresh: (key: K) => Effect.Effect<PullData<A>, E, S>;
@@ -268,6 +272,9 @@ export interface Pull<S, K, A, E> extends Source<S, K, PullData<A>, E>, Target<S
 
 /**
  * Live push-stream operation (`Data.live`), kept open while observed and closed when the last subscriber leaves.
+ *
+ * A failed subscription remains failed for existing watchers until `.reopen(key)` is called or the
+ * last listener leaves.
  *
  * @stability experimental
  * @category models
@@ -393,6 +400,7 @@ interface WriteDeclaration<S, R, I, A, Meta> {
   /**
    * What the write makes stale. Required, so a write that changes nothing says so: `() => []`.
    * It runs however the write ended, since a failed one may have landed; `answer` is `None` then.
+   * Cancelling a write while still `Queued` (before anything was sent) skips `invalidates`.
    */
   readonly invalidates: (
     input: NoInfer<I>,
@@ -402,7 +410,12 @@ interface WriteDeclaration<S, R, I, A, Meta> {
   readonly optimistic?: (input: NoInfer<I>) => ReadonlyArray<OptimisticEdit<S>>;
   /** Entries the answer fills, which then need no refetch to confirm them. */
   readonly seeds?: (answer: NoInfer<A>, input: NoInfer<I>) => ReadonlyArray<Seed<S>>;
-  /** Calls with an equal key while a run is unsettled join that in-flight run instead of starting a second one. */
+  /**
+   * Calls with an equal key while a run is unsettled join that in-flight run instead of starting a second one.
+   * Use plain data or Effect `Equal` keys (avoid `URLSearchParams` or classes with `#private` fields).
+   * A joining `mutationStream` consumer only receives elements emitted after it joins; `run.join` still
+   * resolves with `Option<lastItem>`.
+   */
   readonly dedupe?: true | ((input: NoInfer<I>) => unknown);
   /** Calls with an equal value wait for each other; a tag makes the lane common to every mutation that returns it. */
   readonly serial?: (input: NoInfer<I>) => Lane;
@@ -631,7 +644,7 @@ export const service =
           functionOf,
           provide: (context, engine) =>
             context.pipe(
-              Context.add(ClientCache, Option.some({ scope, http: new Map(), rpc: new Map() })),
+              Context.add(ClientCache, Option.some({ scope, services: context, http: new Map(), rpc: new Map() })),
               // Functions read other operations of the service they belong to.
               Context.add(Service as any, {
                 get runs() {

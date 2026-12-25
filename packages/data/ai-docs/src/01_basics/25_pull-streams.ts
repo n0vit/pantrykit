@@ -6,6 +6,7 @@
 import { Effect, Option, Stream } from 'effect';
 import { Data, type Todo, TodoClient } from '../fixtures/todos.ts';
 
+// Revalidation re-pulls the loaded chunk count; keep `staleTime` long and tags narrow for long feeds.
 export const todoFeed = Data.pull('todoFeed', {
   open: (filter: string) =>
     Stream.paginate(0, (page) =>

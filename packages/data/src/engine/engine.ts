@@ -16,8 +16,9 @@ import { AsyncResult } from 'effect/reactivity';
 import { Batcher } from './batch.ts';
 import {
   activeClosing, capReaders, type Done, EMPTY_ARRAY, EMPTY_MAP, Entry, type Flight, isMadeFrom,
-  type Listener, madeFrom, mergeReads, type PullSession, type Result, settleFlight, SUPERSEDED, waitsFor, type Write,
+  type Listener, madeFrom, mergeReads, type PullSession, type ReadingSlot, type Result, settleFlight, SUPERSEDED, waitsFor, type Write,
 } from './entry.ts';
+import { KeyMap } from './keymap.ts';
 import {
   type Address, type AnyOp, type Edit, type EngineEvent, type Hooks, makeSpanCache, type Plugin,
   type SeedWrite, type SourceOp,
@@ -29,7 +30,7 @@ import { Sweeper } from './sweep.ts';
 export { Entry, type Result, type Write } from './entry.ts';
 
 /** The request whose function is running in this fiber, so what it reads becomes what it was made from. */
-const Reading = Context.Reference<Flight | undefined>('@pantrykit/data/Reading', {
+const Reading = Context.Reference<ReadingSlot | undefined>('@pantrykit/data/Reading', {
   defaultValue: () => undefined,
 });
 
@@ -95,6 +96,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       run(Effect.provideContext(effect, Context.merge(caller, context)));
 
     const index = new CacheIndex();
+    const closingByKey = new Map<number, KeyMap<Array<Fiber.Fiber<unknown, unknown>>>>();
     const closers = new Set<() => void>();
     const flights = new Set<Flight>();
     const sent = new Set<Write>();
@@ -129,11 +131,48 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
 
     // ---- entries & dependency graph ------------------------------------------------------------
 
-    const entryAt = (op: SourceOp, key: unknown): Entry =>
-      index.getOrCreate(op, key, now, (entry) => {
-        for (const hooks of plugins.hooks(op).created) guard(() => hooks.created!(entry));
+    const stashClosing = (entry: Entry) => {
+      const active = activeClosing(entry);
+      if (active === undefined) return;
+      const list = active.slice();
+      let byOp = closingByKey.get(entry.op.id);
+      if (byOp === undefined) closingByKey.set(entry.op.id, (byOp = new KeyMap()));
+      const existing = byOp.get(entry.key);
+      const merged = existing === undefined ? list : existing.concat(list);
+      byOp.set(entry.key, merged);
+      for (const fiber of list) {
+        fiber.addObserver(() => {
+          const idx = merged.indexOf(fiber);
+          if (idx !== -1) merged.splice(idx, 1);
+          if (merged.length === 0) {
+            const currentByOp = closingByKey.get(entry.op.id);
+            if (currentByOp?.get(entry.key) === merged) {
+              currentByOp.delete(entry.key);
+              if (currentByOp.size === 0) closingByKey.delete(entry.op.id);
+            }
+          }
+        });
+      }
+    };
+    const takeClosing = (op: SourceOp, key: unknown): Array<Fiber.Fiber<unknown, unknown>> | undefined => {
+      const byOp = closingByKey.get(op.id);
+      if (byOp === undefined) return undefined;
+      const list = byOp.get(key);
+      if (list === undefined) return undefined;
+      byOp.delete(key);
+      if (byOp.size === 0) closingByKey.delete(op.id);
+      const running = list.filter((fiber) => fiber.pollUnsafe() === undefined);
+      return running.length === 0 ? undefined : running;
+    };
+    const entryAt = (op: SourceOp, key: unknown): Entry => {
+      const compiled = plugins.hooks(op);
+      return index.getOrCreate(op, key, now, (entry) => {
+        const pendingClose = takeClosing(op, key);
+        if (pendingClose !== undefined) entry.closing = pendingClose;
+        for (const hooks of compiled.created) guard(() => hooks.created!(entry));
         sweeper.track(entry);
       });
+    };
     const refold = (entry: Entry) => {
       batcher.markChanged(entry);
       if (entry.refoldShown(onEditError)) expireReaders(entry);
@@ -153,25 +192,37 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       entry.reads = reads;
       if (previous.size > 0) for (const source of previous.keys()) unlink(source, entry);
     };
+    const closeScope = (entry: Entry, scope: Scope.Closeable | undefined) => {
+      if (scope === undefined) return;
+      const closer = fork(Effect.ignore(Scope.close(scope, Exit.void)));
+      (entry.closing ??= []).push(closer);
+    };
+    const closePull = (entry: Entry) => {
+      const session = entry.pull;
+      if (session === undefined) return;
+      entry.pull = undefined;
+      session.reading.flight = undefined;
+      session.reading.session = undefined;
+      closeScope(entry, session.scope);
+    };
     const supersede = (entry: Entry) => {
       const flight = entry.flight;
       if (flight === undefined) return;
       entry.flight = undefined;
       arrived(flights, flight);
-      if (entry.op.kind === 'live' && flight.fiber !== undefined) (entry.closing ??= []).push(flight.fiber);
+      if ((entry.op.kind === 'live' || entry.op.kind === 'pull') && flight.fiber !== undefined) {
+        (entry.closing ??= []).push(flight.fiber);
+      }
+      if (entry.pull !== undefined && entry.pull.reading.flight === flight) {
+        entry.pull.reading.flight = undefined;
+      }
+      if (flight.pullMore === true) closePull(entry);
       if (flight.reads.size > 0) for (const source of flight.reads.keys()) unlink(source, entry);
       batcher.markChanged(entry);
       defer(() => {
         settleFlight(flight, Exit.succeed(SUPERSEDED));
         flight.fiber?.interruptUnsafe();
       });
-    };
-    const closePull = (entry: Entry) => {
-      const session = entry.pull;
-      if (session === undefined) return;
-      entry.pull = undefined;
-      const closer = fork(Effect.ignore(Scope.close(session.scope, Exit.void)));
-      (entry.closing ??= []).push(closer);
     };
     const expire = (entry: Entry, reached: Set<Entry> = new Set()) => {
       if (reached.has(entry)) return reached;
@@ -203,7 +254,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         }
         const readEpoch = reader.reads.get(entry);
         if (readEpoch !== undefined && readEpoch !== entry.epoch && !reached.has(reader)) {
-          if (reader.flight === undefined) expire(reader, reached);
+          if (reader.flight === undefined || reader.flight.pullMore === true) expire(reader, reached);
           else {
             reached.add(reader);
             staling?.add(reader);
@@ -217,10 +268,18 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
 
     // ---- requests ------------------------------------------------------------------------------
 
-    const ask = (entry: Entry, pullMode?: PullMode): Flight => {
+    const ask = (entry: Entry, pullMode?: PullMode, pullExtend?: boolean): Flight => {
       const { op, key } = entry;
+      const qHooks = plugins.hooks(op).query;
+      const wasDone =
+        op.kind === 'pull' &&
+        Option.isSome(entry.base) &&
+        entry.pullChunks > 0 &&
+        (entry.base.value as PullDataValue).done;
       const mode: PullMode | undefined =
-        op.kind === 'pull' ? (pullMode ?? { kind: 'reset', target: Math.max(1, entry.pullChunks) }) : undefined;
+        op.kind === 'pull'
+          ? (pullMode ?? { kind: 'reset', target: Math.max(1, entry.pullChunks + (wasDone ? 1 : 0)) })
+          : undefined;
       if (mode?.kind === 'reset') closePull(entry);
       const flight: Flight = {
         asked: ++moment,
@@ -229,14 +288,13 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         waitsFor: new Set(),
         entry,
         waiters: 0,
-        ...(mode !== undefined ? { pullMore: mode.kind === 'more' } : {}),
+        ...(mode !== undefined ? { pullMore: mode.kind === 'more', pullExtend: pullExtend === true || mode.kind === 'more' } : {}),
       };
       entry.flight = flight;
       if (op.kind !== 'live') flights.add(flight);
       batcher.markChanged(entry);
       emit({ _tag: 'Asked', entry });
 
-      const qHooks = plugins.hooks(op).query;
       const wrapQueryHooks = <A, E>(eff: Effect.Effect<A, E, any>): Effect.Effect<A, E, any> =>
         qHooks.length === 0
           ? eff
@@ -247,7 +305,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
               )
             );
 
-      const awaitClosing = (inner: Effect.Effect<unknown, unknown, any>) => {
+      const awaitClosing = <A>(inner: Effect.Effect<A, unknown, any>): Effect.Effect<A, unknown, any> => {
         const prev = activeClosing(entry)?.slice();
         if (prev === undefined) return inner;
         return Effect.andThen(
@@ -259,72 +317,109 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         );
       };
 
+      const runReset = (target: number): Effect.Effect<PullOutcome, unknown, any> =>
+        Effect.gen(function* () {
+          const scope = yield* Scope.make();
+          const reading: ReadingSlot = { flight, entry, session: undefined };
+          return yield* Effect.gen(function* () {
+            const call = options.functionOf(op, op.fetch);
+            const rawPull = yield* Stream.toPull(call(key) as Stream.Stream<unknown, unknown>).pipe(
+              Scope.provide(scope)
+            );
+            // Map Cause.Done to Option.none before query hooks so retry never retries end-of-stream.
+            const rawStep = Effect.matchCauseEffect(rawPull, {
+              onFailure: (cause) =>
+                Pull.isDoneCause(cause)
+                  ? Effect.succeed(Option.none<ReadonlyArray<unknown>>())
+                  : Effect.failCause(cause),
+              onSuccess: (chunk) => Effect.succeed(Option.some(chunk as ReadonlyArray<unknown>)),
+            });
+            const session: PullSession = { scope, nextChunk: rawStep, reading };
+            reading.session = session;
+            const items: Array<unknown> = [];
+            let pulled = 0;
+            let done = false;
+            while (pulled < target) {
+              const next = yield* rawStep;
+              if (Option.isNone(next)) {
+                done = true;
+                break;
+              }
+              for (const item of next.value) items.push(item);
+              pulled++;
+            }
+            if (done) {
+              reading.session = undefined;
+              reading.flight = undefined;
+              yield* Effect.ignore(Scope.close(scope, Exit.void));
+              return {
+                kind: 'reset',
+                data: { items, done: true },
+                done: true,
+                seededItems: items,
+                session: undefined,
+                chunks: pulled,
+              } satisfies PullOutcome;
+            }
+            return {
+              kind: 'reset',
+              data: { items, done: false },
+              done: false,
+              seededItems: items,
+              session,
+              chunks: pulled,
+            } satisfies PullOutcome;
+          }).pipe(
+            Effect.provideService(Reading, reading),
+            Effect.onExit((exit) =>
+              Exit.isFailure(exit)
+                ? Effect.andThen(
+                    Effect.sync(() => {
+                      reading.flight = undefined;
+                      reading.session = undefined;
+                    }),
+                    Effect.ignore(Scope.close(scope, exit))
+                  )
+                : Effect.void
+            )
+          );
+        });
+
       let work: Effect.Effect<unknown, unknown, any>;
       if (op.kind === 'pull') {
         if (mode!.kind === 'reset') {
           const target = mode!.target;
-          work = awaitClosing(
-            Effect.gen(function* () {
-              const scope = yield* Scope.make();
-              return yield* Effect.gen(function* () {
-                const call = options.functionOf(op, op.fetch);
-                const rawPull = yield* Stream.toPull(call(key) as Stream.Stream<unknown, unknown>).pipe(
-                  Scope.provide(scope)
-                );
-                // Map Cause.Done to Option.none before query hooks so retry never retries end-of-stream.
-                const step = Effect.matchCauseEffect(rawPull, {
-                  onFailure: (cause) =>
-                    Pull.isDoneCause(cause)
-                      ? Effect.succeed(Option.none<ReadonlyArray<unknown>>())
-                      : Effect.failCause(cause),
-                  onSuccess: (chunk) => Effect.succeed(Option.some(chunk as ReadonlyArray<unknown>)),
-                });
-                const nextChunk = wrapQueryHooks(step);
-                const items: Array<unknown> = [];
-                let pulled = 0;
-                let done = false;
-                while (pulled < target) {
-                  const next = yield* nextChunk;
-                  if (Option.isNone(next)) {
-                    done = true;
-                    break;
-                  }
-                  for (const item of next.value) items.push(item);
-                  pulled++;
-                }
-                if (done) {
-                  yield* Effect.ignore(Scope.close(scope, Exit.void));
-                  return {
-                    kind: 'reset',
-                    data: { items, done: true },
-                    done: true,
-                    seededItems: items,
-                    session: undefined,
-                    chunks: pulled,
-                  } satisfies PullOutcome;
-                }
-                return {
-                  kind: 'reset',
-                  data: { items, done: false },
-                  done: false,
-                  seededItems: items,
-                  session: { scope, nextChunk },
-                  chunks: pulled,
-                } satisfies PullOutcome;
-              }).pipe(
-                Effect.onExit((exit) =>
-                  Exit.isFailure(exit) ? Effect.ignore(Scope.close(scope, exit)) : Effect.void
-                )
-              );
-            })
-          );
+          work = awaitClosing(wrapQueryHooks(Effect.suspend(() => runReset(target))));
         } else {
-          const session = mode!.session;
-          work = Effect.map(session.nextChunk, (next): PullOutcome =>
-            Option.isNone(next)
-              ? { kind: 'more', done: true, seededItems: EMPTY_ARRAY, session, chunks: 0 }
-              : { kind: 'more', chunk: next.value, done: false, seededItems: next.value, session, chunks: 1 }
-          );
+          const initialSession = mode!.session;
+          const startChunks = entry.pullChunks;
+          let currentSession: PullSession | undefined = initialSession;
+          initialSession.reading.flight = flight;
+          const attempt = Effect.suspend((): Effect.Effect<PullOutcome, unknown, any> => {
+            if (currentSession !== undefined) {
+              const activeSession = currentSession;
+              return Effect.matchCauseEffect(activeSession.nextChunk, {
+                onFailure: (cause) =>
+                  Effect.suspend(() => {
+                    currentSession = undefined;
+                    activeSession.reading.flight = undefined;
+                    activeSession.reading.session = undefined;
+                    return Effect.andThen(
+                      Effect.ignore(Scope.close(activeSession.scope, Exit.failCause(cause))),
+                      Effect.failCause(cause)
+                    );
+                  }),
+                onSuccess: (next) =>
+                  Effect.succeed<PullOutcome>(
+                    Option.isNone(next)
+                      ? { kind: 'more', done: true, seededItems: EMPTY_ARRAY, session: activeSession, chunks: 0 }
+                      : { kind: 'more', chunk: next.value, done: false, seededItems: next.value, session: activeSession, chunks: 1 }
+                  ),
+              }).pipe(Effect.provideService(Reading, activeSession.reading));
+            }
+            return awaitClosing(runReset(startChunks + 1));
+          });
+          work = wrapQueryHooks(attempt);
         }
       } else {
         const fetch = Effect.suspend(() => {
@@ -353,7 +448,10 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       const [spanName, spanOpts] = spanOf(op);
       const fiber = fork(
         work.pipe(
-          Effect.provideService(Reading, op.kind === 'live' ? undefined : flight),
+          Effect.provideService(
+            Reading,
+            op.kind === 'live' || op.kind === 'pull' ? undefined : { flight, entry, session: undefined }
+          ),
           Effect.withSpan(spanName, spanOpts),
           Effect.onExit((exit) =>
             Effect.suspend(() => {
@@ -365,12 +463,18 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         )
       );
       flight.fiber = fiber;
-      if (entry.flight !== flight && fiber.pollUnsafe() === undefined) fiber.interruptUnsafe();
+      if (entry.flight !== flight && fiber.pollUnsafe() === undefined) {
+        if (op.kind === 'live' || op.kind === 'pull') (entry.closing ??= []).push(fiber);
+        fiber.interruptUnsafe();
+      }
       return flight;
     };
 
     const finishPull = (flight: Flight, given: Exit.Exit<unknown, unknown>): Scope.Closeable | undefined => {
       const { entry } = flight;
+      if (entry.pull !== undefined && entry.pull.reading.flight === flight) {
+        entry.pull.reading.flight = undefined;
+      }
       let exit = given;
       let outdated = false;
       for (const [source, epoch] of flight.reads) {
@@ -386,8 +490,10 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         entry.idleSince = now();
         batcher.markChanged(entry);
         entry.failure = Option.some(exit.cause);
-        // Preserve already-loaded items as fresh when fetching an additional chunk fails.
+        // Preserve already-loaded items as fresh when fetching an additional chunk fails,
+        // but close the poisoned stream session so the next pull replays cleanly.
         if (flight.pullMore !== true) entry.freshUntil = -Infinity;
+        else closePull(entry);
         if (flight.reads.size > 0) link(entry, mergeReads(entry.reads, flight.reads));
         capReaders(entry);
         arrived(flights, flight);
@@ -409,17 +515,27 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         let discard: Scope.Closeable | undefined;
         if (outcome.kind === 'reset') {
           discard = outcome.session?.scope;
+          if (outcome.session !== undefined) {
+            outcome.session.reading.flight = undefined;
+            outcome.session.reading.session = undefined;
+          }
+          if (flight.pullMore === true) closePull(entry);
         } else if (entry.pull === outcome.session) {
           entry.pull = undefined;
+          if (outcome.session !== undefined) {
+            outcome.session.reading.flight = undefined;
+            outcome.session.reading.session = undefined;
+          }
           discard = outcome.session?.scope;
         }
+        closeScope(entry, discard);
         batcher.ask(entry);
         arrived(flights, flight);
         emit({ _tag: 'Answered', entry, exit, accepted: false });
         const answer = Exit.succeed<Done>({ _tag: 'Answer', exit, epoch: entry.epoch, accepted: false });
         defer(() => settleFlight(flight, answer));
         sweeper.track(entry);
-        return discard;
+        return undefined;
       }
 
       const prev = Option.isSome(entry.base) ? (entry.base.value as PullDataValue).items : EMPTY_ARRAY;
@@ -441,29 +557,51 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
           entry.idleSince = now();
           batcher.markChanged(entry);
           if (Exit.isFailure(dieExit)) entry.failure = Option.some(dieExit.cause);
+          entry.freshUntil = -Infinity;
+          link(entry, mergeReads(entry.reads, flight.reads));
+          capReaders(entry);
           let discard: Scope.Closeable | undefined;
           if (outcome.kind === 'reset') {
             discard = outcome.session?.scope;
+            if (outcome.session !== undefined) {
+              outcome.session.reading.flight = undefined;
+              outcome.session.reading.session = undefined;
+            }
+            if (flight.pullMore === true) closePull(entry);
           } else if (entry.pull === outcome.session) {
             entry.pull = undefined;
+            if (outcome.session !== undefined) {
+              outcome.session.reading.flight = undefined;
+              outcome.session.reading.session = undefined;
+            }
             discard = outcome.session?.scope;
           }
+          closeScope(entry, discard);
           arrived(flights, flight);
           emit({ _tag: 'Answered', entry, exit, accepted: true });
           const answer = Exit.succeed<Done>({ _tag: 'Answer', exit, epoch: entry.epoch, accepted: true });
           defer(() => settleFlight(flight, answer));
           sweeper.track(entry);
-          return discard;
+          return undefined;
         }
       }
 
-      let discard: Scope.Closeable | undefined;
       if (outcome.kind === 'reset') {
+        if (flight.pullMore === true && entry.pull !== undefined && entry.pull !== outcome.session) {
+          closePull(entry);
+        }
         entry.pull = outcome.session;
         entry.pullChunks = outcome.chunks;
+        if (outcome.session !== undefined) outcome.session.reading.flight = undefined;
       } else if (outcome.done) {
-        if (entry.pull === outcome.session) entry.pull = undefined;
-        discard = outcome.session?.scope;
+        if (entry.pull === outcome.session) {
+          entry.pull = undefined;
+          if (outcome.session !== undefined) {
+            outcome.session.reading.flight = undefined;
+            outcome.session.reading.session = undefined;
+          }
+        }
+        closeScope(entry, outcome.session?.scope);
       } else {
         entry.pullChunks += 1;
       }
@@ -472,7 +610,9 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       if (entry.closing !== undefined) activeClosing(entry);
       entry.idleSince = now();
       batcher.markChanged(entry);
+      const before = entry.freshUntil;
       write(entry, nextData, flight.asked);
+      if (outcome.kind === 'more' && before < entry.freshUntil) entry.freshUntil = before;
       link(entry, outcome.kind === 'more' ? mergeReads(entry.reads, flight.reads) : flight.reads);
       for (const source of flight.reads.keys()) if (source.freshUntil < entry.freshUntil) entry.freshUntil = source.freshUntil;
       capReaders(entry);
@@ -486,7 +626,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       const answer = Exit.succeed<Done>({ _tag: 'Answer', exit: nextExit, epoch: entry.epoch, accepted: true });
       defer(() => settleFlight(flight, answer));
       sweeper.track(entry);
-      return discard;
+      return undefined;
     };
 
     const finish = (flight: Flight, given: Exit.Exit<unknown, unknown>): Scope.Closeable | undefined => {
@@ -494,7 +634,15 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       if (entry.flight !== flight) {
         if (entry.op.kind === 'pull' && Exit.isSuccess(given)) {
           const outcome = given.value as PullOutcome;
-          if (outcome.kind === 'reset' && outcome.session !== undefined) return outcome.session.scope;
+          if (outcome.kind === 'reset' && outcome.session !== undefined) {
+            outcome.session.reading.flight = undefined;
+            outcome.session.reading.session = undefined;
+            if (flight.fiber === undefined) {
+              closeScope(entry, outcome.session.scope);
+              return undefined;
+            }
+            return outcome.session.scope;
+          }
         }
         return undefined;
       }
@@ -581,28 +729,62 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       );
     const cycle = (reader: Entry, op: SourceOp) =>
       Effect.die(new Error(`Query cycle: ${reader.op.label} and ${op.label} are made from each other`));
+    const readerOf = (slot: ReadingSlot | undefined): Flight | undefined =>
+      slot?.flight !== undefined && slot.entry.flight === slot.flight ? slot.flight : undefined;
+    const ownerEntryOf = (slot: ReadingSlot | undefined, reader: Flight | undefined): Entry | undefined =>
+      reader !== undefined
+        ? reader.entry
+        : slot !== undefined && slot.session !== undefined && slot.entry.pull === slot.session
+          ? slot.entry
+          : undefined;
+    const recordRead = (slot: ReadingSlot | undefined, reader: Flight | undefined, entry: Entry, epoch: number) => {
+      if (reader !== undefined) {
+        madeFrom(reader, entry, epoch);
+        return;
+      }
+      if (slot !== undefined && slot.session !== undefined && slot.entry.pull === slot.session) {
+        if (!slot.entry.reads.has(entry)) {
+          const merged = new Map(slot.entry.reads);
+          merged.set(entry, epoch);
+          slot.entry.reads = merged;
+          entry.readers.add(slot.entry);
+          if (entry.freshUntil < slot.entry.freshUntil) {
+            slot.entry.freshUntil = entry.freshUntil;
+            capReaders(slot.entry);
+          }
+        }
+      }
+    };
     const handleDone = (
       op: SourceOp, key: unknown, ctx: Context.Context<never>, again: boolean,
-      entry: Entry, reader: Flight | undefined, done: Done
+      entry: Entry, slot: ReadingSlot | undefined, reader: Flight | undefined, done: Done,
+      pulling = false, pullAgain = false
     ): Effect.Effect<unknown, unknown> => {
-      if (done._tag === 'Superseded') return readIn(op, key, ctx, false);
-      if (Exit.isSuccess(done.exit) && !done.accepted && !(again && reader === undefined)) return readIn(op, key, ctx, false);
-      if (reader !== undefined && isMadeFrom(entry, reader.entry)) return cycle(reader.entry, op);
-      madeFrom(reader, entry, done.epoch);
+      if (done._tag === 'Superseded') return pulling ? pullIn(op, key, ctx) : readIn(op, key, ctx, false);
+      if (Exit.isSuccess(done.exit) && !done.accepted && !(again && reader === undefined)) {
+        return pulling ? pullIn(op, key, ctx) : readIn(op, key, ctx, false);
+      }
+      if (pullAgain && Exit.isSuccess(done.exit) && !(done.exit.value as PullDataValue).done) {
+        return pullIn(op, key, ctx);
+      }
+      const owner = ownerEntryOf(slot, reader);
+      if (owner !== undefined && isMadeFrom(entry, owner)) return cycle(owner, op);
+      recordRead(slot, reader, entry, done.epoch);
       return done.exit;
     };
     const readIn = (op: SourceOp, key: unknown, ctx: Context.Context<never>, again: boolean): Effect.Effect<unknown, unknown> => {
       if (!open) return Effect.interrupt;
       const entry = entryAt(op, key);
-      const within = Context.get(ctx, Reading);
-      const reader = within?.entry.flight === within ? within : undefined;
+      const slot = Context.get(ctx, Reading);
+      const reader = readerOf(slot);
+      const owner = ownerEntryOf(slot, reader);
       if (again && reader !== undefined && entry.flight && waitsFor(entry.flight, reader)) return cycle(reader.entry, op);
       if (!again && Option.isSome(entry.shown)) {
         const t = now();
         if (entry.freshAt(t) || entry.writing) {
           entry.idleSince = t;
-          if (reader !== undefined && isMadeFrom(entry, reader.entry)) return cycle(reader.entry, op);
-          madeFrom(reader, entry, entry.epoch);
+          if (owner !== undefined && isMadeFrom(entry, owner)) return cycle(owner, op);
+          recordRead(slot, reader, entry, entry.epoch);
           return Effect.succeed(entry.shown.value);
         }
       }
@@ -612,42 +794,46 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       });
       if (reader !== undefined && waitsFor(flight, reader)) return cycle(reader.entry, op);
       if (flight.settled !== undefined) {
-        return Exit.isSuccess(flight.settled) ? handleDone(op, key, ctx, again, entry, reader, flight.settled.value) : flight.settled;
+        return Exit.isSuccess(flight.settled) ? handleDone(op, key, ctx, again, entry, slot, reader, flight.settled.value) : flight.settled;
       }
-      return Effect.flatMap(join(flight, reader), (done) => handleDone(op, key, ctx, again, entry, reader, done));
+      return Effect.flatMap(join(flight, reader), (done) => handleDone(op, key, ctx, again, entry, slot, reader, done));
     };
     const pullIn = (op: SourceOp, key: unknown, ctx: Context.Context<never>): Effect.Effect<unknown, unknown> => {
       if (!open) return Effect.interrupt;
       const entry = entryAt(op, key);
-      const within = Context.get(ctx, Reading);
-      const reader = within?.entry.flight === within ? within : undefined;
+      const slot = Context.get(ctx, Reading);
+      const reader = readerOf(slot);
+      const owner = ownerEntryOf(slot, reader);
       if (Option.isSome(entry.shown) && entry.flight === undefined) {
         const t = now();
         if (entry.writing || ((entry.shown.value as PullDataValue).done && entry.freshAt(t))) {
           entry.idleSince = t;
-          if (reader !== undefined && isMadeFrom(entry, reader.entry)) return cycle(reader.entry, op);
-          madeFrom(reader, entry, entry.epoch);
+          if (owner !== undefined && isMadeFrom(entry, owner)) return cycle(owner, op);
+          recordRead(slot, reader, entry, entry.epoch);
           return Effect.succeed(entry.shown.value);
         }
       }
+      let pullAgain = false;
       const flight = batch(() => {
-        if (entry.flight !== undefined) return entry.flight;
-        if (entry.pull !== undefined && Option.isSome(entry.base)) {
-          return ask(entry, { kind: 'more', session: entry.pull });
+        if (entry.flight !== undefined) {
+          pullAgain = Option.isSome(entry.base) && entry.pullChunks > 0 && entry.flight.pullExtend !== true;
+          return entry.flight;
         }
-        const target =
-          Option.isSome(entry.base) && entry.pullChunks > 0
-            ? (entry.base.value as PullDataValue).done
-              ? entry.pullChunks
-              : entry.pullChunks + 1
-            : 1;
-        return ask(entry, { kind: 'reset', target });
+        if (entry.pull !== undefined && Option.isSome(entry.base)) {
+          return ask(entry, { kind: 'more', session: entry.pull }, true);
+        }
+        const target = Option.isSome(entry.base) && entry.pullChunks > 0 ? entry.pullChunks + 1 : 1;
+        return ask(entry, { kind: 'reset', target }, true);
       });
       if (reader !== undefined && waitsFor(flight, reader)) return cycle(reader.entry, op);
       if (flight.settled !== undefined) {
-        return Exit.isSuccess(flight.settled) ? handleDone(op, key, ctx, false, entry, reader, flight.settled.value) : flight.settled;
+        return Exit.isSuccess(flight.settled)
+          ? handleDone(op, key, ctx, false, entry, slot, reader, flight.settled.value, true, pullAgain)
+          : flight.settled;
       }
-      return Effect.flatMap(join(flight, reader), (done) => handleDone(op, key, ctx, false, entry, reader, done));
+      return Effect.flatMap(join(flight, reader), (done) =>
+        handleDone(op, key, ctx, false, entry, slot, reader, done, true, pullAgain)
+      );
     };
     const refresh = (op: SourceOp, key: unknown) =>
       op.kind === 'live'
@@ -664,12 +850,18 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
 
     // ---- the engine ----------------------------------------------------------------------------
 
-    const put = (entry: Entry, value: unknown) =>
+    const put = (entry: Entry, value: unknown, derived = false) =>
       batch(() => {
+        const before = entry.freshUntil;
         supersede(entry);
         if (entry.op.kind === 'pull' && (value as PullDataValue).done) closePull(entry);
         write(entry, value, ++moment);
-        link(entry, EMPTY_MAP);
+        if (derived) {
+          entry.freshUntil = before;
+          batcher.ask(entry);
+        } else {
+          link(entry, EMPTY_MAP);
+        }
         emit({ _tag: 'Written', entry });
         sweeper.track(entry);
       });
@@ -704,6 +896,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         batch(() => {
           sweeper.untrack(entry);
           closePull(entry);
+          stashClosing(entry);
           entry.pullChunks = 0;
           index.remember({ id: entry.op.id, label: entry.op.label, key: Option.some(entry.key) }, entry.asOf, flights.size + sent.size);
           index.remove(entry);
@@ -728,7 +921,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       update: (op, key, f) => {
         if (!open) return;
         const entry = index.find(op, key);
-        if (entry !== undefined && Option.isSome(entry.base)) put(entry, f(entry.base.value));
+        if (entry !== undefined && Option.isSome(entry.base)) put(entry, f(entry.base.value), true);
       },
       subscribe: (op, key, listener) => {
         if (!open) return { result: AsyncResult.initial(), leave: () => {} };
@@ -868,6 +1061,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
             if (flight) defer(() => void settleFlight(flight, Exit.interrupt()));
           }
           index.clear();
+          closingByKey.clear();
           sweeper.clear();
           flights.clear();
           sent.clear();
@@ -894,8 +1088,8 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       refresh: (entry) => Effect.ignore(refresh(entry.op, entry.key)),
       askEntry: (entry) => batcher.ask(entry),
       onRestore: refold,
-      fork: (effect) => void fork(effect),
-      onClose: (f) => void engine.onClose(f),
+      fork: (effect) => fork(effect),
+      onClose: (f) => engine.onClose(f),
       guard,
     });
 

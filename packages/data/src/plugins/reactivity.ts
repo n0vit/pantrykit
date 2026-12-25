@@ -40,16 +40,19 @@ export const reactivityBridge = (
       hearing.clear();
     });
     let publishing = false;
+    let receiving = false;
     // Two keys invalidated together arrive one after the other; one pass takes them all.
     let pending = false;
     const pass = () => {
       pending = false;
       if (closed) return;
+      receiving = true;
       try {
         host.invalidate(
           routes.filter(([key]) => hearing.has(key)).flatMap(([, addresses]) => addresses)
         );
       } finally {
+        receiving = false;
         hearing.clear();
       }
     };
@@ -66,7 +69,7 @@ export const reactivityBridge = (
     }
     return {
       event: (event) => {
-        if (event._tag !== 'Invalidated') return;
+        if (event._tag !== 'Invalidated' || receiving) return;
         // Named by the write itself, or by something it reached: old code may show what no entry does.
         const reached = (route: Address) =>
           event.targets.some(
