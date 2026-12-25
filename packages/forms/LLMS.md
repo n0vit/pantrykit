@@ -4,9 +4,10 @@
 
 `@pantrykit/forms` is an Effect-first schema-driven form engine built around immutable `FormModel` state, memoized node-tree validation, keyed row trees, fine-grained atoms, and incremental persistence:
 
-- **`@pantrykit/forms`**: `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Segment`, `Field` (including `Field.external`), `FormPlugin`, `Subscribable`, `PickOrNew`, form error classes (`FormNotReady`, `FormAlreadySeeded`, `FormInvalid`, `FormSaving`, `FieldAbsent`), and path-indexed atom builders (`atomsOf`, `issuesOf`, `rowKeysOf`, `rowEditsOf`, `initialOf`, `submitStateOf`, `formIssuesOf`, `sourceStatusOf`, `derived`, `byValue`).
+- **`@pantrykit/forms`**: `Form`, `FormSchema`, `FormModel` (with monotonic `revision`), `FormSpec`, `FormCommand` / `FormEvent`, `FormFact`, `applyFact`, `replayFacts`, `FormPath`, `PathTopic`, `RowTarget`, `Segment`, `Field` (including `Field.external`), `FormPlugin` (with `onFact`), `Subscribable`, `PickOrNew`, form error classes (`FormNotReady`, `FormAlreadySeeded`, `FormInvalid`, `FormSaving`, `FieldAbsent`), and path-indexed atom builders (`atomsOf`, `issuesOf`, `rowKeysOf`, `rowEditsOf`, `initialOf`, `submitStateOf`, `formIssuesOf`, `sourceStatusOf`, `derived`, `byValue`).
 - **`@pantrykit/forms/persist`**: `Persist` (`diff`, `list`, `field`), `Runner`, and `makeRunner` for incremental `commitAt`-backed writes under `none`, `submit`, and `live` policies.
 - **`@pantrykit/forms/react`**: `useFieldValue`, `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`, `useFieldActions`, `useFieldRows`, `useRowActions`, `useFieldVariant`, `useSubmitState`, `useFormIssues`, `useSourceStatus`, `useTextField`, and text codecs (`NumberText`, `IntegerText`, `BigDecimalText`).
+- **`@pantrykit/forms/testing`**: `FormTest` (`make`, `gateCheck`, `gateRowCheck`, `replay`), `FormHarness`, `GatedCheck`, `GatedRowCheck`, `GateInvocation`, `NotificationTracker`, and `TrackTopic` for deterministic tests with `TestClock`, `Deferred`-gated async checks, path notification tracking, and `FormFact` replay.
 
 Use the compiled TypeScript examples linked below as canonical patterns. Decide every nested struct, union, and list of structs explicitly in `FormSchema.fromStruct`.
 
@@ -105,4 +106,7 @@ Persisting keyed lists and scalar fields independently through `commitAt`, so ac
 
 Testing pure `FormModel` transitions directly, validating `FormSchema` validators against codec decode, and observing field atoms with `AtomRegistry`.
 
-- **[Testing FormModel transitions and field atoms deterministically](./ai-docs/src/05_testing/10_testing-forms.ts)**: Test transitions purely with `FormModel` + `FormSpec` without React, and verify atom outputs with an isolated `AtomRegistry`.
+- **[Testing FormModel transitions, FormTest harnesses, gated checks, and fact replay](./ai-docs/src/05_testing/10_testing-forms.ts)**:
+  Test transitions purely with `FormModel` + `FormSpec`, drive live forms deterministically with
+  `@pantrykit/forms/testing` (`FormTest.make`, `FormTest.gateCheck`, `track`), and replay recorded
+  `FormFact` logs via `FormTest.replay`.

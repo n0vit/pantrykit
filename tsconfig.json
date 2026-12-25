@@ -27,7 +27,8 @@
       "@pantrykit/data/react": ["./packages/data/src/react.ts"],
       "@pantrykit/forms": ["./packages/forms/src/index.ts"],
       "@pantrykit/forms/persist": ["./packages/forms/src/persist/index.ts"],
-      "@pantrykit/forms/react": ["./packages/forms/src/react.ts"]
+      "@pantrykit/forms/react": ["./packages/forms/src/react.ts"],
+      "@pantrykit/forms/testing": ["./packages/forms/src/testing/index.ts"]
     }
   },
   "include": [

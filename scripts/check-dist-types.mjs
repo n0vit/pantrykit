@@ -72,6 +72,7 @@ try {
         '@pantrykit/forms': [path.join(formsDist, 'index.d.ts')],
         '@pantrykit/forms/persist': [path.join(formsDist, 'persist/index.d.ts')],
         '@pantrykit/forms/react': [path.join(formsDist, 'react.d.ts')],
+        '@pantrykit/forms/testing': [path.join(formsDist, 'testing/index.d.ts')],
         effect: [path.join(root, 'node_modules/effect/dist/index.d.ts')],
         'effect/*': [
           path.join(root, 'node_modules/effect/dist/*/index.d.ts'),
@@ -140,9 +141,21 @@ export const UseDemo = () => {
 `;
 
   const formsCheckSource = `import { Effect, Option, Schema } from 'effect';
-import { Field, Form, FormSchema, type FormApi, type FormPlugin, type Subscribable } from '@pantrykit/forms';
+import {
+  Field,
+  Form,
+  FormModel,
+  FormSchema,
+  FormSpec,
+  replayFacts,
+  type FormApi,
+  type FormFact,
+  type FormPlugin,
+  type Subscribable,
+} from '@pantrykit/forms';
 import { makeRunner, Persist, type Runner } from '@pantrykit/forms/persist';
 import { useFieldRows, useFieldValue, useFormIssues, useSubmitState } from '@pantrykit/forms/react';
+import { FormTest } from '@pantrykit/forms/testing';
 
 const TagId = Schema.String.pipe(Schema.brand('TagId'));
 const Nested = Schema.Struct({ label: Schema.String });
@@ -175,6 +188,10 @@ export const demo = Effect.scoped(
     const form = yield* Form.make(ItemForm, { plugins: [plugin] });
     const modelSub: Subscribable<unknown> = form.model;
     void modelSub.current();
+    void FormModel.revision(form.model.current());
+    const facts: ReadonlyArray<FormFact> = [];
+    void replayFacts(FormSpec.make(ItemForm), facts);
+    void FormTest.replay(ItemForm, facts);
     yield* form.seed(FormSchema.empty(ItemForm));
     const title = form.field('title');
     // @ts-expect-error Form.write must reject mismatched value types after stripInternal
@@ -240,6 +257,8 @@ const formsFiles = verifyTarball(
     'dist/persist/index.d.ts',
     'dist/react.js',
     'dist/react.d.ts',
+    'dist/testing/index.js',
+    'dist/testing/index.d.ts',
     'AGENTS.md',
     'CLAUDE.md',
     'LLMS.md',

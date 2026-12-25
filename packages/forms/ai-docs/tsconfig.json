@@ -9,7 +9,8 @@
     "paths": {
       "@pantrykit/forms": ["../src/index.ts"],
       "@pantrykit/forms/persist": ["../src/persist/index.ts"],
-      "@pantrykit/forms/react": ["../src/react.ts"]
+      "@pantrykit/forms/react": ["../src/react.ts"],
+      "@pantrykit/forms/testing": ["../src/testing/index.ts"]
     }
   }
 }

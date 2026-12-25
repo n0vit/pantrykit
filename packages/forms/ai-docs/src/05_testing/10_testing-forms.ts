@@ -1,11 +1,14 @@
 /**
- * @title Testing FormModel transitions and field atoms deterministically
+ * @title Testing FormModel transitions, FormTest harnesses, gated checks, and fact replay
  *
- * Test transitions purely with `FormModel` + `FormSpec` without React, and verify atom outputs with an isolated `AtomRegistry`.
+ * Test transitions purely with `FormModel` + `FormSpec`, drive live forms deterministically with
+ * `@pantrykit/forms/testing` (`FormTest.make`, `FormTest.gateCheck`, `track`), and replay recorded
+ * `FormFact` logs via `FormTest.replay`.
  */
 import { Effect, Option } from 'effect';
-import { AtomRegistry } from 'effect/reactivity';
-import { atomsOf, Form, FormModel, FormPath, FormSchema, FormSpec, Segment } from '@pantrykit/forms';
+import { TestClock } from 'effect/testing';
+import { FormModel, FormPath, FormSpec, Segment } from '@pantrykit/forms';
+import { FormTest } from '@pantrykit/forms/testing';
 import { RecipeForm, RecipeTitle, sampleRecipe } from '../fixtures/recipes.ts';
 
 export const pureTransitionCheck = () => {
@@ -18,18 +21,38 @@ export const pureTransitionCheck = () => {
     { touch: true }
   )(seeded);
   return {
+    revision: FormModel.revision(edited),
     isDirty: FormModel.isDirty(spec, edited),
     state: FormModel.submitState(spec, edited)._tag,
   };
 };
 
-export const atomRegistryCheck = Effect.scoped(
+export const harnessAndReplayCheck = Effect.scoped(
   Effect.gen(function* () {
-    const form = yield* Form.make(RecipeForm);
-    yield* form.seed(FormSchema.empty(RecipeForm));
-    const registry = AtomRegistry.make();
-    const titleAtoms = atomsOf(form.field('title'));
-    titleAtoms.set(Option.some(RecipeTitle.make('Soup')));
-    return registry.get(titleAtoms.value);
+    const titleGate = yield* FormTest.gateCheck<
+      typeof RecipeForm.Encoded,
+      Option.Option<typeof RecipeTitle.Type>
+    >({
+      id: 'title-unique',
+      path: FormPath.of(Segment.Key({ key: 'title' })),
+      select: (input) => input.title,
+    });
+    const t = yield* FormTest.make(RecipeForm, { checks: [titleGate.check] });
+    const title = t.field('title');
+    const tracker = t.track(title, 'value');
+
+    yield* t.seed();
+    yield* t.type(title, Option.some(RecipeTitle.make('Soup')));
+    yield* t.advance('300 millis');
+    const call = yield* titleGate.nextCall;
+    yield* call.pass;
+    yield* t.settle;
+
+    const replayed = FormTest.replay(RecipeForm, t.facts());
+    return {
+      notified: tracker.count(),
+      revision: t.revision(),
+      replayedRevision: FormModel.revision(replayed),
+    };
   })
-);
+).pipe(Effect.provide(TestClock.layer()));

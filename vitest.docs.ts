@@ -14,6 +14,7 @@ export default defineConfig({
       { find: /^@pantrykit\/data$/, replacement: `${dataSrc}index.ts` },
       { find: /^@pantrykit\/forms\/persist$/, replacement: `${formsSrc}persist/index.ts` },
       { find: /^@pantrykit\/forms\/react$/, replacement: `${formsSrc}react.ts` },
+      { find: /^@pantrykit\/forms\/testing$/, replacement: `${formsSrc}testing/index.ts` },
       { find: /^@pantrykit\/forms$/, replacement: `${formsSrc}index.ts` },
     ],
   },
