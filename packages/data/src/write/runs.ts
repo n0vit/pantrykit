@@ -5,7 +5,7 @@
  * @since 0.1.0
  */
 import { Cause, Effect, Exit, type Option, PubSub, Stream } from 'effect';
-import { Observable, notify, type Subscribable } from '../observable.ts';
+import { Observable, notify, type Subscribable } from '@pantrykit/core';
 import { failure, interrupted, isSettled, type RunResult, type RunState, success } from './runResult.ts';
 
 export { isSettled, type RunResult, type RunState };

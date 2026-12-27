@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../tsconfig.json",
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": [],
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [],
+    "paths": {
+      "@pantrykit/core": ["../../core/src/index.ts"],
+      "@pantrykit/form": ["../src/index.ts"],
+      "@pantrykit/form/persist": ["../src/persist/index.ts"],
+      "@pantrykit/form/react": ["../src/react.ts"],
+      "@pantrykit/form/testing": ["../src/testing/index.ts"]
+    }
+  }
+}

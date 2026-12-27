@@ -6,6 +6,7 @@ import type { CacheIndex } from './store.ts';
 export interface CompiledHooks {
   readonly all: ReadonlyArray<Hooks<any>>;
   readonly query: ReadonlyArray<Hooks<any>>;
+  readonly runStart: ReadonlyArray<Hooks<any>>;
   readonly mutation: ReadonlyArray<Hooks<any>>;
   readonly created: ReadonlyArray<Hooks<any>>;
   readonly watched: ReadonlyArray<Hooks<any>>;
@@ -18,6 +19,7 @@ const compileHooks = (
 ): CompiledHooks => ({
   all,
   query: all.filter((h) => h.query !== undefined),
+  runStart: all.filter((h) => h.runStart !== undefined),
   mutation: all.filter((h) => h.mutation !== undefined),
   created: all.filter((h) => h.created !== undefined),
   watched: all.filter((h) => h.watched !== undefined),

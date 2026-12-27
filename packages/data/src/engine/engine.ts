@@ -18,7 +18,7 @@ import {
   activeClosing, capReaders, type Done, EMPTY_ARRAY, EMPTY_MAP, Entry, type Flight, isMadeFrom,
   type Listener, madeFrom, mergeReads, type PullSession, type ReadingSlot, type Result, settleFlight, SUPERSEDED, waitsFor, type Write,
 } from './entry.ts';
-import { KeyMap } from './keymap.ts';
+import { KeyMap } from '@pantrykit/core';
 import {
   type Address, type AnyOp, type Edit, type EngineEvent, type Hooks, makeSpanCache, type Plugin,
   type SeedWrite, type SourceOp,
@@ -69,6 +69,7 @@ export interface Engine {
     outcome: { readonly landed: boolean; readonly seeds: ReadonlyArray<SeedWrite>; readonly targets: ReadonlyArray<Address> }
   ) => ReadonlyArray<Entry>;
   readonly hooksOf: (op: AnyOp) => ReadonlyArray<Hooks<any>>;
+  readonly runStartHooksOf: (op: AnyOp) => ReadonlyArray<Hooks<any>>;
   readonly mutationHooksOf: (op: AnyOp) => ReadonlyArray<Hooks<any>>;
   readonly isOpen: () => boolean;
   readonly entries: () => ReadonlyArray<Entry>;
@@ -1031,6 +1032,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
           }
         }),
       hooksOf: (op) => plugins.hooks(op).all,
+      runStartHooksOf: (op) => plugins.hooks(op).runStart,
       mutationHooksOf: (op) => plugins.hooks(op).mutation,
       isOpen: () => open,
       onClose: (f) => {

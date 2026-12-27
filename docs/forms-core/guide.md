@@ -1,4 +1,4 @@
-# `@pantrykit/forms` Guide
+# `@pantrykit/form` Guide
 
 ## 1. Define a form schema from your domain schema
 
@@ -6,7 +6,7 @@
 
 ```ts
 import { Option, Schema } from 'effect';
-import { FormSchema } from '@pantrykit/forms';
+import { FormSchema } from '@pantrykit/form';
 
 const Ingredient = Schema.Struct({
   id: Schema.String,
@@ -33,7 +33,7 @@ export const RecipeForm = Recipe.pipe(
 
 ```ts
 import { Effect, Option } from 'effect';
-import { Form, FormSchema } from '@pantrykit/forms';
+import { Form, FormSchema } from '@pantrykit/form';
 
 export const program = Effect.scoped(
   Effect.gen(function* () {
@@ -54,7 +54,7 @@ export const program = Effect.scoped(
 );
 ```
 
-## 3. Bind to React (`@pantrykit/forms/react`)
+## 3. Bind to React (`@pantrykit/form/react`)
 
 Controls take `FieldApi` handles and subscribe to fine-grained path-indexed atoms automatically:
 
@@ -64,12 +64,12 @@ Controls take `FieldApi` handles and subscribe to fine-grained path-indexed atom
 - `useSubmitState(form)`, `useFormIssues(form)`, `useSourceStatus(form)`
 - `useTextField(field, NumberText | IntegerText | BigDecimalText)`
 
-## 4. Persist incrementally (`@pantrykit/forms/persist`)
+## 4. Persist incrementally (`@pantrykit/form/persist`)
 
 `Persist.list` and `Persist.field` write changes under `'none'`, `'submit'`, or `'live'` policies and acknowledge accepted items with `commitAt`. Pass a custom `runner?: Runner` to plug into your app's execution manager; the default `makeRunner()` serializes writes per key and evicts idle locks automatically.
 
 ## 5. Adapt external fields (`Field.external`)
 
-Keep legacy form adapters outside `@pantrykit/forms` by passing a `FieldAtoms` implementation to `Field.external(atoms, { at })`.
+Keep legacy form adapters outside `@pantrykit/form` by passing a `FieldAtoms` implementation to `Field.external(atoms, { at })`.
 
 See [design.md](design.md) for engine internals and benchmark numbers.

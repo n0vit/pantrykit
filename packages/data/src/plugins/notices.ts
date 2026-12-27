@@ -5,7 +5,7 @@
  * @since 0.1.0
  */
 import { Duration, Effect, Option, type Scope, Stream } from 'effect';
-import { Observable, type Subscribable } from '../observable.ts';
+import { Observable, type Subscribable } from '@pantrykit/core';
 import { isSettled, type Run, type Runs, type RunState } from '../write/runs.ts';
 
 /**
@@ -63,7 +63,10 @@ export const notices = <Meta, S>(
     const publish = () => {
       const onScreen = runs.onScreen.current();
       const next = Array.from(known.values()).filter(
-        ({ run, state, quiet }) => !onScreen.has(run.id) && !(quiet && !isSettled(state))
+        ({ run, state, quiet }) =>
+          !onScreen.has(run.id) &&
+          !(quiet && !isSettled(state)) &&
+          run.state.current()._tag !== 'Interrupted'
       );
       const now = list.current();
       if (next.length !== now.length || next.some((notice, i) => notice !== now[i])) list.set(next);

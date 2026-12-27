@@ -1,0 +1,253 @@
+/**
+ * Scoped view definitions separating immutable identity `props` from local or URL-backed `state`.
+ *
+ * @stability experimental
+ * @since 0.1.0
+ */
+import { Array as Arr, Effect, Equal, Option, type Schema, Scope, Struct } from 'effect';
+import { Atom, AtomRegistry } from 'effect/reactivity';
+import { CurrentPlace, type PlaceScope } from './place.ts';
+
+/**
+ * Context passed to a view's `setup` function inside the opening's child `Scope`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface ViewSetupContext<Props, State> {
+  readonly props: Props;
+  readonly state: Atom.Writable<State>;
+  readonly scope: PlaceScope;
+  readonly registry: AtomRegistry.AtomRegistry;
+}
+
+/**
+ * Configuration passed to `defineView`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.1.0
+ */
+export interface ViewOptions<
+  Params extends object,
+  K extends keyof Params,
+  Value,
+  R,
+> {
+  readonly params: Schema.Schema<Params>;
+  /** Param keys identifying an instance. Remaining keys form the mutable `state`. */
+  readonly props: ReadonlyArray<K>;
+  /** Optional custom identity encoder for `props` (defaults to a deterministic serializer supporting `undefined`, `null`, and `bigint`). */
+  readonly key?: ((props: Pick<Params, K>) => string) | undefined;
+  /** Scoped initialization executed once per opening; released when the place closes. */
+  readonly setup: (
+    ctx: ViewSetupContext<Pick<Params, K>, Omit<Params, K>>
+  ) => Effect.Effect<Value, never, R>;
+}
+
+/**
+ * Materialized instance of a view stored inside a `PlaceScope`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface ViewInstance<Props, State, Value> {
+  readonly scope: PlaceScope;
+  readonly props: Props;
+  readonly state: Atom.Writable<State>;
+  readonly value: Value;
+}
+
+/**
+ * Reusable view definition serving both URL-backed routes and local window/drawer hosts.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface ViewDef<Params, Props, State, Value, R> {
+  /** Unique symbol key inside `PlaceScope.store` (safe across HMR reloads). */
+  readonly id: symbol;
+  readonly name: string;
+  readonly params: Schema.Schema<Params>;
+  /** Equal for params that differ only in `state`; different keys identify separate instances. */
+  readonly key: (params: Params) => string;
+  /** Opens (or retrieves) the view instance inside `scope`. */
+  readonly open: (
+    scope: PlaceScope,
+    params: Params,
+    url?: Option.Option<Atom.Writable<Params>>
+  ) => Effect.Effect<ViewInstance<Props, State, Value>, never, R | AtomRegistry.AtomRegistry>;
+}
+
+const makeUrlState = <Params, State>(
+  scope: PlaceScope,
+  url: Atom.Writable<Params>,
+  initial: State,
+  stateOf: (params: Params) => State,
+  join: (whole: Params, state: State) => Params,
+  isOwn: (params: Params) => boolean
+): Effect.Effect<Atom.Writable<State>, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    let open = true;
+    let last = initial;
+    const stopClose = scope.onClose(() => {
+      open = false;
+    });
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        open = false;
+        stopClose();
+      })
+    );
+    return Atom.writable(
+      (get) => {
+        const whole = get(url);
+        if (open && isOwn(whole)) last = stateOf(whole);
+        return last;
+      },
+      (ctx, next: State) => {
+        const whole = ctx.get(url);
+        if (!open || !isOwn(whole)) return;
+        const joined = join(whole, next);
+        if (!Equal.equals(whole, joined)) ctx.set(url, joined);
+      }
+    );
+  });
+
+const encodeKeyValue = (value: unknown): string => {
+  if (value === undefined) return 'u';
+  if (value === null) return 'n';
+  switch (typeof value) {
+    case 'boolean':
+      return value ? 'b:1' : 'b:0';
+    case 'number':
+      if (Number.isNaN(value)) return 'd:NaN';
+      if (Object.is(value, -0)) return 'd:-0';
+      return `d:${String(value)}`;
+    case 'bigint':
+      return `i:${value.toString()}`;
+    case 'string':
+      return `s:${JSON.stringify(value)}`;
+    case 'symbol':
+      return `y:${String(value.description ?? '')}`;
+    case 'function':
+      throw new Error('View key props cannot contain functions');
+    default: {
+      if (value instanceof Date) {
+        return `t:${Number.isNaN(value.getTime()) ? 'NaN' : value.toISOString()}`;
+      }
+      if (Array.isArray(value)) return `[${value.map(encodeKeyValue).join(',')}]`;
+      const record = value as Record<string, unknown>;
+      const entries = Object.keys(record)
+        .sort()
+        .map((k) => `${JSON.stringify(k)}:${encodeKeyValue(record[k])}`);
+      return `{${entries.join(',')}}`;
+    }
+  }
+};
+
+/**
+ * Defines a scoped view splitting `params` into immutable `props` and mutable `state`.
+ * Passing `url` to `view.open` stores `state` in the URL atom with stale-write protection;
+ * omitting `url` stores `state` locally inside the place opening.
+ *
+ * @stability experimental
+ * @category constructors
+ * @since 0.1.0
+ */
+export const defineView = <
+  Params extends object,
+  K extends keyof Params,
+  Value,
+  R = never,
+>(
+  name: string,
+  options: ViewOptions<Params, K, Value, R>
+): ViewDef<Params, Pick<Params, K>, Omit<Params, K>, Value, Exclude<R, Scope.Scope | CurrentPlace>> => {
+  type Props = Pick<Params, K>;
+  type State = Omit<Params, K>;
+  type CleanR = Exclude<R, Scope.Scope | CurrentPlace>;
+  const id = Symbol(name);
+  const split = (params: Params) => ({
+    props: Struct.pick(params, options.props) as Props,
+    state: Struct.omit(params, options.props) as State,
+  });
+  const keyOfProps = (props: Props): string =>
+    options.key !== undefined
+      ? options.key(props)
+      : encodeKeyValue(Arr.map(options.props, (prop) => props[prop]));
+  const key = (params: Params): string => keyOfProps(split(params).props);
+
+  const ensureSameKey = (instance: ViewInstance<Props, State, Value>, expectedKey: string) => {
+    const actualKey = keyOfProps(instance.props);
+    if (actualKey !== expectedKey) {
+      return Effect.die(
+        new Error(
+          `${name}: view is already open in this place for key ${actualKey} (requested ${expectedKey})`
+        )
+      );
+    }
+    return Effect.succeed(instance);
+  };
+
+  const def: ViewDef<Params, Props, State, Value, CleanR> = {
+    id,
+    name,
+    params: options.params,
+    key,
+    open: (scope, params, url = Option.none()) =>
+      Effect.gen(function* () {
+        const expectedKey = key(params);
+        const existing = scope.store.peek<ViewInstance<Props, State, Value>>(id);
+        if (Option.isSome(existing)) {
+          return yield* ensureSameKey(existing.value, expectedKey);
+        }
+        const registry = yield* AtomRegistry.AtomRegistry;
+        const services = yield* Effect.context<CleanR>();
+        const instance = yield* scope.store.get(
+          id,
+          Effect.gen(function* () {
+            const opened = split(params);
+            const join = (whole: Params, next: State): Params =>
+              ({ ...next, ...Struct.pick(whole, options.props) }) as Params;
+            const state = yield* Option.match(url, {
+              onNone: () => Effect.succeed(Atom.make<State>(opened.state)),
+              onSome: (urlAtom) =>
+                makeUrlState(
+                  scope,
+                  urlAtom,
+                  opened.state,
+                  (whole) => split(whole).state,
+                  join,
+                  (whole) => key(whole) === expectedKey
+                ),
+            });
+            yield* Effect.acquireRelease(
+              Effect.sync(() => registry.mount(state)),
+              (unmount) => Effect.sync(unmount)
+            );
+            const innerScope = yield* Effect.scope;
+            const value = yield* (options
+              .setup({ props: opened.props, state, scope, registry })
+              .pipe(
+                Effect.provideService(Scope.Scope, innerScope),
+                Effect.provideService(CurrentPlace, scope),
+                Effect.provideContext(services)
+              ) as Effect.Effect<Value, never, Scope.Scope>);
+            return {
+              scope,
+              props: opened.props,
+              state,
+              value,
+            };
+          })
+        );
+        return yield* ensureSameKey(instance, expectedKey);
+      }),
+  };
+
+  return Equal.byReferenceUnsafe(def);
+};

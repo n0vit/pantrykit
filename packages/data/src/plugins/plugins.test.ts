@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Cause, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Schema, SchemaGetter, Stream } from 'effect';
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Schema, SchemaGetter, Stream } from 'effect';
 import { Reactivity } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { gates, policy, screen, ticks, valueOf } from '../../test/api.ts';
@@ -598,5 +598,216 @@ describe('browser environment checks', () => {
         if (restore !== undefined) Object.defineProperty(document, 'visibilityState', restore);
       }
     });
+  });
+});
+
+describe('runStart plugin hook', () => {
+  it.effect('enriches run.meta from caller Context and preserves it on retry', () => {
+    class CallerTag extends Context.Service<CallerTag, string>()('CallerTag') {}
+    const plugin: Api.Plugin = {
+      name: 'tag-meta',
+      setup: () => ({
+        runStart: ({ context }) => {
+          const tag = Context.getOption(context, CallerTag);
+          return tag._tag === 'Some' ? { caller: tag.value } : undefined;
+        },
+      }),
+    };
+    class D extends Api.service<D>()('D', { ...policy, plugins: [plugin] }) {}
+    let attempt = 0;
+    const op = D.mutation('op', {
+      run: () => (++attempt === 1 ? Effect.fail('boom') : Effect.succeed('ok')),
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const run = yield* op.start(undefined).pipe(Effect.provideService(CallerTag, 'win-1'));
+      expect(run.meta).toEqual({ caller: 'win-1' });
+      const firstExit = yield* Effect.exit(run.join);
+      expect(Exit.isFailure(firstExit)).toBe(true);
+      const retried = yield* run.retry;
+      expect(retried.meta).toEqual({ caller: 'win-1' });
+      expect(yield* retried.join).toBe('ok');
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('supports synchronous cancellation before optimistic edits, run, and tracking', () => {
+    let tracked = 0;
+    let ran = 0;
+    let optimisticRan = 0;
+    let cleaned = 0;
+    const plugin: Api.Plugin = {
+      name: 'cancel-now',
+      setup: () => ({
+        runStart: ({ cancel, onFinish }) => {
+          onFinish(() => {
+            cleaned++;
+          });
+          Effect.runSync(cancel);
+        },
+      }),
+    };
+    class D extends Api.service<D>()('D', { ...policy, plugins: [plugin] }) {}
+    const q = D.query('q', { fetch: () => Effect.succeed('v') });
+    const op = D.mutation('op', {
+      run: () => Effect.sync(() => ++ran),
+      optimistic: () => {
+        optimisticRan++;
+        return [q.edit(undefined, (v) => v)];
+      },
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const runs = yield* D.runs;
+      const stop = runs.active.subscribe((list) => {
+        if (list.length > 0) tracked++;
+      });
+      const run = yield* op.start(undefined);
+      stop();
+      expect(run.state.current()._tag).toBe('Interrupted');
+      expect(tracked).toBe(0);
+      expect(ran).toBe(0);
+      expect(optimisticRan).toBe(0);
+      expect(cleaned).toBe(1);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('cancels a queued mutation in a serial lane and runs onFinish on settle', () => {
+    const cancels: Array<Effect.Effect<void>> = [];
+    let cleanups = 0;
+    const plugin: Api.Plugin = {
+      name: 'capture-cancel',
+      setup: () => ({
+        runStart: ({ cancel, onFinish }) => {
+          cancels.push(cancel);
+          onFinish(() => {
+            cleanups++;
+          });
+        },
+      }),
+    };
+    class D extends Api.service<D>()('D', { ...policy, plugins: [plugin] }) {}
+    const gate = Deferred.makeUnsafe<void>();
+    const ran: Array<number> = [];
+    const op = D.mutation('op', {
+      run: (n: number) =>
+        n === 1
+          ? Deferred.await(gate).pipe(Effect.andThen(Effect.sync(() => ran.push(n))))
+          : Effect.sync(() => ran.push(n)),
+      serial: () => 'same',
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const first = yield* op.start(1);
+      const second = yield* op.start(2);
+      yield* ticks;
+      expect(second.state.current()._tag).toBe('Queued');
+      yield* cancels[1]!;
+      yield* ticks;
+      expect(second.state.current()._tag).toBe('Interrupted');
+      Deferred.doneUnsafe(gate, Exit.void);
+      yield* first.join;
+      yield* ticks;
+      expect(ran).toEqual([1]);
+      expect(cleanups).toBe(2);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('aborts optimistic and execution when cancelled synchronously inside track', () => {
+    let cancelFn: Effect.Effect<void> | undefined;
+    let ran = 0;
+    let optimisticRan = 0;
+    const plugin: Api.Plugin = {
+      name: 'capture',
+      setup: () => ({
+        runStart: ({ cancel }) => {
+          cancelFn = cancel;
+        },
+      }),
+    };
+    class D extends Api.service<D>()('D', { ...policy, plugins: [plugin] }) {}
+    const q = D.query('q', { fetch: () => Effect.succeed('v') });
+    const op = D.mutation('op', {
+      run: () => Effect.sync(() => ++ran),
+      optimistic: () => {
+        optimisticRan++;
+        return [q.edit(undefined, (v) => v)];
+      },
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const runs = yield* D.runs;
+      const stop = runs.active.subscribe((list) => {
+        if (list.length > 0 && cancelFn !== undefined) Effect.runSync(cancelFn);
+      });
+      const run = yield* op.start(undefined);
+      stop();
+      expect(run.state.current()._tag).toBe('Interrupted');
+      expect(ran).toBe(0);
+      expect(optimisticRan).toBe(0);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('scopes runStart cancel and onFinish per deduped caller and invokes late onFinish immediately', () => {
+    const cancels: Array<Effect.Effect<void>> = [];
+    const registered: Array<(fn: () => void) => void> = [];
+    let cleanups = 0;
+    let cancelJoinerNow = false;
+    const plugin: Api.Plugin = {
+      name: 'dedupe-hooks',
+      setup: () => ({
+        runStart: ({ cancel, onFinish }) => {
+          if (cancelJoinerNow) {
+            onFinish(() => {
+              cleanups++;
+            });
+            Effect.runSync(cancel);
+            return;
+          }
+          cancels.push(cancel);
+          registered.push(onFinish);
+          onFinish(() => {
+            cleanups++;
+          });
+        },
+      }),
+    };
+    class D extends Api.service<D>()('D', { ...policy, plugins: [plugin] }) {}
+    const gate = Deferred.makeUnsafe<string>();
+    const op = D.mutation('op', {
+      run: () => Deferred.await(gate),
+      dedupe: () => 'same',
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const first = yield* op.start(undefined);
+      const second = yield* op.start(undefined);
+      expect(second).toBe(first);
+      expect(cancels).toHaveLength(2);
+
+      // A joiner that synchronously cancels gets an interrupted run without affecting the live run.
+      cancelJoinerNow = true;
+      const rejected = yield* op.start(undefined);
+      cancelJoinerNow = false;
+      expect(rejected).not.toBe(first);
+      expect(rejected.state.current()._tag).toBe('Interrupted');
+      expect(first.state.current()._tag).toBe('Running');
+      expect(cleanups).toBe(1);
+
+      // Cancelling only the first caller's hold keeps the shared run alive; cancelling both stops it.
+      yield* cancels[0]!;
+      yield* ticks;
+      expect(first.state.current()._tag).toBe('Running');
+      yield* cancels[1]!;
+      yield* ticks;
+      expect(first.state.current()._tag).toBe('Interrupted');
+      expect(cleanups).toBe(3);
+
+      // Registering onFinish after settle executes immediately.
+      let lateRan = false;
+      registered[0]!(() => {
+        lateRan = true;
+      });
+      expect(lateRan).toBe(true);
+    }).pipe(Effect.provide(D.layer));
   });
 });

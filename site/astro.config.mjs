@@ -3,6 +3,7 @@ import react from '@astrojs/react';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 
+const corePkg = fileURLToPath(new URL('../packages/core/src/', import.meta.url));
 const core = fileURLToPath(new URL('../packages/data/src/', import.meta.url));
 
 export default defineConfig({
@@ -34,6 +35,7 @@ export default defineConfig({
     // The docs import the library from source, so examples always match the code in this repo.
     resolve: {
       alias: [
+        { find: /^@pantrykit\/core$/, replacement: `${corePkg}index.ts` },
         { find: /^@pantrykit\/data\/plugins$/, replacement: `${core}plugins/index.ts` },
         { find: /^@pantrykit\/data\/react$/, replacement: `${core}react.ts` },
         { find: /^@pantrykit\/data$/, replacement: `${core}index.ts` },

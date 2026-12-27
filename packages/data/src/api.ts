@@ -17,7 +17,7 @@ export type {
   WriteOp,
 } from './engine/model.ts';
 export type { FollowOptions } from './follow.ts';
-export type { Subscribable } from './observable.ts';
+export type { Subscribable } from '@pantrykit/core';
 export * from './service.ts';
 export {
   isSettled,

@@ -7,6 +7,7 @@
     "noEmit": true,
     "types": [],
     "paths": {
+      "@pantrykit/core": ["../../core/src/index.ts"],
       "@pantrykit/data": ["../src/index.ts"],
       "@pantrykit/data/plugins": ["../src/plugins/index.ts"],
       "@pantrykit/data/react": ["../src/react.ts"]
