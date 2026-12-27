@@ -10,7 +10,26 @@
       "@pantrykit/core": ["../packages/core/src/index.ts"],
       "@pantrykit/data": ["../packages/data/src/index.ts"],
       "@pantrykit/data/plugins": ["../packages/data/src/plugins/index.ts"],
-      "@pantrykit/data/react": ["../packages/data/src/react.ts"]
+      "@pantrykit/data/react": ["../packages/data/src/react.ts"],
+      "@pantrykit/form": ["../packages/form/src/index.ts"],
+      "@pantrykit/form/persist": ["../packages/form/src/persist/index.ts"],
+      "@pantrykit/form/react": ["../packages/form/src/react.ts"],
+      "@pantrykit/form/testing": ["../packages/form/src/testing/index.ts"],
+      "@pantrykit/place": ["../packages/place/src/index.ts"],
+      "@pantrykit/place/data": ["../packages/place/src/data/index.ts"],
+      "@pantrykit/place/react": ["../packages/place/src/react.tsx"],
+      "pantrykit": ["../packages/pantrykit/src/index.ts"],
+      "pantrykit/core": ["../packages/pantrykit/src/core/index.ts"],
+      "pantrykit/data": ["../packages/pantrykit/src/data/index.ts"],
+      "pantrykit/data/plugins": ["../packages/pantrykit/src/data/plugins.ts"],
+      "pantrykit/data/react": ["../packages/pantrykit/src/data/react.ts"],
+      "pantrykit/form": ["../packages/pantrykit/src/form/index.ts"],
+      "pantrykit/form/persist": ["../packages/pantrykit/src/form/persist.ts"],
+      "pantrykit/form/react": ["../packages/pantrykit/src/form/react.ts"],
+      "pantrykit/form/testing": ["../packages/pantrykit/src/form/testing.ts"],
+      "pantrykit/place": ["../packages/pantrykit/src/place/index.ts"],
+      "pantrykit/place/data": ["../packages/pantrykit/src/place/data.ts"],
+      "pantrykit/place/react": ["../packages/pantrykit/src/place/react.ts"]
     }
   }
 }

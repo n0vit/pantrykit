@@ -1,0 +1,76 @@
+---
+title: Groups, Guards & Views
+description: Define multi-slot windows and exclusive pages, guard close transitions on PlaceScope, and split view identity props from mutable state.
+---
+
+## Canonical example
+
+{/* sync:start packages/place/ai-docs/src/01_basics/01_groups-and-views.ts */}
+```ts title="01_groups-and-views.ts"
+import { Effect, Schema } from 'effect';
+import { Atom } from 'effect/reactivity';
+import { defineGroup, defineView, Place, whenActive } from '@pantrykit/place';
+
+export const Windows = defineGroup('window');
+export const Pages = defineGroup('page', { exclusive: true });
+
+export const DocView = defineView('DocView', {
+  params: Schema.Struct({
+    id: Schema.String,
+    tab: Schema.Literals(['details', 'history']),
+  }),
+  props: ['id'],
+  setup: ({ props }) =>
+    Effect.succeed({
+      heading: `Document ${props.id}`,
+    }),
+});
+
+export const gatedSource = (active: Atom.Atom<boolean>, source: Atom.Atom<number>) =>
+  whenActive(active, source, 0);
+
+export const lifecycleDemo = Effect.gen(function* () {
+  const scope = yield* Windows.open('doc-1', '1');
+  let dirty = true;
+  scope.beforeClose(() => !dirty);
+  yield* Windows.hide('doc-1');
+  const blocked = yield* Windows.requestClose('doc-1');
+  dirty = false;
+  const closed = yield* Windows.requestClose('doc-1');
+  return { blocked, closed };
+}).pipe(Effect.provide(Place.layer));
+```
+{/* sync:end */}
+
+## Groups (`Place.group` / `defineGroup`)
+
+A group defines slot cardinality:
+
+- `defineGroup('window')`: multi-slot group where many openings (`doc-1`, `doc-2`, …) can coexist.
+- `defineGroup('page', { exclusive: true })`: single active slot — opening a different slot replaces the current one.
+
+## `PlaceScope` handle
+
+Every opening receives a `PlaceScope` containing:
+
+| Member | Purpose |
+| --- | --- |
+| `origin` | `Origin` value identifying `{ group, slot, key }`. |
+| `serial` | Strictly increasing id unique to this opening. |
+| `owner` | `Scope.Scope` closed when the opening closes (**not** when hidden). |
+| `store` | `PlaceStore` (`peek`, `get`, `getSync`) holding values scoped to this opening. |
+| `visible` | `Subscribable<boolean>` tracking visibility. |
+| `isClosed()` / `onClose(fn)` | Checks or listens synchronously for opening disposal. |
+| `beforeClose(guard)` | Registers a `CloseGuard` (`() => boolean \| Effect<boolean>`). Returning `false` vetoes `requestClose` and exclusive `requestOpen`. |
+
+## Scoped views (`defineView`)
+
+`defineView(name, { params, props, key?, setup })` separates immutable identity `props` from mutable `state` (backed by an `Atom.Writable<State>` — either local or synced with a URL atom):
+
+- Update mutable `state` (such as switching `tab` from `'details'` to `'history'`) through `AtomRegistry` (`registry.set(view.state, next)`) or a React atom setter; the `PlaceScope` and `serial` stay unchanged.
+- To switch identity `props` (such as opening a different `id`), open a new slot or replace the existing opening keyed by `DocView.key(params)` (`Windows.open(slot, DocView.key(params))`) before calling `DocView.open(scope, params)`. Reusing the same `PlaceScope` with a different identity defects loudly.
+- Use `guardClose(guard)` inside `setup` so close guards live for the entire opening lifetime, even when minimized.
+
+## Gating reactive atoms (`whenActive`)
+
+`whenActive(active, source, fallback)` gates an `Atom` by a boolean activity atom so hidden views stop recomputing expensive derived atoms until revealed again.

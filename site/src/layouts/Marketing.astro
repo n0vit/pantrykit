@@ -9,10 +9,15 @@ import FontPreload from '../components/FontPreload.astro';
 interface Props {
   title: string;
   description: string;
-  section?: 'kit' | 'data' | 'brand';
+  section?: 'kit' | 'data' | 'form' | 'place' | 'brand';
 }
 const { title, description, section = 'kit' } = Astro.props;
-const image = section === 'data' ? '/brand/pantry-data-tile-512.png' : '/brand/pantrykit-tile-512.png';
+const image =
+  section === 'data'
+    ? '/brand/pantry-data-tile-512.png'
+    : section === 'form'
+      ? '/brand/pantry-forms-tile-512.png'
+      : '/brand/pantrykit-tile-512.png';
 ---
 <!doctype html>
 <html lang="en">
@@ -29,10 +34,12 @@ const image = section === 'data' ? '/brand/pantry-data-tile-512.png' : '/brand/p
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script is:inline>
-      // Follow the theme a reader picked in the docs.
+      // Follow the theme a reader picked in the header or docs.
       try {
         const theme = localStorage.getItem('starlight-theme');
-        if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+        if (theme === 'light' || theme === 'dark') {
+          document.documentElement.dataset.theme = theme;
+        }
       } catch {}
     </script>
   </head>

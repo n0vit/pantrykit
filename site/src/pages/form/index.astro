@@ -1,0 +1,124 @@
+---
+import CodeTabs, { type CodeTab } from '../../components/CodeTabs.astro';
+import Install from '../../components/Install.astro';
+import Snippet from '../../components/Snippet.astro';
+import FormStage from '../../components/stage/FormStage.tsx';
+import Marketing from '../../layouts/Marketing.astro';
+import {
+  formHero,
+  formPersistTab,
+  formReactTab,
+  formRowsTab,
+  formSchemaTab,
+} from '../../samples/form.ts';
+
+const features = [
+  {
+    kicker: 'Schema DSL',
+    title: 'Derived directly from Effect Schema',
+    text: 'FormSchema.fromStruct turns your domain struct into an Option-wrapped editable codec. Nested structs, unions, and lists require explicit decisions.',
+  },
+  {
+    kicker: 'Reactivity',
+    title: 'Fine-grained path-indexed updates',
+    text: 'Hooks subscribe to a single leaf, row key, or issue list so editing a title never re-renders the rest of the form. Built-in numeric text codecs included.',
+  },
+  {
+    kicker: 'Lifecycle',
+    title: 'Sync, async checks & keyed trees',
+    text: 'Merge incoming server snapshots with keepLocalEdit, run debounced async and per-row checks, and address rows stably regardless of array order.',
+  },
+  {
+    kicker: 'Persistence & Tests',
+    title: 'Incremental writes & fact replay',
+    text: 'Persist.list and Persist.field commit accepted edits via commitAt. Replay recorded FormFact logs deterministically with @pantrykit/form/testing.',
+  },
+] as const;
+
+const tabs: ReadonlyArray<CodeTab> = [
+  { id: 'schema', label: 'Schema DSL', file: 'recipe-form.ts', code: formSchemaTab },
+  { id: 'rows', label: 'Rows & Variants', file: 'edit-rows.ts', code: formRowsTab },
+  { id: 'react', label: 'React Hooks', file: 'ServingsInput.tsx', lang: 'tsx', code: formReactTab },
+  { id: 'persist', label: 'Incremental Persist', file: 'persist.ts', code: formPersistTab },
+];
+---
+<Marketing
+  section="form"
+  title="Pantry Form — schema-driven forms and incremental persistence"
+  description="Effect-first form engine with memoized validation, keyed row trees, tagged unions, React slice hooks, and commitAt persistence."
+>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">
+          <img src="/brand/pantry-forms-mark.svg" alt="" width="24" height="24" />
+          @pantrykit/form
+        </span>
+        <h1>Forms that follow <em>your schema</em>.</h1>
+        <p class="lede">
+          Describe your domain once with Effect Schema. Pantry Form handles editable Option drafts,
+          memoized node validation, keyed rows, tagged unions, server merges, and per-row persistence.
+        </p>
+        <div class="actions">
+          <a class="button" href="/docs/form/">Read Form docs</a>
+          <Install pkg="@pantrykit/form effect" />
+        </div>
+      </div>
+      <Snippet code={formHero} label="recipe.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Interactive flow</span>
+        <h2>Edit one field. Leave the rest untouched.</h2>
+        <p>Leaf validation, keyed rows &amp; variants, server sync merges, and incremental commits.</p>
+      </div>
+      <FormStage client:visible />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Highlights</span>
+        <h2>Everything a complex form manages</h2>
+      </div>
+      <div class="feature-grid">
+        {features.map((f) => (
+          <article class="card peach feature-card">
+            <span class="kicker">{f.kicker}</span>
+            <h3>{f.title}</h3>
+            <p>{f.text}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Code glimpses</span>
+        <h2>From domain struct to fine-grained React inputs.</h2>
+      </div>
+      <CodeTabs id="form-tabs" tabs={tabs} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="cta-banner peach">
+        <div>
+          <h2>Explore every hook, codec, and test harness.</h2>
+          <p>Complete FormSchema DSL reference, lifecycle options, Persist policies, and FormTest replay guides.</p>
+        </div>
+        <div class="cta-links">
+          <a class="button" href="/docs/form/">Form docs →</a>
+          <a class="button ghost" href="/docs/form/examples/">Compiled examples</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</Marketing>

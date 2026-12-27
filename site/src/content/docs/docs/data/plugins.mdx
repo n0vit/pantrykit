@@ -1,0 +1,111 @@
+---
+title: Plugins
+description: Eight built-in plugins in @pantrykit/data/plugins, run metadata, environment guards, and authoring custom Api.Plugin extensions.
+---
+
+Plugins extend services and individual operations from the outside. Put service-wide plugins in `plugins` on `Api.service`, or per-operation plugins in `use` on a query or mutation. None execute inside `Data.layerTest`.
+
+## Canonical example
+
+{/* sync:start packages/data/ai-docs/src/04_plugins/10_builtin-and-custom-plugins.ts */}
+```ts title="10_builtin-and-custom-plugins.ts"
+import { Effect, Layer, Schema } from 'effect';
+import { Api } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
+
+const TodoSchema = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+});
+
+// Custom cache plugin: counts completed writes or records timings around any `mutation`.
+const auditWrites: Api.Plugin = {
+  name: 'auditWrites',
+  setup: (host) => ({
+    mutation: ({ op, run }, inner) =>
+      Effect.tap(inner, () =>
+        Effect.sync(() => {
+          host.fork(Effect.logInfo(`Completed ${op.label} (#${run.id})`));
+        })
+      ),
+    event: (event) => {
+      if (event._tag === 'Invalidated') {
+        void event.entries.length;
+      }
+    },
+  }),
+};
+
+export type AppMeta = { readonly important: boolean };
+
+// Service-level plugins (`focusRefetch`, `log`, `auditWrites`) observe every operation on `Data`.
+// Browser-only APIs (`PersistStore.layerLocalStorage`, `guardUnload`, `windowFocus` / default
+// `focusRefetch()`) validate eagerly on layer initialization and fail fast outside a browser;
+// in Node/SSR, use `PersistStore.layerMemory`, `focusRefetch(Stream.never)`, and omit `guardUnload`.
+export class Data extends Api.service<Data, Plugins.PersistStore>()('AuditedTodos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  meta: { important: false } as AppMeta,
+  plugins: [
+    Plugins.focusRefetch(),
+    Plugins.log((entry) => void entry),
+    auditWrites,
+  ],
+}) {}
+
+// Per-operation plugins (`use`) apply only to that operation and automatically scope `host.entries()` and `Invalidated` events.
+export const getTodo = Data.query('getTodo', {
+  fetch: (id: string) => Effect.succeed({ id, title: 'Sample' }),
+  use: [
+    Plugins.retry({ times: 2 }),
+    Plugins.poll('30 seconds'),
+    Plugins.persist({ schema: TodoSchema, id: (id) => `todo/${id}` }),
+  ],
+});
+
+// Run-journal observers (`notices`, `guardUnload`) consume `Data.runs` externally without touching cache internals.
+export const appLayer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const todoNotices = yield* Plugins.notices(Data, {
+      when: (run) => run.meta.important,
+      keepSuccess: '4 seconds',
+    });
+    yield* Plugins.guardUnload(Data, (run) => run.meta.important);
+    void todoNotices.list;
+  })
+).pipe(Layer.provideMerge(Data.layer), Layer.provide(Plugins.PersistStore.layerMemory));
+```
+{/* sync:end */}
+
+## Shipped plugins (`@pantrykit/data/plugins`)
+
+| Plugin | Scope | Signature / behavior |
+| --- | --- | --- |
+| `retry` | Cache | `retry({ times?, schedule?, while? })` — wraps query fetches in `Effect.retry`; leaves mutations alone. |
+| `poll` | Cache | `poll(interval: Duration.Input)` — refreshes watched entries on Effect's clock; stops when unwatched. |
+| `persist` | Cache | `persist({ schema, id })` — restores synchronously from `PersistStore` on creation and removes invalidated seeded rows. |
+| `focusRefetch` | Cache | `focusRefetch(signal?)` — refetches stale watched entries on tab focus (`windowFocus`) or a custom `Stream<unknown>`. |
+| `log` | Cache | `log(write: (entry: LogEntry) => void)` — observes `Asked`, `Answered`, `Written`, `Invalidated`, and `Swept` events. |
+| `reactivityBridge` | Cache | `reactivityBridge(table)` — bridges legacy `effect/reactivity` string keys with typed `Data` targets bidirectionally. |
+| `notices` | Runs | `notices(Data, { when, keepSuccess? })` — returns a `Subscribable` notice list, respects `showsRun`, and collapses retries. |
+| `guardUnload` | Runs | `guardUnload(Data, blocks?)` — attaches `beforeunload` while any active run matches `blocks`. |
+
+:::caution[Browser-only APIs]
+`PersistStore.layerLocalStorage`, `windowFocus` (default `focusRefetch()`), and `guardUnload` validate their environment eagerly on initialization and fail fast outside a browser. In Node or SSR, use `PersistStore.layerMemory`, pass a custom signal such as `focusRefetch(Stream.never)`, and omit `guardUnload`.
+:::
+
+## Run metadata (`meta`)
+
+`Api.service` declares the typed default `meta` object (for example `{ toast: null }`). Mutations can override it in their declaration, and callers can override it per call in `mutation.start(input, meta)`. `Plugins.notices`, `Plugins.guardUnload`, and custom `mutation` hooks read `run.meta`.
+
+## Custom `Api.Plugin` hooks
+
+Any object implementing `{ name, setup(host) }` satisfies `Api.Plugin<K, V, R>`. Extra Effect services required in `R` propagate straight into `Data.layer`.
+
+| Hook | Signature | Notes |
+| --- | --- | --- |
+| `query` | `query({ op, key }, fetch)` | Around-interceptor wrapping query fetches. |
+| `mutation` | `mutation({ op, input, run }, exec)` | Around-interceptor running inside the lane before execution. |
+| `created` | `created(entry)` | Runs synchronously on entry creation (ideal for `host.restore`). |
+| `watched` | `watched(entry)` | Forks an Effect while watched; interrupts when the last listener leaves. |
+| `event` | `event(e)` | Fires after a batch settles (`Asked`, `Answered`, `Written`, `Invalidated`, `Swept`). |

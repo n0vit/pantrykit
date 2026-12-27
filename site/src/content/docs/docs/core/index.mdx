@@ -1,0 +1,59 @@
+---
+title: Pantry Core
+description: Shared synchronous reactive primitives (Subscribable, Observable, notify, Batcher, KeyMap) built solely on Effect.
+---
+
+`@pantrykit/core` holds the zero-React synchronous primitives shared by `@pantrykit/data`, `@pantrykit/form`, and `@pantrykit/place`. It depends only on `effect`.
+
+## Install
+
+```bash
+npm i @pantrykit/core effect
+```
+
+## Exports
+
+| Export | Purpose |
+| --- | --- |
+| `Subscribable<A>` | Dual synchronous (`current`, `subscribe`) and Effect (`get`, `changes`) observable contract. |
+| `Observable<A>` | Mutable `Subscribable` with 0/1/N listener fast path and error isolation. |
+| `notify(listener, value, onError?)` | Invokes a subscriber inside a `try/catch` boundary with optional error handling. |
+| `Batcher` | Nested synchronous transition batcher with FIFO `enqueue`, `afterFlush`, `guard`, and `waitUntil`. |
+| `KeyMap<V>` | Mutable value-keyed map with native `Map` fast path for primitives and lazy `MutableHashMap` fallback for structural keys. |
+
+## Example
+
+{/* sync:start packages/core/ai-docs/src/01_primitives/01_observable-batcher-keymap.ts */}
+```ts title="01_observable-batcher-keymap.ts"
+import { Effect } from 'effect';
+import { Batcher, KeyMap, notify, Observable, type Subscribable } from '@pantrykit/core';
+
+const count = new Observable(0, {
+  onError: (error) => console.error('subscriber failed', error),
+});
+const readable: Subscribable<number> = count;
+
+const seen: Array<number> = [];
+const stop = readable.subscribe((value) => seen.push(value));
+notify((v) => seen.push(v * 10), readable.current());
+
+const batcher = new Batcher();
+batcher.run(() => {
+  count.set(1);
+  batcher.enqueue(() => count.set(2));
+  batcher.afterFlush(() => {
+    // Runs only after `batcher.isFlushing` returns to `false`.
+  });
+});
+stop();
+
+export const awaited = Effect.gen(function* () {
+  yield* batcher.waitUntil(() => count.current() >= 2);
+  return yield* readable.get;
+});
+
+const byKey = new KeyMap<string>();
+byKey.set({ tenant: 'acme', id: 1 }, 'entry-1');
+export const entry = byKey.get({ tenant: 'acme', id: 1 });
+```
+{/* sync:end */}

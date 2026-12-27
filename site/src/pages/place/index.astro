@@ -1,0 +1,125 @@
+---
+import CodeTabs, { type CodeTab } from '../../components/CodeTabs.astro';
+import Install from '../../components/Install.astro';
+import Snippet from '../../components/Snippet.astro';
+import PlaceStage from '../../components/stage/PlaceStage.tsx';
+import Marketing from '../../layouts/Marketing.astro';
+import {
+  placeDataTab,
+  placeGroupsTab,
+  placeHero,
+  placeReactTab,
+  placeViewsTab,
+} from '../../samples/place.ts';
+
+const features = [
+  {
+    kicker: 'Groups',
+    title: 'Windows, drawers & exclusive pages',
+    text: 'Model multi-slot floating openings or single-slot exclusive routes with one synchronous Place service and clean open/hide/show/close semantics.',
+  },
+  {
+    kicker: 'Guards',
+    title: 'Close protection that survives hiding',
+    text: 'guardClose lives on the opening’s PlaceScope so minimized drafts stay protected. useBeforeClose stays active only while mounted (including hide="keep").',
+  },
+  {
+    kicker: 'Scoped views',
+    title: 'React 19 Activity & props/state split',
+    text: 'defineView separates immutable identity props from mutable state. PlaceHost supports hide="activity", "unmount", and "keep" synchronously.',
+  },
+  {
+    kicker: 'Data bridge',
+    title: 'Mutation run presence out of the box',
+    text: 'placeRunsPlugin() stamps origin and cancels on close; syncPlaceRuns(Data) tracks runs and suppresses duplicate toasts while visible.',
+  },
+] as const;
+
+const tabs: ReadonlyArray<CodeTab> = [
+  { id: 'groups', label: 'Groups & Guards', file: 'groups.ts', code: placeGroupsTab },
+  { id: 'views', label: 'Scoped Views', file: 'doc-view.ts', code: placeViewsTab },
+  { id: 'react', label: 'React 19 Host', file: 'WindowFrame.tsx', lang: 'tsx', code: placeReactTab },
+  { id: 'data', label: 'Data Bridge', file: 'bridge.ts', code: placeDataTab },
+];
+---
+<Marketing
+  section="place"
+  title="Pantry Place — UI lifecycle, close guards, and Activity hosts"
+  description="Synchronous UI openings, visibility, scoped close guards, React 19 Activity hosts, and @pantrykit/data run presence."
+>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">
+          <img src="/brand/pantry-place-mark.svg" alt="" width="24" height="24" />
+          @pantrykit/place
+        </span>
+        <h1>Give every window and route <em>a real lifecycle</em>.</h1>
+        <p class="lede">
+          Manage windows, drawers, and exclusive pages synchronously on Effect scopes. Protect unsaved
+          drafts even when minimized, preserve React 19 <code>&lt;Activity&gt;</code> state, and
+          tie{' '}<code>@pantrykit/data</code> runs to their origin.
+        </p>
+        <div class="actions">
+          <a class="button" href="/docs/place/">Read Place docs</a>
+          <Install pkg="@pantrykit/place effect" />
+        </div>
+      </div>
+      <Snippet code={placeHero} label="windows.ts" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Interactive flow</span>
+        <h2>Minimize the draft. Keep the guard alive.</h2>
+        <p>Shrinking via Activity, vetoing close while hidden, scoped views, and Data run presence.</p>
+      </div>
+      <PlaceStage client:visible />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Highlights</span>
+        <h2>Explicit lifecycles from core to React 19</h2>
+      </div>
+      <div class="feature-grid">
+        {features.map((f) => (
+          <article class="card mist feature-card">
+            <span class="kicker">{f.kicker}</span>
+            <h3>{f.title}</h3>
+            <p>{f.text}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Code glimpses</span>
+        <h2>Synchronous core, React 19 hosts, and Data presence.</h2>
+      </div>
+      <CodeTabs id="place-tabs" tabs={tabs} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="cta-banner mist">
+        <div>
+          <h2>Dive into groups, views, and the Data bridge.</h2>
+          <p>Lifecycle rules, guardClose vs useBeforeClose, createHosts, and syncPlaceRuns examples.</p>
+        </div>
+        <div class="cta-links">
+          <a class="button" href="/docs/place/">Place docs →</a>
+          <a class="button ghost" href="/docs/place/examples/">Compiled examples</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</Marketing>

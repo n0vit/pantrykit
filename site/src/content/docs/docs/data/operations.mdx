@@ -1,0 +1,184 @@
+---
+title: Operations & Contracts
+description: Api.service, Api.tag, the six operation kinds, handle methods, contracts, derived queries, and drift checks.
+---
+
+## Service & tags
+
+`Api.service<Self, R>()(name, options)` creates a typed Effect service owning one cache, run journal, and default clock policies (`staleTime` and `gcTime`, both running on Effect's `Clock`). Any service in `R` flows into `Data.layer`.
+
+```ts
+export const Todo = Api.tag<TodoId>('Todo'); // keyed tag (supports branded Schema IDs)
+export const TodoList = Api.tag('TodoList'); // unkeyed tag
+
+export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  meta: { toast: null as { readonly doing: string; readonly done: string } | null },
+  plugins: [Plugins.focusRefetch()],
+}) {}
+```
+
+Passing a bare keyed tag (`Todo`) in `invalidates` or `Data.invalidate` matches every `Todo.at(*)` entry; passing `Todo.at(id)` targets one entry.
+
+## Six operations
+
+| Operation | Signature | Extra requirements |
+| --- | --- | --- |
+| `Data.query` | `(label, { fetch, refetch?, tags?, seeds?, staleTime?, gcTime?, use? })` | — |
+| `Data.seeded` | `<K, V>(label, { tags?, use? })` | Filled only via `seeds`, `set`, or `update` |
+| `Data.live` | `(label, { open: (key) => Stream, gcTime?, use? })` | Push stream while watched; never invalidated |
+| `Data.pull` | `(label, { open: (key) => Stream, tags?, seeds?, staleTime?, gcTime?, use? })` | Pull-driven accumulating feed `{ items, done }` |
+| `Data.mutation` | `(label, { run, invalidates, optimistic?, seeds?, serial?, dedupe?, awaitRefetch?, meta?, use? })` | `invalidates` is required |
+| `Data.mutationStream` | `(label, { run: (input) => Stream, invalidates, ... })` | Same contract as `mutation`; tracks progress |
+
+`Data.live` is intentionally not named `queryStream`: unlike `Data.mutationStream`, a live subscription has no `.read()`, no `staleTime`, no tags, and never appears in `invalidates`. It emits every event (even equal consecutive values) while watched and reconnects via `.reopen()`.
+
+### Seeded rows & derived queries
+
+When a list query already returns full records, populate a `Data.seeded` entry via `seeds`. Reading an absent seeded row fails with `Api.NotCached`, and invalidating removes it instead of refetching.
+
+Queries whose `fetch` calls `.read()` on other queries track those dependencies automatically (by entry `epoch`) — propagating staleness and optimistic edits with no manual tags required.
+
+{/* sync:start packages/data/ai-docs/src/01_basics/10_seeded-and-derived.ts */}
+```ts title="10_seeded-and-derived.ts"
+import { Effect } from 'effect';
+import { Data, TodoClient, type TodoId, TodoListTag, TodoTag, type Todo } from '../fixtures/todos.ts';
+
+// `Data.seeded` holds entries filled by list queries, mutations, or local `set` / `update`.
+// Reading an unseeded row fails with `Api.NotCached`.
+export const todoRow = Data.seeded<TodoId, Todo>('todoRow', {
+  tags: (id) => [TodoTag.at(id)],
+});
+
+export const listTodos = Data.query('listTodos', {
+  fetch: (filter: string) => TodoClient.use((client) => client.list(filter)),
+  tags: () => [TodoListTag],
+  // Populate individual `todoRow` entries from the list answer if no newer write holds them.
+  seeds: (rows) => rows.map((todo) => todoRow.entry(todo.id, todo)),
+});
+
+export const getRate = Data.query('getRate', {
+  fetch: () => TodoClient.use((client) => client.ratePerMinute()),
+  staleTime: '1 hour',
+});
+
+// Derived queries automatically track `read()` dependencies: when either `todoRow` or `getRate`
+// changes, is optimistically edited, or goes stale, `getTodoEffort` stays in sync.
+export const getTodoEffort = Data.query('getTodoEffort', {
+  fetch: (id: TodoId) =>
+    Effect.gen(function* () {
+      const [todo, rate] = yield* Effect.all([todoRow.read(id), getRate.read()], {
+        concurrency: 'unbounded',
+      });
+      return { id: todo.id, cost: todo.estimateMinutes * rate };
+    }),
+});
+
+// `refetch` receives the previous cached value so subsequent polls or invalidations can append deltas.
+export const getLog = Data.query('getLog', {
+  fetch: () => Effect.succeed<ReadonlyArray<{ readonly seq: number }>>([{ seq: 1 }]),
+  refetch: (previous) =>
+    Effect.succeed([...previous, { seq: (previous.at(-1)?.seq ?? 0) + 1 }]),
+});
+```
+{/* sync:end */}
+
+### Pull-driven streams (`Data.pull`)
+
+Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` inside the cache with support for `tags`, per-chunk `seeds`, optimistic edits, `Plugins.retry` (without retrying `Cause.Done`), and automatic `Scope` cleanup on invalidation, GC, or shutdown. Revalidation re-opens the stream and re-pulls the loaded chunk count, so keep `staleTime` generous and tags narrow for long feeds.
+
+{/* sync:start packages/data/ai-docs/src/01_basics/25_pull-streams.ts */}
+```ts title="25_pull-streams.ts"
+import { Effect, Option, Stream } from 'effect';
+import { Data, type Todo, TodoClient } from '../fixtures/todos.ts';
+
+// Revalidation re-pulls the loaded chunk count; keep `staleTime` long and tags narrow for long feeds.
+export const todoFeed = Data.pull('todoFeed', {
+  open: (filter: string) =>
+    Stream.paginate(0, (page) =>
+      TodoClient.use((client) => client.list(`${filter}:${page}`)).pipe(
+        Effect.map((rows: ReadonlyArray<Todo>) => [rows, page < 1 ? Option.some(page + 1) : Option.none()] as const)
+      )
+    ),
+});
+
+export const loadFeed = Effect.gen(function* () {
+  const first = yield* todoFeed.read('');
+  const second = yield* todoFeed.pull('');
+  return { first: first.items.length, second: second.items.length, done: second.done };
+});
+```
+{/* sync:end */}
+
+## Contracts (`Api.http` and `Api.rpc`)
+
+`Api.http(HttpApi)` and `Api.rpc(RpcGroup)` expose endpoints as plain typed functions usable straight in `fetch`, `open`, or `run`. Clients are built once per transport/protocol in `ClientCache`.
+
+{/* sync:start packages/data/ai-docs/src/01_basics/20_live-and-contracts.ts */}
+```ts title="20_live-and-contracts.ts"
+import { Effect, Stream } from 'effect';
+import { type HttpClient } from 'effect/http';
+import { AsyncResult } from 'effect/reactivity';
+import { type RpcClient } from 'effect/rpc';
+import { Api } from '@pantrykit/data';
+import { TodoListTag, TodoTag, TodosHttp, TodosRpc } from '../fixtures/todos.ts';
+
+// Exposes HttpApi endpoints and RpcGroup procedures as plain typed functions.
+const http = Api.http(TodosHttp);
+const rpc = Api.rpc(TodosRpc);
+
+export class RemoteData extends Api.service<
+  RemoteData,
+  HttpClient.HttpClient | RpcClient.Protocol
+>()('RemoteTodos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+}) {}
+
+// Contract endpoint goes directly into `fetch`; its request shape becomes the entry key.
+export const listRemoteTodos = RemoteData.query('listRemoteTodos', {
+  fetch: http.todos.list,
+});
+
+// `Data.live` keeps a push stream open only while listeners are subscribed and is never invalidated.
+export const todoEvents = RemoteData.live('todoEvents', {
+  open: () => rpc.WatchTodos(undefined),
+});
+
+// Reconnect manually without detaching existing subscribers.
+export const reconnectEvents = todoEvents.reopen(undefined);
+
+// Pipe live push events straight into typed invalidations.
+export const syncFromEvents = todoEvents.watch(undefined).pipe(
+  Stream.filter(AsyncResult.isSuccess),
+  Stream.runForEach(({ value }) =>
+    RemoteData.invalidate([TodoTag.at(value.id), TodoListTag])
+  ),
+  Effect.asVoid
+);
+```
+{/* sync:end */}
+
+## Operation handle methods
+
+| Method | Signature | Behavior |
+| --- | --- | --- |
+| `read` | `op.read(key): Effect<V, E, S>` | Returns fresh cached value or fetches once, deduping concurrent callers. |
+| `refresh` | `op.refresh(key): Effect<V, E, S>` | Bypasses `staleTime`, supersedes in-flight fetch, asks server again. |
+| `peek` | `op.peek(key): Effect<Option<V>, never, S>` | Reads current cached value (including optimistic overlays) without fetching. |
+| `watch` | `op.watch(key): Stream<AsyncResult<V, E>, never, S>` | Streams every entry transition until interrupted. |
+| `watchFrom` | `op.watchFrom(keys, { keepPrevious? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching. |
+| `set` / `update` | `op.set(key, v)` / `op.update(key, (prev) => next)` | Writes a confirmed value straight into cache (`update` only if present). |
+| `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds`. |
+| `edit` / `editAll` | `op.edit(key, fn)` / `op.editAll(fn)` | Constructors used inside `optimistic`; concurrent patches fold and roll back independently. |
+| `at` / `where` | `op.at(key)` / `op.where(pred)` / bare `op` | Builds typed invalidation targets for `invalidates` or `Data.invalidate`. |
+| `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch? }?)` | Watched entries refetch immediately; unwatched ones mark stale. |
+
+## Keeping declarations honest (`Api.drift`)
+
+Assert `Api.drift(Data, modules)` returns `[]` in tests. It catches:
+
+- A label string that does not match the exported variable name.
+- An operation nobody exported, or belonging to another service.
+- Two queries reusing the same bare contract function directly.

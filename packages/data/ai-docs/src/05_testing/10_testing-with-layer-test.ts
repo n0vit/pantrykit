@@ -6,11 +6,16 @@
 import { Effect, Layer, Option } from 'effect';
 import { TestClock } from 'effect/testing';
 import { Api } from '@pantrykit/data';
-import { getTodo as realGetTodo, listTodos, renameTodo } from '../01_basics/01_service-and-queries.ts';
-import { Data, Todo, type TodoId, TodoClient } from '../fixtures/todos.ts';
+import {
+  Data as BasicData,
+  getTodo,
+  listTodos,
+  renameTodo,
+} from '../01_basics/01_service-and-queries.ts';
+import { Todo, type TodoId, TodoClient } from '../fixtures/todos.ts';
 
 // Assert export/label alignment and duplicate contract detection across operation modules.
-export const verifyDrift = () => Api.drift(Data, [{ listTodos, renameTodo }]);
+export const verifyDrift = () => Api.drift(BasicData, [{ getTodo, listTodos, renameTodo }]);
 
 // Declare an isolated service to test `Data.layerTest`: plugins (`focusRefetch`, `poll`, etc.) are
 // stripped automatically so tests never inherit background intervals or browser listeners.
@@ -41,5 +46,5 @@ export const verifyGcWithTestClock = Effect.gen(function* () {
   const title = yield* derivedUpper.read('1' as TodoId);
   yield* TestClock.adjust('2 minutes');
   const evicted = yield* derivedUpper.peek('1' as TodoId);
-  return { title, isEvicted: Option.isNone(evicted), realGetTodo };
+  return { title, isEvicted: Option.isNone(evicted) };
 }).pipe(Effect.provide(testLayer));

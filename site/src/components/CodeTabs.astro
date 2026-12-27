@@ -1,0 +1,90 @@
+---
+import { Code } from 'astro:components';
+
+export interface CodeTab {
+  readonly id: string;
+  readonly label: string;
+  readonly file: string;
+  readonly lang?: 'ts' | 'tsx' | 'bash';
+  readonly code: string;
+}
+
+interface Props {
+  readonly id: string;
+  readonly tabs: ReadonlyArray<CodeTab>;
+}
+
+const { id, tabs } = Astro.props;
+---
+<div class="pk-codetabs" data-codetabs={id}>
+  <div class="pk-codetabs-bar" role="tablist" aria-label="Code examples">
+    {tabs.map((tab, index) => (
+      <button
+        type="button"
+        role="tab"
+        id={`${id}-tab-${tab.id}`}
+        aria-selected={index === 0 ? 'true' : 'false'}
+        aria-controls={`${id}-panel-${tab.id}`}
+        tabindex={index === 0 ? 0 : -1}
+      >
+        {tab.label}
+      </button>
+    ))}
+  </div>
+  <div class="pk-codetabs-panels">
+    {tabs.map((tab, index) => (
+      <figure
+        class="snippet pk-codetabs-panel"
+        role="tabpanel"
+        id={`${id}-panel-${tab.id}`}
+        aria-labelledby={`${id}-tab-${tab.id}`}
+        tabindex={index === 0 ? 0 : -1}
+        hidden={index !== 0}
+      >
+        <figcaption>{tab.file}</figcaption>
+        <Code code={tab.code.trim()} lang={tab.lang ?? 'ts'} theme="github-dark-dimmed" />
+      </figure>
+    ))}
+  </div>
+</div>
+
+<script>
+  for (const root of document.querySelectorAll<HTMLElement>('[data-codetabs]')) {
+    if (root.dataset.bound === '1') continue;
+    root.dataset.bound = '1';
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+    const panels = Array.from(root.querySelectorAll<HTMLElement>('[role="tabpanel"]'));
+
+    const activate = (nextIndex: number, focus = false) => {
+      tabs.forEach((tab, i) => {
+        const selected = i === nextIndex;
+        tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+        tab.tabIndex = selected ? 0 : -1;
+        if (panels[i]) {
+          panels[i].hidden = !selected;
+          panels[i].tabIndex = selected ? 0 : -1;
+        }
+      });
+      if (focus) tabs[nextIndex]?.focus();
+    };
+
+    tabs.forEach((tab, i) => {
+      tab.addEventListener('click', () => activate(i));
+      tab.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          activate((i + 1) % tabs.length, true);
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          activate((i - 1 + tabs.length) % tabs.length, true);
+        } else if (e.key === 'Home') {
+          e.preventDefault();
+          activate(0, true);
+        } else if (e.key === 'End') {
+          e.preventDefault();
+          activate(tabs.length - 1, true);
+        }
+      });
+    });
+  }
+</script>

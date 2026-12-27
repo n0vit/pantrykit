@@ -1,0 +1,114 @@
+---
+title: Runs, Lanes & Dedupe
+description: Detached mutation runs, RunResult state matching, shared serial lanes, in-flight deduplication, and Data.runs.
+---
+
+Every mutation invocation creates a tracked `Run` recorded on `Data.runs`. Calling `saveTodo(input)` executes inside the caller's fiber (and cancels with it); calling `saveTodo.start(input, meta?)` or `useMutation(saveTodo)` detaches the run onto the service so it survives component unmounts.
+
+## Canonical example
+
+{/* sync:start packages/data/ai-docs/src/02_mutations/01_serial-dedupe-and-runs.ts */}
+```ts title="01_serial-dedupe-and-runs.ts"
+import { Effect, Option, Stream } from 'effect';
+import { RunResult } from '@pantrykit/data';
+import { Data, Todo, TodoClient, type TodoId, TodoListTag, TodoTag } from '../fixtures/todos.ts';
+
+// Shared tag lane: `saveTodo` and `toggleTodo` for the same TodoId wait in one FIFO queue,
+// while different IDs execute concurrently.
+export const saveTodo = Data.mutation('saveTodo', {
+  run: (todo: Todo) => TodoClient.use((client) => client.save(todo)),
+  serial: (todo) => TodoTag.at(todo.id),
+  invalidates: (todo) => [TodoTag.at(todo.id), TodoListTag],
+  meta: { toast: { doing: 'Saving todo...', done: 'Saved' } },
+});
+
+export const toggleTodo = Data.mutation('toggleTodo', {
+  run: (id: TodoId) => TodoClient.use((client) => client.toggle(id)),
+  serial: (id) => TodoTag.at(id),
+  // A failed write may still have landed, so `invalidates` runs even when `answer` is `None`.
+  invalidates: (id, answer) =>
+    Option.isSome(answer) ? [TodoTag.at(id), TodoListTag] : [TodoTag.at(id), TodoListTag],
+  awaitRefetch: true,
+});
+
+// Opt-in in-flight deduplication: overlapping calls with an equal dedupe key join the active
+// `Run` instead of queuing or starting a duplicate server request. Calling fibers use
+// ref-counted cancellation so interrupting one caller never aborts the shared run for others.
+// A joining `mutationStream` consumer receives only elements emitted after it joins; `run.join` still resolves with `Option<lastItem>`.
+export const importBatch = Data.mutationStream('importBatch', {
+  run: (count: number) =>
+    Stream.unwrap(TodoClient.use((client) => Effect.succeed(client.importBatch(count)))),
+  dedupe: () => 'import',
+  serial: () => 'import-lane',
+  invalidates: () => [TodoListTag],
+  meta: { toast: { doing: 'Importing...', done: 'Imported' } },
+});
+
+// `.start()` launches a tracked `Run` detached from the caller; `.join` resolves with the answer
+// (or `Option<lastItem>` for `mutationStream`).
+export const triggerImport = Effect.gen(function* () {
+  const run = yield* importBatch.start(10);
+  const current: RunResult.RunState<Option.Option<number>, never, number> = run.state.current();
+  const statusText = RunResult.match(current, {
+    onQueued: () => 'waiting in lane',
+    onRunning: (progress) =>
+      Option.match(progress, { onNone: () => 'starting', onSome: (n) => `${n} processed` }),
+    onSuccess: () => 'finished',
+    onFailure: () => 'failed',
+    onInterrupted: () => 'cancelled',
+  });
+  const lastItem = yield* run.join;
+  return { statusText, lastItem };
+});
+
+// Service-wide activity journal: inspect active runs or stream state transitions.
+export const activeCount = Effect.gen(function* () {
+  const runs = yield* Data.runs;
+  return (yield* runs.active.get).length;
+});
+```
+{/* sync:end */}
+
+## The `Run` handle
+
+| Property / method | Type | Purpose |
+| --- | --- | --- |
+| `run.id` | `number` | Unique run identifier. |
+| `run.retryOf` | `Option<number>` | Points to the first run in a retry chain so toast notices update in place. |
+| `run.mutation` | `{ readonly id: number; readonly label: string }` | Mutation descriptor. |
+| `run.input` | `I` | Input passed to the mutation. |
+| `run.meta` | `Meta` | Merged metadata (service default + declaration meta + per-start override). |
+| `run.state` | `Subscribable<RunState<A, E, P>>` | Reactive state: `Queued \| Running(progress) \| Success(value) \| Failure(cause) \| Interrupted`. |
+| `run.join` | `Effect<A, E>` | Awaits the run's outcome (resolves `Option<lastItem>` for `mutationStream`). |
+| `run.cancel` | `Effect<void>` | Interrupts queued or running work. |
+| `run.retry` | `Effect<Run<I, A, E, P, Meta>>` | Starts a fresh run reusing `input` and `meta` linked via `retryOf`. |
+
+`useMutation().state` returns `RunResult` (`Idle | RunState`). Match exhaustively with `RunResult.match` or `RunResult.matchWithError`, or project to `AsyncResult` with `RunResult.toAsyncResult`.
+
+## Serial lanes (`serial`)
+
+By default, overlapping mutation calls run concurrently. Pass `serial` to route calls through a strict FIFO lane:
+
+- **Value key (`string | number | tuple`)**: private FIFO queue scoped to that single mutation (e.g. `() => 'import'` or `(t) => t.id`).
+- **Tag key (`Todo.at(id)` or bare `Api.tag`)**: shared FIFO queue across every mutation returning that tag, so `saveTodo` and `toggleTodo` for todo #7 serialize while todo #9 runs concurrently.
+
+Queued runs apply optimistic edits immediately, wait for the preceding write to finish `seeds` and `invalidates`, avoid deadlock on nested calls in the same fiber, and roll back only their own optimistic edit on failure. Set `awaitRefetch: true` when callers want watched refetches settled before completion.
+
+## In-flight deduplication (`dedupe`)
+
+- `dedupe: true`: compares inputs structurally using Effect `Equal` / `Hash`.
+- `dedupe: (input) => key`: derives a custom key such as `() => 'import'` or `(item) => item.id`.
+- Composes with `serial`: joining an unsettled `Queued` or `Running` run returns that same `Run` without duplicating optimistic edits.
+- Ref-counted cancellation: interrupting one joined caller never aborts the shared run for remaining callers; `.start()` detaches it for the service lifetime.
+- Late `mutationStream` joiners receive only subsequent elements, while `run.join` still resolves with `Option<lastItem>`.
+
+Use plain data or Effect `Equal` values for dedupe keys (avoid `URLSearchParams` or classes with `#private` fields).
+
+## `Data.runs` service journal
+
+| Member | Signature | Purpose |
+| --- | --- | --- |
+| `runs.active` | `Subscribable<ReadonlyArray<Run>>` | All queued and running mutations across the service, oldest first. |
+| `runs.events` | `Stream<RunEvent>` | Every state transition across all mutations. |
+| `runs.show(run)` | `() => void` | Suppresses a toast while UI displays the run inline; returns a release callback. |
+| `runs.dismiss(run)` | `void` | Clears a settled notice. |
