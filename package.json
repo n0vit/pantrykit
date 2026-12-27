@@ -17,14 +17,20 @@
     "site:docs:check": "node scripts/sync-site-docs.mjs --check",
     "build": "npm -w @pantrykit/core run build && npm -w @pantrykit/data run build && npm -w @pantrykit/form run build && npm -w @pantrykit/place run build && npm -w pantrykit run build && npm run ai-docs",
     "check:dist": "node scripts/check-dist-types.mjs",
+    "check:versions": "node scripts/sync-versions.mjs --check",
+    "changeset": "changeset",
+    "version-packages": "changeset version && node scripts/sync-versions.mjs --require-lockstep && npm install --package-lock-only --no-audit --no-fund",
+    "release": "changeset publish",
     "typecheck": "tsc --noEmit && npm -w @pantrykit/core run typecheck && npm -w @pantrykit/data run typecheck && npm -w @pantrykit/form run typecheck && npm -w @pantrykit/place run typecheck && npm -w pantrykit run typecheck",
     "test": "vitest run",
     "doctest": "vitest run --config vitest.docs.ts",
     "example": "vite examples/pantry",
     "example:script": "node examples/pantry/script.ts",
-    "validate": "npm run build && npm run typecheck && npm run check:dist && npm run test && npm run doctest"
+    "validate": "npm run check:versions && npm run build && npm run typecheck && npm run check:dist && npm run test && npm run doctest"
   },
   "devDependencies": {
+    "@changesets/changelog-github": "2.0.1",
+    "@changesets/cli": "3.2.0",
     "@effect/atom-react": "4.1.5",
     "@effect/doctest": "4.1.5",
     "@effect/vitest": "4.1.5",

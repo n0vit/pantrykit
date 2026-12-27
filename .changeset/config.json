@@ -1,0 +1,19 @@
+{
+  "$schema": "https://unpkg.com/@changesets/config@3.2.0/schema.json",
+  "changelog": ["@changesets/changelog-github", { "repo": "n0vit/pantrykit" }],
+  "commit": false,
+  "fixed": [
+    [
+      "@pantrykit/core",
+      "@pantrykit/data",
+      "@pantrykit/form",
+      "@pantrykit/place",
+      "pantrykit"
+    ]
+  ],
+  "linked": [],
+  "access": "public",
+  "baseBranch": "main",
+  "updateInternalDependencies": "patch",
+  "ignore": []
+}

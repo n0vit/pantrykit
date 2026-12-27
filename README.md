@@ -150,6 +150,14 @@ npm run ai-docs     # regenerate LLMS.md, AGENTS.md and CLAUDE.md
 - **Data Core:** [guide.md](./docs/data-core/guide.md) &middot; [design.md](./docs/data-core/design.md)
 - **Forms Core:** [guide.md](./docs/forms-core/guide.md) &middot; [design.md](./docs/forms-core/design.md)
 
+## Releasing
+
+All five packages (`@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, `@pantrykit/place`, and `pantrykit`) are versioned together in a lockstep (`fixed`) Changesets group:
+
+1. Run `npm run changeset` and commit the generated `.changeset/*.md` file with your PR.
+2. After merging to `main`, `.github/workflows/release.yml` opens or updates a `chore(release): version packages` PR that bumps all five packages and syncs internal `dependencies` / `peerDependencies` ranges (`scripts/sync-versions.mjs`).
+3. Merging that Release PR validates the workspace (`npm run validate && npm run ai-docs:check && npm run site:docs:check`) and publishes all five packages to npm via Trusted Publishing (OIDC).
+
 ## License
 
 [MIT](./LICENSE)
