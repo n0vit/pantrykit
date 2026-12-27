@@ -1,7 +1,8 @@
 ---
+import { Code } from 'astro:components';
+import HeroFlipCard from '../components/HeroFlipCard.tsx';
 import Install from '../components/Install.astro';
 import Shelf from '../components/Shelf.astro';
-import Snippet from '../components/Snippet.astro';
 import HomeFlowStage from '../components/stage/HomeFlowStage.tsx';
 import Marketing from '../layouts/Marketing.astro';
 import { umbrellaHero } from '../samples/home.ts';
@@ -14,25 +15,25 @@ const packages = [
     mark: '/brand/pantry-data-mark.svg',
     summary: 'Cached reads and optimistic writes that outlive components.',
     href: '/data/',
-    docsHref: '/docs/data/',
+    cta: 'Explore Data',
   },
   {
     name: 'Pantry Form',
     pkg: '@pantrykit/form',
     surface: 'peach',
     mark: '/brand/pantry-forms-mark.svg',
-    summary: 'Forms derived from your schema, re-rendering only what changed.',
+    summary: 'Typed forms from your schema that update only changed fields.',
     href: '/form/',
-    docsHref: '/docs/form/',
+    cta: 'Explore Form',
   },
   {
     name: 'Pantry Place',
     pkg: '@pantrykit/place',
     surface: 'mist',
     mark: '/brand/pantry-place-mark.svg',
-    summary: 'Windows that remember drafts and refuse unsafe closes.',
+    summary: 'Scoped views, safe close guards, and preserved UI state.',
     href: '/place/',
-    docsHref: '/docs/place/',
+    cta: 'Explore Place',
   },
 ] as const;
 ---
@@ -44,10 +45,10 @@ const packages = [
     <div class="wrap hero-grid">
       <div>
         <span class="eyebrow">Effect · Schema · React 19</span>
-        <h1>Effect-first building blocks for <em>real React apps</em>.</h1>
+        <h1>Effect-first building blocks for <em>React apps</em>.</h1>
         <p class="lede">
-          Three focused modules — Data, Form, and Place — backed by shared synchronous primitives.
-          Install the <code>pantrykit</code> umbrella or pick only what you need.
+          Three focused modules — Data, Form, and Place — on one synchronous core. Install{' '}
+          <code>pantrykit</code> or pick only the packages you need.
         </p>
         <div class="actions">
           <a class="button" href="/docs/">Read the docs</a>
@@ -55,7 +56,9 @@ const packages = [
           <Install pkg="pantrykit effect" />
         </div>
       </div>
-      <Snippet code={umbrellaHero} label="edit-todo.ts" />
+      <HeroFlipCard client:load codeLabel="edit-todo.ts">
+        <Code code={umbrellaHero.trim()} lang="ts" theme="github-dark-dimmed" />
+      </HeroFlipCard>
     </div>
   </section>
 
@@ -69,16 +72,13 @@ const packages = [
       </div>
       <div class="pkg-grid">
         {packages.map((p) => (
-          <article class:list={['card', 'pkg-card', p.surface]}>
+          <a class:list={['card', 'pkg-card', p.surface]} href={p.href}>
             <img class="mark" src={p.mark} alt="" width="48" height="48" />
             <span class="pkg-kicker">{p.pkg}</span>
             <h3>{p.name}</h3>
             <p>{p.summary}</p>
-            <div class="pkg-links">
-              <a href={p.href}>Overview →</a>
-              <a class="subtle" href={p.docsHref}>Docs</a>
-            </div>
-          </article>
+            <span class="pkg-cta">{p.cta}</span>
+          </a>
         ))}
       </div>
       <div class="core-strip">
@@ -86,7 +86,7 @@ const packages = [
           Powered by <strong>@pantrykit/core</strong> (<code>Observable</code>, <code>Batcher</code>, <code>KeyMap</code>)
           and re-exported via tree-shakeable subpaths in <strong>pantrykit</strong>.
         </p>
-        <a href="/docs/core/">Core primitives →</a>
+        <a href="/docs/core/">Core primitives</a>
       </div>
     </div>
   </section>
