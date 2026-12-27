@@ -10,6 +10,7 @@ const placePkg = fileURLToPath(new URL('../packages/place/src/', import.meta.url
 const umbrellaPkg = fileURLToPath(new URL('../packages/pantrykit/src/', import.meta.url));
 
 export default defineConfig({
+  site: 'https://pantrykit.novlabs.cc',
   redirects: {
     '/data/api': '/docs/data/operations/',
     '/data/runs': '/docs/data/runs-and-lanes/',
