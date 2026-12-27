@@ -21,6 +21,15 @@ Add `react` and `@effect/atom-react` when using `@pantrykit/data/react`. (Or imp
 | `@pantrykit/data/plugins` | `retry`, `poll`, `persist`, `PersistStore`, `focusRefetch`, `windowFocus`, `log`, `notices`, `guardUnload`, `reactivityBridge` | `effect` |
 | `@pantrykit/data/react` | `bind(Data, runtime)` → `useQuery`, `usePull`, `useMutation`, `useRuns`, `useActive`, `useEffectRunner`, `useSubscribable`, `atomOf`, `atomFrom`, `replaceLayer` | `react`, `@effect/atom-react` |
 
+## Mental model
+
+Before reading the operation reference, four ideas explain almost everything `@pantrykit/data` does:
+
+- **`staleTime` (freshness):** how long a fetched or seeded value is considered fresh. Within this window, reads return straight from memory with zero requests; once stale, cached data still renders immediately while revalidating in the background. See [Operations & Contracts](/docs/data/operations/#core-concepts).
+- **`gcTime` (retention):** how long an *idle* entry (no subscribers, no in-flight fetch, no active optimistic writes, no derived readers) stays in memory before eviction. Active entries are never dropped.
+- **Typed tags (`Api.tag`):** label queries with `TodoItem.at(id)` or `TodoList` so mutations can invalidate either one record or an entire group. Watched entries refetch immediately; unwatched entries simply mark stale.
+- **Tracked runs (`Data.runs`):** every mutation call records a `Run`. Calling `mutation.start()` or `useMutation()` detaches it onto the service so saves survive component unmounts, and `serial` lanes keep writes on the same record in FIFO order. See [Runs, Lanes & Dedupe](/docs/data/runs-and-lanes/).
+
 ## Quick start
 
 {/* sync:start packages/data/ai-docs/src/01_basics/01_service-and-queries.ts */}

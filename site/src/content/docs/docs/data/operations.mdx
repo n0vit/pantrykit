@@ -21,6 +21,56 @@ export class Data extends Api.service<Data, TodosClient>()('Todos', {
 
 Passing a bare keyed tag (`Todo`) in `invalidates` or `Data.invalidate` matches every `Todo.at(*)` entry; passing `Todo.at(id)` targets one entry.
 
+## Core concepts
+
+### `staleTime` — how long data stays fresh
+
+`staleTime` is the freshness window (on Effect's `Clock`) set after a value is fetched, seeded, or written locally.
+
+- **Fresh (`now < freshUntil`):** `read()` and new subscribers return the cached value from memory with **zero** network requests.
+- **Stale (`now >= freshUntil`):** readers still see the cached value immediately instead of flashing a loading state, while a single background refetch runs (`waiting: true` on `AsyncResult`).
+- **Defaults and overrides:** set a service-wide default on `Api.service` and override per query when some data changes slower (e.g. `staleTime: '1 hour'` for settings) or faster (`'0 millis'` to always revalidate).
+- **Derived queries:** a query whose `fetch` calls `.read()` on another query inherits a freshness cap — it is never treated as fresher than its least-fresh dependency.
+
+### `gcTime` — how long idle entries stay in memory
+
+`gcTime` controls garbage collection of **idle** cache entries after they are no longer needed (also driven by Effect's `Clock`, so `TestClock` tests eviction deterministically).
+
+An entry is **idle** only when all four conditions hold:
+
+1. No active subscribers (`watch`, `useQuery`, `usePull`).
+2. No in-flight request (`flight`).
+3. No running optimistic writes targeting it.
+4. No derived queries still reading from it.
+
+While watched, an entry is **never** evicted. Once idle, a sweeper drops it after `gcTime` elapses (pass `Infinity` to keep entries forever):
+
+- **Revisit before `gcTime`:** the previous value renders immediately (and revalidates in the background if stale).
+- **Revisit after `gcTime`:** the entry is gone, so the next reader starts from `AsyncResult.initial` and fetches fresh data.
+
+### Tags (`Api.tag`) and invalidation
+
+Instead of brittle string arrays, declare typed tags once and reuse them across queries and mutations:
+
+- **One record:** `Todo.at(id)` targets only entries tagged with that specific ID.
+- **All keys of a tag:** bare `Todo` matches every `Todo.at(*)` entry (useful after bulk imports or sign-out).
+- **Operation targets:** target a query directly with `getTodo.at(id)`, `getTodo.where((key) => ...)`, or bare `getTodo`.
+- **Watched vs. unwatched:** `invalidates` / `Data.invalidate` refetches **watched** entries immediately and only marks **unwatched** entries stale (zero wasted requests for closed screens).
+- **Queue sharing:** returning `Todo.at(id)` from a mutation's `serial` option shares one FIFO lane across every mutation touching that tag.
+
+### Structural keys & in-flight deduplication
+
+Cache entries are keyed by `(operation, key)`, and object/tuple keys compare **by value** (`{ page: 1, search: '' }` hits the same entry on every render). When two components request the same empty or stale key at the same moment, they share **one** in-flight request instead of firing duplicates.
+
+### Optimistic overlays & `seeds`
+
+Every entry keeps two layers:
+
+- **`base`:** the last confirmed value from the server (or a direct `set`/`update`).
+- **`shown`:** `base` with any active `optimistic` edits folded on top in order.
+
+Concurrent writes stack their optimistic patches independently — if one fails, only that write's patch rolls back while the others remain intact. Use `seeds` when a list query or mutation already returns full objects so detail entries (`Data.seeded`) populate without an extra request.
+
 ## Six operations
 
 | Operation | Signature | Extra requirements |

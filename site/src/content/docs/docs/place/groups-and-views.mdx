@@ -3,6 +3,16 @@ title: Groups, Guards & Views
 description: Define multi-slot windows and exclusive pages, guard close transitions on PlaceScope, and split view identity props from mutable state.
 ---
 
+## Mental model: open, hidden, closed
+
+Every UI opening (window, drawer, modal, or exclusive page) moves through three distinct states:
+
+- **Open (visible):** mounted in `<PlaceHost>`, visible on screen, `PlaceScope` active, and close guards armed.
+- **Hidden (minimized / inactive):** UI is hidden via React 19 `<Activity mode="hidden">` (preserving DOM and state) or unmounted (`hide="unmount"`), **but the `PlaceScope` stays alive** — `PlaceStore` data and `guardClose` protections continue working in the background.
+- **Closed:** `owner` `Scope` is disposed, resources clean up, and any `@pantrykit/data` runs started with `cancelOnClose: true` are interrupted.
+
+Inside `defineView`, split **immutable identity `props`** (e.g. document `id` — changing it means opening a different view) from **mutable `state`** (e.g. active `tab` — updating it keeps the same `PlaceScope` and `serial`).
+
 ## Canonical example
 
 {/* sync:start packages/place/ai-docs/src/01_basics/01_groups-and-views.ts */}

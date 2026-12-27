@@ -5,6 +5,14 @@ description: Derive editable Option-wrapped form codecs from Effect Schema struc
 
 `FormSchema.fromStruct` derives an input codec whose **`Encoded`** side is what the user edits (leaves wrapped in `Option`) and whose **`Type`** side is your validated domain value.
 
+## Why Option-wrapped drafts?
+
+Domain schemas describe *valid finished data* — positive integers (`Schema.Int`), non-empty strings, or required nested records. A half-typed form cannot satisfy those types while the user clears an input or creates a new blank record.
+
+Wrapping leaf values in `Option` separates **what the user currently has in the field** (`Option.none()` when empty, `Option.some(draft)` while editing) from **what the app submits** (strict domain `Type`, decoded only once validation passes).
+
+Similarly, `FormSchema.rows({ id })` assigns a stable internal `RowKey` to every list item instead of using its array index. When you insert, remove, or reorder rows, focus, dirty state, and validation errors stay pinned to the right item instead of shifting onto a neighbor.
+
 ## Explicit decision rule
 
 Every nested struct, union, record, or list of structs must be explicitly decided inside `FormSchema.fromStruct((f) => ...)` so the engine knows how to key rows, isolate edits, and validate leaves.

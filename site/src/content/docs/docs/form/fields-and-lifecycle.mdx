@@ -7,6 +7,15 @@ description: Form lifecycle, server merges, Field path navigation, debounced asy
 
 `Form.make(schema, options?)` returns a scoped `FormApi` holding the reactive `FormModel` (with monotonic `revision`), path-indexed notifiers, async check fibers, and submit orchestration.
 
+### Core concepts
+
+- **`initial` vs. `input` (`isDirty` / `isEdited`):** `initial` is the last confirmed baseline; `input` is the live draft the user edits. `isDirty` compares `input` against `initial`, while `isEdited` tracks whether the user has actively modified the path.
+- **`seed` vs. `source` vs. `commit` / `commitAt`:**
+  - `seed(input)` loads an initial form-encoded draft once.
+  - `source(domain)` merges a fresh server snapshot later — keeping touched local edits under `merge: 'keepLocalEdit'` or replacing them under `'takeSource'`.
+  - `commit(saved)` advances `initial` for the whole form after a save so dirty flags clear; `commitAt(field, next)` advances only the field or row you just saved so unfinished drafts elsewhere stay dirty.
+- **`revealIssues` (`'blur' | 'change' | 'always'`):** controls when validation errors become visible instead of shouting at the user on the first keystroke. Calling `actions.set` (or `useField().set`) marks a field both `edited` and `touched` (a finished pick, so `'blur'` reveals issues immediately); `useTextField` buffers raw typing until valid or blurred.
+
 | Option | Values / notes |
 | --- | --- |
 | `merge` | `'keepLocalEdit'` (preserves touched local edits during `source()` refreshes), `'takeSource'` (overwrites with incoming server data), or a custom merge callback. |
