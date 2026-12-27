@@ -1,5 +1,5 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react';
 import './stage.css';
 
 export interface BeatDef {
@@ -26,9 +26,6 @@ interface ScenarioStageProps {
   readonly accent?: 'sage' | 'peach' | 'mist' | 'cream';
   readonly renderStage: (scenarioId: string, beatIndex: number, playback: PlaybackState) => ReactNode;
 }
-
-const getReducedMotion = () =>
-  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export function Pipe({
   active = false,
@@ -102,21 +99,17 @@ export default function ScenarioStage({
   const [scenarioIdx, setScenarioIdx] = useState(0);
   const [beatIdx, setBeatIdx] = useState(0);
   const [playNonce, setPlayNonce] = useState(0);
-  const [playing, setPlaying] = useState(false);
+  const [inView, setInView] = useState(false);
+  const [userPaused, setUserPaused] = useState(false);
   const [reduced, setReduced] = useState(false);
-  const [userInitiated, setUserInitiated] = useState(false);
-  const [hasEntered, setHasEntered] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const timersRef = useRef<Array<number>>([]);
 
   const scenario = scenarios[scenarioIdx] ?? scenarios[0]!;
-  const beat = scenario.beats[beatIdx] ?? scenario.beats[0]!;
-
-  const clearTimers = useCallback(() => {
-    for (const t of timersRef.current) window.clearTimeout(t);
-    timersRef.current = [];
-  }, []);
+  const scenarioRef = useRef(scenario);
+  scenarioRef.current = scenario;
+  const playing = inView && !userPaused && !reduced;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -124,92 +117,67 @@ export default function ScenarioStage({
     const update = () => {
       setReduced(mq.matches);
       if (mq.matches) {
-        clearTimers();
-        setPlaying(false);
+        setBeatIdx(Math.max(0, scenarioRef.current.beats.length - 1));
       }
     };
     update();
     mq.addEventListener('change', update);
     return () => mq.removeEventListener('change', update);
-  }, [clearTimers]);
+  }, []);
 
-  const startSequence = useCallback(
-    (targetScenario: ScenarioDef) => {
-      clearTimers();
-      if (getReducedMotion()) {
-        setBeatIdx(Math.max(0, targetScenario.beats.length - 1));
-        setPlaying(false);
-        return;
-      }
-      setBeatIdx(0);
-      setPlaying(true);
-      setPlayNonce((n) => n + 1);
-      let elapsed = 0;
-      targetScenario.beats.forEach((b, i) => {
-        if (i === 0) {
-          elapsed += b.durationMs;
-          return;
-        }
-        timersRef.current.push(window.setTimeout(() => setBeatIdx(i), elapsed));
-        elapsed += b.durationMs;
-      });
-      timersRef.current.push(window.setTimeout(() => setPlaying(false), elapsed));
-    },
-    [clearTimers]
-  );
-
-  // Auto-play once when first scrolled into view; initial state is already visible at opacity 1.
+  // Pause background timers when scrolled off-screen; resume automatically when back in view.
   useEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    if (getReducedMotion()) {
-      setHasEntered(true);
-      setBeatIdx(Math.max(0, scenario.beats.length - 1));
-      return;
-    }
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries.some((e) => e.isIntersecting)) {
-          setHasEntered(true);
-          io.disconnect();
-        }
+        setInView(entries.some((e) => e.isIntersecting));
       },
-      { threshold: 0.3 }
+      { threshold: 0.15 }
     );
     io.observe(el);
     return () => io.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Continuously loop through steps while visible and not paused.
   useEffect(() => {
-    if (!hasEntered) return;
-    startSequence(scenario);
-    return clearTimers;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hasEntered, scenarioIdx]);
+    if (!playing) return;
+    const currentBeat = scenario.beats[beatIdx] ?? scenario.beats[0]!;
+    const timer = window.setTimeout(() => {
+      setBeatIdx((prev) => (prev + 1) % scenario.beats.length);
+      setPlayNonce((n) => n + 1);
+    }, currentBeat.durationMs);
+    return () => window.clearTimeout(timer);
+  }, [playing, scenarioIdx, beatIdx, playNonce, scenario.beats]);
 
   const selectScenario = (index: number, focusTab = false) => {
-    setUserInitiated(true);
-    setHasEntered(true);
-    if (index === scenarioIdx) {
-      startSequence(scenarios[index]!);
-    } else {
-      setScenarioIdx(index);
-    }
+    const nextScenario = scenarios[index]!;
+    setAnnouncement(`${nextScenario.label}: ${nextScenario.summary}`);
+    setScenarioIdx(index);
+    setBeatIdx(0);
+    setUserPaused(false);
+    setPlayNonce((n) => n + 1);
     if (focusTab) tabRefs.current[index]?.focus();
   };
 
   const jumpBeat = (index: number) => {
-    clearTimers();
-    setUserInitiated(true);
-    setPlaying(false);
+    const targetBeat = scenario.beats[index];
+    if (targetBeat) setAnnouncement(`Step ${index + 1}: ${targetBeat.label}`);
+    setUserPaused(true);
     setBeatIdx(index);
   };
 
-  const replay = () => {
-    setUserInitiated(true);
-    setHasEntered(true);
-    startSequence(scenario);
+  const togglePlay = () => {
+    setUserPaused((prev) => {
+      const nextPaused = !prev;
+      if (nextPaused) {
+        setAnnouncement(`Paused ${scenario.label}`);
+      } else {
+        setPlayNonce((n) => n + 1);
+        setAnnouncement(`Playing ${scenario.label}`);
+      }
+      return nextPaused;
+    });
   };
 
   const onTabKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, i: number) => {
@@ -231,7 +199,13 @@ export default function ScenarioStage({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="pk-stage" data-accent={accent} ref={rootRef} data-stage-id={id}>
+      <div
+        className="pk-stage"
+        data-accent={accent}
+        ref={rootRef}
+        data-stage-id={id}
+        data-playing={playing ? 'true' : 'false'}
+      >
         <div className="pk-stage-head">
           <div className="pk-stage-tabs" role="tablist" aria-label="Animation scenario">
             {scenarios.map((s, i) => {
@@ -264,7 +238,36 @@ export default function ScenarioStage({
               );
             })}
           </div>
-          <span className="pk-stage-summary">{scenario.summary}</span>
+          <div className="pk-stage-head-meta">
+            <span className="pk-stage-summary">{scenario.summary}</span>
+            {!reduced ? (
+              <button
+                type="button"
+                className="pk-stage-playback"
+                onClick={togglePlay}
+                aria-label={playing ? 'Pause animation' : 'Play animation'}
+                aria-pressed={playing ? 'false' : 'true'}
+                data-paused={playing ? undefined : 'true'}
+              >
+                {playing ? (
+                  <>
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
+                      <rect x="3" y="2.5" width="3.5" height="11" rx="1.2" />
+                      <rect x="9.5" y="2.5" width="3.5" height="11" rx="1.2" />
+                    </svg>
+                    <span>Pause</span>
+                  </>
+                ) : (
+                  <>
+                    <svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor" aria-hidden="true">
+                      <path d="M4 2.8a.9.9 0 0 1 1.38-.76l8.2 5.2a.9.9 0 0 1 0 1.52l-8.2 5.2A.9.9 0 0 1 4 13.2V2.8Z" />
+                    </svg>
+                    <span>Play</span>
+                  </>
+                )}
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div
@@ -288,57 +291,52 @@ export default function ScenarioStage({
         </div>
 
         <div className="pk-stage-foot">
-          <div className="pk-stage-caption" aria-live={userInitiated ? 'polite' : 'off'}>
-            <code className="pk-stage-api">{beat.apiCall}</code>
-            <p>{beat.label}</p>
-          </div>
-          <div className="pk-stage-controls">
-            <div className="pk-stage-dots" role="group" aria-label="Animation steps">
-              {scenario.beats.map((b, i) => {
-                const active = i === beatIdx;
-                const done = i < beatIdx;
-                return (
+          <span className="pk-sr-only" aria-live="polite" aria-atomic="true">
+            {announcement}
+          </span>
+          <ol
+            className="pk-stage-steps"
+            aria-label="Animation steps"
+            style={{ '--step-count': scenario.beats.length } as CSSProperties}
+          >
+            {scenario.beats.map((b, i) => {
+              const active = i === beatIdx;
+              const done = i < beatIdx;
+              return (
+                <li key={`${scenario.id}-${b.apiCall}-${i}`} className="pk-stage-step-item">
                   <button
-                    key={b.apiCall + i}
                     type="button"
-                    className="pk-stage-dot"
-                    aria-label={`Step ${i + 1}: ${b.label}`}
+                    className="pk-stage-step"
                     aria-current={active ? 'step' : undefined}
                     data-done={done || undefined}
                     onClick={() => jumpBeat(i)}
                   >
-                    <span className="pk-stage-dot-track">
-                      {active ? (
-                        <motion.span
-                          key={`${scenario.id}-${i}-${playNonce}-${playing}`}
-                          className="pk-stage-dot-fill"
-                          initial={{ scaleX: playing && !reduced ? 0 : 1 }}
-                          animate={{ scaleX: 1 }}
-                          transition={
-                            playing && !reduced
-                              ? { duration: b.durationMs / 1000, ease: 'linear' }
-                              : { duration: 0.12 }
-                          }
-                        />
-                      ) : null}
+                    <span className="pk-step-head">
+                      <span className="pk-step-num" aria-hidden="true">
+                        {i + 1}
+                      </span>
+                      <code className="pk-step-api">{b.apiCall}</code>
                     </span>
+                    <span className="pk-step-label">{b.label}</span>
+                    {active ? (
+                      <motion.span
+                        key={`${scenario.id}-${i}-${playNonce}-${playing}`}
+                        className="pk-step-progress"
+                        initial={{ scaleX: playing && !reduced ? 0 : 1 }}
+                        animate={{ scaleX: 1 }}
+                        transition={
+                          playing && !reduced
+                            ? { duration: b.durationMs / 1000, ease: 'linear' }
+                            : { duration: 0.14 }
+                        }
+                        aria-hidden="true"
+                      />
+                    ) : null}
                   </button>
-                );
-              })}
-            </div>
-            <button
-              type="button"
-              className="pk-stage-replay"
-              onClick={replay}
-              aria-label="Replay animation"
-              title="Replay"
-            >
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                <path d="M3 3v5h5" />
-              </svg>
-            </button>
-          </div>
+                </li>
+              );
+            })}
+          </ol>
         </div>
       </div>
     </MotionConfig>

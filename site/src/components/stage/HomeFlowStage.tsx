@@ -7,9 +7,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Open & edit',
     summary: 'Place opens the drawer, Form reads Data cache',
     beats: [
-      { label: 'Place opens a scoped drawer for todo #7.', apiCall: "Windows.open('todo-7')", durationMs: 1400 },
-      { label: 'Form seeds directly from the cached query.', apiCall: 'getTodo.read(id)', durationMs: 1500 },
-      { label: 'Editing validates only the touched title field.', apiCall: 'form.edit(title)', durationMs: 1600 },
+      { label: 'Place opens scoped drawer.', apiCall: "Windows.open('todo-7')", durationMs: 1400 },
+      { label: 'Form seeds from cache.', apiCall: 'getTodo.read(7)', durationMs: 1500 },
+      { label: 'Edit validates only title.', apiCall: 'form.edit(title)', durationMs: 1600 },
     ],
   },
   {
@@ -17,10 +17,10 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Minimize mid-save',
     summary: 'Hidden UI keeps drafts while Data finishes saving',
     beats: [
-      { label: 'User saves "Buy oat milk" detached on Data.runs.', apiCall: 'saveTodo.start(todo)', durationMs: 1400 },
-      { label: 'Minimizing hides the drawer without losing state.', apiCall: 'hide="activity"', durationMs: 1600 },
-      { label: 'syncPlaceRuns promotes the running save to a toast.', apiCall: 'syncPlaceRuns(Data)', durationMs: 1600 },
-      { label: 'The save settles and updates the cache entry.', apiCall: 'Todo.at(7) refreshed', durationMs: 1500 },
+      { label: 'Save starts on Data.runs.', apiCall: 'saveTodo.start(todo)', durationMs: 1400 },
+      { label: 'Drawer hides, draft stays.', apiCall: 'hide="activity"', durationMs: 1600 },
+      { label: 'Active save promotes toast.', apiCall: 'syncPlaceRuns(Data)', durationMs: 1600 },
+      { label: 'Save settles, cache refreshes.', apiCall: 'Todo.at(7) refreshed', durationMs: 1500 },
     ],
   },
   {
@@ -28,10 +28,10 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Close while dirty',
     summary: 'guardClose vetoes close until edits are committed',
     beats: [
-      { label: 'The drawer holds unsaved "Buy oat milk" changes.', apiCall: 'dirty = true', durationMs: 1300 },
-      { label: 'Requesting close hits guardClose and stays open.', apiCall: 'guardClose(() => !dirty)', durationMs: 1600 },
-      { label: 'Saving commits the baseline so dirty clears.', apiCall: 'form.commit(saved)', durationMs: 1500 },
-      { label: 'Closing now succeeds and releases the Scope.', apiCall: "Windows.requestClose('todo-7')", durationMs: 1500 },
+      { label: 'Drawer holds unsaved edit.', apiCall: 'dirty = true', durationMs: 1300 },
+      { label: 'Close hits guard veto.', apiCall: 'guardClose()', durationMs: 1600 },
+      { label: 'Commit clears dirty state.', apiCall: 'form.commit(saved)', durationMs: 1500 },
+      { label: 'Close disposes the scope.', apiCall: "requestClose('todo-7')", durationMs: 1500 },
     ],
   },
 ];

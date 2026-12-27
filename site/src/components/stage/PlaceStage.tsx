@@ -7,9 +7,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Minimize & restore',
     summary: 'React 19 <Activity> keeps state intact in the dock',
     beats: [
-      { label: 'Windows.open mounts doc-1 inside <PlaceHost hide="activity">.', apiCall: "Windows.open('doc-1')", durationMs: 1400 },
-      { label: 'Minimizing shrinks doc-1 into the dock with state preserved.', apiCall: "Windows.hide('doc-1')", durationMs: 1700 },
-      { label: 'Showing doc-1 restores the exact draft without remounting.', apiCall: "Windows.show('doc-1')", durationMs: 1600 },
+      { label: 'Open doc-1 in PlaceHost.', apiCall: "Windows.open('doc-1')", durationMs: 1400 },
+      { label: 'Minimize into dock chip.', apiCall: "Windows.hide('doc-1')", durationMs: 1700 },
+      { label: 'Restore with draft intact.', apiCall: "Windows.show('doc-1')", durationMs: 1600 },
     ],
   },
   {
@@ -17,9 +17,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Close guard veto',
     summary: 'Scoped guardClose protects drafts even when minimized',
     beats: [
-      { label: 'doc-1 sits minimized in the dock with unsaved changes.', apiCall: 'guardClose(() => !dirty)', durationMs: 1400 },
-      { label: 'requestClose hits the guard shield and refuses to close.', apiCall: 'requestClose → false', durationMs: 1700 },
-      { label: 'After saving, requestClose succeeds and disposes Scope.', apiCall: 'requestClose → true', durationMs: 1600 },
+      { label: 'doc-1 minimized while dirty.', apiCall: 'guardClose()', durationMs: 1400 },
+      { label: 'Close attempt hits shield.', apiCall: 'requestClose → false', durationMs: 1700 },
+      { label: 'Save, then close cleanly.', apiCall: 'requestClose → true', durationMs: 1600 },
     ],
   },
   {
@@ -27,9 +27,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Scoped views',
     summary: 'props define identity; state updates in place',
     beats: [
-      { label: 'DocView opens with props { id: "doc-1" } on serial #1.', apiCall: 'defineView · serial #1', durationMs: 1400 },
-      { label: 'Switching tab details → history keeps scope serial #1.', apiCall: 'state.tab = "history"', durationMs: 1600 },
-      { label: 'Replacing with a new key opens a fresh scoped instance (#2).', apiCall: 'DocView.key(params)', durationMs: 1600 },
+      { label: 'Open doc-1 on serial #1.', apiCall: 'defineView · #1', durationMs: 1400 },
+      { label: 'Tab change keeps scope #1.', apiCall: "state.tab = 'history'", durationMs: 1600 },
+      { label: 'New key opens serial #2.', apiCall: 'DocView.key(params)', durationMs: 1600 },
     ],
   },
   {
@@ -37,9 +37,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Data run presence',
     summary: 'syncPlaceRuns suppresses toasts while origin is visible',
     beats: [
-      { label: 'While doc-1 is visible, syncPlaceRuns keeps toasts quiet.', apiCall: 'syncPlaceRuns(Data)', durationMs: 1500 },
-      { label: 'Hiding doc-1 releases suppression so the toast appears.', apiCall: 'Plugins.notices(Data)', durationMs: 1700 },
-      { label: 'Closing with cancelOnClose interrupts the stamped run.', apiCall: 'placeRunsPlugin()', durationMs: 1600 },
+      { label: 'Visible origin quiets toast.', apiCall: 'syncPlaceRuns(Data)', durationMs: 1500 },
+      { label: 'Hidden origin shows toast.', apiCall: 'Plugins.notices', durationMs: 1700 },
+      { label: 'Close cancels stamped run.', apiCall: 'placeRunsPlugin()', durationMs: 1600 },
     ],
   },
 ];

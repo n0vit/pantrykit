@@ -36,9 +36,9 @@ const features = [
 ] as const;
 
 const tabs: ReadonlyArray<CodeTab> = [
-  { id: 'groups', label: 'Groups & Guards', file: 'groups.ts', code: placeGroupsTab },
-  { id: 'views', label: 'Scoped Views', file: 'doc-view.ts', code: placeViewsTab },
   { id: 'react', label: 'React 19 Host', file: 'WindowFrame.tsx', lang: 'tsx', code: placeReactTab },
+  { id: 'views', label: 'Scoped Views', file: 'doc-view.ts', code: placeViewsTab },
+  { id: 'groups', label: 'Groups & Guards', file: 'groups.ts', code: placeGroupsTab },
   { id: 'data', label: 'Data Bridge', file: 'bridge.ts', code: placeDataTab },
 ];
 ---

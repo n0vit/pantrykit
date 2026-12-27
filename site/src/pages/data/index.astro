@@ -36,10 +36,10 @@ const features = [
 ] as const;
 
 const tabs: ReadonlyArray<CodeTab> = [
+  { id: 'react', label: 'React Bindings', file: 'TodoCard.tsx', lang: 'tsx', code: dataReactTab },
   { id: 'contracts', label: 'Contracts & RPC', file: 'contracts.ts', code: dataContractsTab },
   { id: 'lanes', label: 'Optimistic & Lanes', file: 'mutations.ts', code: dataLanesTab },
   { id: 'plugins', label: 'Plugins', file: 'plugins.ts', code: dataPluginsTab },
-  { id: 'react', label: 'React Bindings', file: 'TodoCard.tsx', lang: 'tsx', code: dataReactTab },
 ];
 ---
 <Marketing

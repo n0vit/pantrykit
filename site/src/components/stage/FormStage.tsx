@@ -7,9 +7,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Schema & tree',
     summary: 'Edits validate only the changed leaf node',
     beats: [
-      { label: 'FormSchema derives Option-wrapped editable fields.', apiCall: 'FormSchema.fromStruct', durationMs: 1400 },
-      { label: 'Editing title validates only title; siblings stay quiet.', apiCall: 'form.edit(title)', durationMs: 1700 },
-      { label: 'Submit decodes clean domain values via Effect Schema.', apiCall: 'form.submit(save)', durationMs: 1500 },
+      { label: 'Derive Option-wrapped fields.', apiCall: 'FormSchema.fromStruct', durationMs: 1400 },
+      { label: 'Validate only touched leaf.', apiCall: 'form.edit(title)', durationMs: 1700 },
+      { label: 'Submit decodes domain output.', apiCall: 'form.submit(save)', durationMs: 1500 },
     ],
   },
   {
@@ -17,9 +17,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Rows & variants',
     summary: 'Stable keyed rows and narrowed union variants',
     beats: [
-      { label: 'Each row keeps a stable identity independent of array index.', apiCall: 'FormSchema.rows', durationMs: 1400 },
-      { label: 'Adding and reordering rows moves only the affected keys.', apiCall: 'rowEdits.add(...)', durationMs: 1700 },
-      { label: 'Tagged unions narrow cleanly via Field.variant.', apiCall: "Field.variant(note, 'Imported')", durationMs: 1600 },
+      { label: 'Stable identity per row.', apiCall: 'FormSchema.rows', durationMs: 1400 },
+      { label: 'Add/move touches changed keys.', apiCall: 'rowEdits.add()', durationMs: 1700 },
+      { label: 'Narrow tagged union variant.', apiCall: 'Field.variant()', durationMs: 1600 },
     ],
   },
   {
@@ -27,9 +27,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Server sync',
     summary: 'Snapshots refresh clean fields without wiping drafts',
     beats: [
-      { label: 'title is edited locally while servings matches the server.', apiCall: 'dirty: title', durationMs: 1400 },
-      { label: 'A fresh server snapshot arrives with servings = 4.', apiCall: 'form.source(server)', durationMs: 1600 },
-      { label: 'keepLocalEdit glides 4 into servings; title stays locked.', apiCall: "merge: 'keepLocalEdit'", durationMs: 1700 },
+      { label: 'title dirty, servings clean.', apiCall: 'dirty: title', durationMs: 1400 },
+      { label: 'Fresh server snapshot arrives.', apiCall: 'form.source(server)', durationMs: 1600 },
+      { label: 'servings updates; title locked.', apiCall: "'keepLocalEdit'", durationMs: 1700 },
     ],
   },
   {
@@ -37,9 +37,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Persist & check',
     summary: 'Debounced checks and per-row commitAt writes',
     beats: [
-      { label: 'A debounced async check runs before submit decodes.', apiCall: 'checks: [uniqueTitle]', durationMs: 1500 },
-      { label: 'Persist.list saves the changed row and calls commitAt.', apiCall: 'commitAt(ing-2)', durationMs: 1600 },
-      { label: 'Committed row reads clean while other edits stay dirty.', apiCall: 'Persist.list', durationMs: 1600 },
+      { label: 'Debounced async check runs.', apiCall: 'uniqueTitle', durationMs: 1500 },
+      { label: 'Save row, call commitAt.', apiCall: 'commitAt(ing-2)', durationMs: 1600 },
+      { label: 'Saved row turns clean.', apiCall: 'Persist.list', durationMs: 1600 },
     ],
   },
 ];

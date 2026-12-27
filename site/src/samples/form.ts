@@ -1,25 +1,65 @@
-export const formHero = `import { Effect, Option, Schema } from 'effect';
-import { Form, FormSchema } from '@pantrykit/form';
+export const formHero = `import { Option, Schema } from 'effect';
+import { type FieldApi, FormSchema } from '@pantrykit/form';
+import { useField } from '@pantrykit/form/react';
 
 const Recipe = Schema.Struct({
   title: Schema.String.check(Schema.isMinLength(1)),
   servings: Schema.Int.check(Schema.isGreaterThan(0)),
 });
+export const RecipeForm = Recipe.pipe(FormSchema.fromStruct((f) => f));
 
-const RecipeForm = Recipe.pipe(FormSchema.fromStruct((f) => f));
+export function TitleInput(
+  { field }: { readonly field: FieldApi<Option.Option<string>> }
+) {
+  const title = useField(field);
+  const value = Option.getOrElse(Option.flatten(title.value), () => '');
+  return (
+    <label data-dirty={title.isDirty}>
+      <input
+        value={value}
+        onChange={(e) => {
+          const next = e.target.value;
+          title.set(next ? Option.some(next) : Option.none());
+        }}
+        onBlur={title.blur}
+      />
+      {title.issues[0]?.message}
+    </label>
+  );
+}`;
 
-export const submitRecipe = Effect.scoped(
-  Effect.gen(function* () {
-    const form = yield* Form.make(RecipeForm);
-    yield* form.seed(FormSchema.empty(RecipeForm));
-    yield* form.edit(form.field('title'), Option.some('Sourdough'));
-    yield* form.edit(form.field('servings'), Option.some(4));
-    return yield* form.submit((recipe) => saveRecipe(recipe));
-  })
-);`;
+export const formUseFieldTab = `import { Option } from 'effect';
+import type { FormApi } from '@pantrykit/form';
+import { useField, useSubmitState } from '@pantrykit/form/react';
+import type { Recipe, RecipeInput } from './recipe-form.ts';
 
-export const formSchemaTab = `import { Option, Schema } from 'effect';
-import { FormSchema } from '@pantrykit/form';
+// One hook returns value, loading, issues, status, meta, and actions.
+export function RecipeEditor(
+  { form }: { readonly form: FormApi<RecipeInput, Recipe> }
+) {
+  const title = useField(form.field('title'));
+  const submitState = useSubmitState(form);
+  const value = Option.getOrElse(Option.flatten(title.value), () => '');
+
+  return (
+    <form data-submit={submitState._tag} data-dirty={title.isDirty}>
+      <input
+        value={value}
+        onChange={(e) => {
+          const next = e.target.value;
+          title.set(next ? Option.some(next) : Option.none());
+        }}
+        onBlur={title.blur}
+        aria-invalid={title.issues.length > 0}
+      />
+      {title.issues.map((issue, i) => <span key={i}>{issue.message}</span>)}
+      <button type="button" onClick={() => title.reset()}>Reset</button>
+    </form>
+  );
+}`;
+
+export const formSchemaTab = `import { Effect, Option, Schema } from 'effect';
+import { Field, Form, FormSchema, rowEditsOf } from '@pantrykit/form';
 
 const Ingredient = Schema.Struct({
   id: Schema.String,
@@ -44,6 +84,18 @@ export const RecipeForm = Schema.Struct({
     ),
     note: f.note.pipe(FormSchema.variants()),
   }))
+);
+
+export const editRows = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(RecipeForm);
+    const ingredients = form.field('ingredients');
+    const key = rowEditsOf(ingredients).add(
+      { id: Option.some('ing-3'), name: Option.some('Basil'), grams: Option.some(10) },
+      {}
+    );
+    yield* form.edit(Field.at(Field.row(ingredients, key), 'name'), Option.some('Fresh Basil'));
+  })
 );`;
 
 export const formRowsTab = `import { Effect, Option } from 'effect';

@@ -7,10 +7,10 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Cache & dedupe',
     summary: 'Concurrent readers merge into one request',
     beats: [
-      { label: 'List and Detail ask for todo #7 at the same moment.', apiCall: 'getTodo.read(7) × 2', durationMs: 1400 },
-      { label: 'Both readers merge into one in-flight server request.', apiCall: 'in-flight dedupe', durationMs: 1700 },
-      { label: 'Reopening reads straight from cache with zero traffic.', apiCall: 'staleTime: 30s', durationMs: 1500 },
-      { label: 'Invalidating while unwatched marks stale without fetching.', apiCall: 'Data.invalidate([Todo.at(7)])', durationMs: 1600 },
+      { label: 'Two readers request todo #7.', apiCall: 'getTodo.read(7) × 2', durationMs: 1400 },
+      { label: 'Requests merge into one.', apiCall: 'in-flight dedupe', durationMs: 1700 },
+      { label: 'Reopen hits warm cache.', apiCall: 'staleTime: 30s', durationMs: 1500 },
+      { label: 'Invalidate marks entry stale.', apiCall: 'Data.invalidate', durationMs: 1600 },
     ],
   },
   {
@@ -18,9 +18,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Optimistic + lanes',
     summary: 'Shared FIFO lane per tag; parallel across ids',
     beats: [
-      { label: 'save(#7) runs optimistically while toggle(#7) queues behind it.', apiCall: 'optimistic: [edit]', durationMs: 1400 },
-      { label: 'Todo #9 passes independently in its own lane.', apiCall: 'serial: Todo.at(id)', durationMs: 1700 },
-      { label: 'If toggle(#7) fails, only its own patch rolls back.', apiCall: 'rollback on error', durationMs: 1700 },
+      { label: 'save(#7) runs; toggle queues.', apiCall: 'optimistic: [edit]', durationMs: 1400 },
+      { label: 'Todo #9 runs in parallel.', apiCall: 'Todo.at(id)', durationMs: 1700 },
+      { label: 'Failed toggle rolls back.', apiCall: 'rollback on error', durationMs: 1700 },
     ],
   },
   {
@@ -28,9 +28,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Unmounted save',
     summary: 'Writes stay alive on Data.runs after unmount',
     beats: [
-      { label: 'Editor starts a detached save via useMutation(saveTodo).', apiCall: 'saveTodo.start(todo)', durationMs: 1400 },
-      { label: 'Editor unmounts mid-flight; Plugins.notices shows a toast.', apiCall: 'showsRun released', durationMs: 1700 },
-      { label: 'The server confirms and the list updates cleanly.', apiCall: 'RunResult.Success', durationMs: 1600 },
+      { label: 'Editor starts detached save.', apiCall: 'saveTodo.start()', durationMs: 1400 },
+      { label: 'Unmount triggers run toast.', apiCall: 'Plugins.notices', durationMs: 1700 },
+      { label: 'Server settles, list updates.', apiCall: 'RunResult.Success', durationMs: 1600 },
     ],
   },
   {
@@ -38,9 +38,9 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
     label: 'Contracts & live',
     summary: 'HttpApi, RpcGroup, Data.live, and derived queries',
     beats: [
-      { label: 'Typed endpoints feed Data.query and Data.live directly.', apiCall: 'Api.http · Api.rpc', durationMs: 1500 },
-      { label: 'A live RPC event arrives and marks Todo.at(7) stale.', apiCall: 'todoEvents.watch()', durationMs: 1600 },
-      { label: 'Derived openCount recomputes automatically.', apiCall: 'derived .read()', durationMs: 1600 },
+      { label: 'HttpApi and Rpc feed queries.', apiCall: 'Api.http · Api.rpc', durationMs: 1500 },
+      { label: 'Live event marks tag stale.', apiCall: 'todoEvents.watch()', durationMs: 1600 },
+      { label: 'Derived count recomputes.', apiCall: 'derived .read()', durationMs: 1600 },
     ],
   },
 ];
