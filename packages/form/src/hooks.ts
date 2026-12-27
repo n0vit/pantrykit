@@ -78,6 +78,68 @@ export const useFieldActions = <A>(field: FieldApi<A>): FieldActions<A> => {
   );
 };
 
+/**
+ * Combined snapshot and actions for a single field, returned by `useField`.
+ *
+ * Exposes grouped slices (`status`, `meta`, `actions`, `result`) alongside flat convenience
+ * properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`,
+ * `set`, `update`, `blur`, `reset`).
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface UseFieldResult<A> extends FieldActions<A>, FieldStatus, FieldMeta {
+  readonly value: Option.Option<A>;
+  readonly isLoading: boolean;
+  readonly result: AsyncResult.AsyncResult<A, unknown>;
+  readonly issues: ReadonlyArray<FieldIssue>;
+  readonly status: FieldStatus;
+  readonly meta: FieldMeta;
+  readonly actions: FieldActions<A>;
+}
+
+/**
+ * Convenience hook combining `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`,
+ * and `useFieldActions` for a single field.
+ *
+ * Re-renders whenever the field's value, visible issues, or status changes. Prefer the individual
+ * slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldStatus`, `useFieldActions`) when a
+ * component only reads one topic or wants stable action callbacks without re-rendering.
+ *
+ * @stability experimental
+ * @category hooks
+ * @since 0.1.0
+ */
+export const useField = <A>(field: FieldApi<A>): UseFieldResult<A> => {
+  const result = useFieldResult(field);
+  const issues = useFieldIssues(field);
+  const status = useFieldStatus(field);
+  const meta = useFieldMeta(field);
+  const actions = useFieldActions(field);
+
+  return useMemo(
+    () => ({
+      value: AsyncResult.value(result),
+      isLoading: AsyncResult.isInitial(result),
+      result,
+      issues,
+      status,
+      meta,
+      actions,
+      isDirty: status.isDirty,
+      isEdited: status.isEdited,
+      isChecking: status.isChecking,
+      isRequired: meta.isRequired,
+      set: actions.set,
+      update: actions.update,
+      blur: actions.blur,
+      reset: actions.reset,
+    }),
+    [result, issues, status, meta, actions]
+  );
+};
+
 // ---------------------------------------------------------------------------------------------
 // Lists of rows (an array whose element is a struct). Arrays of ids or literals are one value,
 // edited with `set`/`update` like any other (a multi-pick), and have no rows.

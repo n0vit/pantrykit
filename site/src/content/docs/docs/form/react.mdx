@@ -13,11 +13,9 @@ import { Option } from 'effect';
 import { Field, type FieldApi, type FormApi } from '@pantrykit/form';
 import {
   IntegerText,
-  useFieldActions,
+  useField,
   useFieldIssues,
   useFieldRows,
-  useFieldStatus,
-  useFieldValue,
   useFormIssues,
   useSubmitState,
   useTextField,
@@ -43,25 +41,25 @@ const ServingsInput = ({ field }: { readonly field: FieldApi<Option.Option<numbe
 };
 
 export const RecipeEditor = ({ form }: { readonly form: FormApi<RecipeInput, Recipe> }) => {
-  const titleField = form.field('title');
-  const [title] = useFieldValue(titleField);
-  const status = useFieldStatus(titleField);
-  const actions = useFieldActions(titleField);
+  const title = useField(form.field('title'));
   const rows = useFieldRows(form.field('ingredients'));
   const submitState = useSubmitState(form);
   const formIssues = useFormIssues(form);
 
   return (
-    <form data-submit={submitState._tag} data-dirty={status.isDirty}>
+    <form data-submit={submitState._tag} data-dirty={title.isDirty}>
       <input
-        value={Option.getOrElse(Option.flatten(title), () => '')}
+        value={Option.getOrElse(Option.flatten(title.value), () => '')}
         onChange={(e) =>
-          actions.set(
+          title.set(
             e.target.value ? Option.some(e.target.value as RecipeInput['title'] extends Option.Option<infer T> ? T : never) : Option.none()
           )
         }
-        onBlur={actions.blur}
+        onBlur={title.blur}
       />
+      {title.issues.map((issue, i) => (
+        <span key={i}>{issue.message}</span>
+      ))}
       <ServingsInput field={form.field('servings')} />
       <ul>
         {rows.map((row) => {
@@ -82,11 +80,12 @@ export const RecipeEditor = ({ form }: { readonly form: FormApi<RecipeInput, Rec
 
 | Hook | Purpose |
 | --- | --- |
+| `useField(field)` | Combined convenience hook returning `UseFieldResult<A>`: grouped slices (`result`, `status`, `meta`, `actions`) plus flat properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`, `set`, `update`, `blur`, `reset`). Re-renders whenever value, visible issues, or status changes. |
 | `useFieldValue(field)` | Returns `[value: Option<A>, isLoading: boolean]`. |
 | `useFieldResult(field)` | Returns `AsyncResult<A, unknown>` for the field. |
 | `useFieldIssues(field)` | Visible `FieldIssue` list obeying `revealIssues`. |
 | `useFieldStatus(field)` | Returns `{ isDirty, isEdited, isChecking }`. |
-| `useFieldMeta(field)` | Combined metadata slice for rendering labels and state. |
+| `useFieldMeta(field)` | Static schema metadata (`{ isRequired }`). |
 | `useFieldActions(field)` | Stable `{ set, update, blur, reset }` actions. |
 | `useFieldRows(listField)` | Keyed list of `{ key, field }` handles. |
 | `useRowActions(listField)` | Stable `{ add, remove, removeWhere, move }` row mutators. |
@@ -95,6 +94,18 @@ export const RecipeEditor = ({ form }: { readonly form: FormApi<RecipeInput, Rec
 | `useFormIssues(form)` | Form-level validation issues. |
 | `useSourceStatus(form)` | Server `source()` sync state. |
 | `useTextField(field, codec)` | Buffers raw keystrokes for parseable text inputs until valid or blurred. |
+
+## `useField` vs. slice hooks
+
+Reach for `useField(field)` when a control reads value, validation issues, status flags, and actions together and you want one call instead of four imports:
+
+```tsx
+const title = useField(form.field('title'));
+// Flat:    title.value, title.isLoading, title.issues, title.isDirty, title.set, title.blur
+// Grouped: title.result, title.status, title.meta, title.actions
+```
+
+Reach for individual slice hooks when minimizing subscriptions matters: `useFieldActions` never re-renders, `useFieldValue` ignores issue/status churn, and `useFieldIssues` ignores value changes until visible issues change.
 
 ## Text codecs
 

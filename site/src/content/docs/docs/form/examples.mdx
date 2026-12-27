@@ -178,11 +178,9 @@ import { Option } from 'effect';
 import { Field, type FieldApi, type FormApi } from '@pantrykit/form';
 import {
   IntegerText,
-  useFieldActions,
+  useField,
   useFieldIssues,
   useFieldRows,
-  useFieldStatus,
-  useFieldValue,
   useFormIssues,
   useSubmitState,
   useTextField,
@@ -208,25 +206,25 @@ const ServingsInput = ({ field }: { readonly field: FieldApi<Option.Option<numbe
 };
 
 export const RecipeEditor = ({ form }: { readonly form: FormApi<RecipeInput, Recipe> }) => {
-  const titleField = form.field('title');
-  const [title] = useFieldValue(titleField);
-  const status = useFieldStatus(titleField);
-  const actions = useFieldActions(titleField);
+  const title = useField(form.field('title'));
   const rows = useFieldRows(form.field('ingredients'));
   const submitState = useSubmitState(form);
   const formIssues = useFormIssues(form);
 
   return (
-    <form data-submit={submitState._tag} data-dirty={status.isDirty}>
+    <form data-submit={submitState._tag} data-dirty={title.isDirty}>
       <input
-        value={Option.getOrElse(Option.flatten(title), () => '')}
+        value={Option.getOrElse(Option.flatten(title.value), () => '')}
         onChange={(e) =>
-          actions.set(
+          title.set(
             e.target.value ? Option.some(e.target.value as RecipeInput['title'] extends Option.Option<infer T> ? T : never) : Option.none()
           )
         }
-        onBlur={actions.blur}
+        onBlur={title.blur}
       />
+      {title.issues.map((issue, i) => (
+        <span key={i}>{issue.message}</span>
+      ))}
       <ServingsInput field={form.field('servings')} />
       <ul>
         {rows.map((row) => {
