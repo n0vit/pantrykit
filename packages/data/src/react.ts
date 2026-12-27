@@ -18,7 +18,7 @@ import { AsyncResult, Atom, AtomRegistry, type Reactivity } from 'effect/reactiv
 import * as React from 'react';
 import type { Result } from './engine/engine.ts';
 import { follow, type FollowOptions, keeping } from './follow.ts';
-import type { Subscribable } from './observable.ts';
+import type { Subscribable } from '@pantrykit/core';
 import type { Core, Pull, PullData, Source } from './service.ts';
 import type { WriteOp } from './engine/model.ts';
 import { idle, isSettled, type RunResult, type RunState } from './write/runResult.ts';

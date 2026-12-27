@@ -43,21 +43,33 @@ const verifyTarball = (pkgDir, required, disallowedCheck) => {
   return files.size;
 };
 
+const coreDir = path.join(root, 'packages/core');
+const coreDist = path.join(coreDir, 'dist');
 const dataDir = path.join(root, 'packages/data');
 const dataDist = path.join(dataDir, 'dist');
-const formsDir = path.join(root, 'packages/forms');
+const formsDir = path.join(root, 'packages/form');
 const formsDist = path.join(formsDir, 'dist');
+const placeDir = path.join(root, 'packages/place');
+const placeDist = path.join(placeDir, 'dist');
 const pantrykitDir = path.join(root, 'packages/pantrykit');
 const pantrykitDist = path.join(pantrykitDir, 'dist');
 
 // 1. Check built React bundles preserve `'use client'` directive before any import/export.
 checkUseClient(path.join(dataDist, 'react.js'));
 checkUseClient(path.join(formsDist, 'react.js'));
+checkUseClient(path.join(placeDist, 'react.js'));
 checkUseClient(path.join(pantrykitDist, 'data/react.js'));
-checkUseClient(path.join(pantrykitDist, 'forms/react.js'));
+checkUseClient(path.join(pantrykitDist, 'form/react.js'));
+checkUseClient(path.join(pantrykitDist, 'place/react.js'));
 
 const pantrykitRootJs = fs.readFileSync(path.join(pantrykitDist, 'index.js'), 'utf8');
-for (const forbidden of ['@pantrykit/data/react', '@pantrykit/forms/react', "from 'react'", 'from "react"']) {
+for (const forbidden of [
+  '@pantrykit/data/react',
+  '@pantrykit/form/react',
+  '@pantrykit/place/react',
+  "from 'react'",
+  'from "react"',
+]) {
   if (pantrykitRootJs.includes(forbidden)) {
     console.error(`packages/pantrykit/dist/index.js must not import ${forbidden}.`);
     process.exit(1);
@@ -78,21 +90,29 @@ try {
       skipLibCheck: true,
       noEmit: true,
       paths: {
+        '@pantrykit/core': [path.join(coreDist, 'index.d.ts')],
         '@pantrykit/data': [path.join(dataDist, 'index.d.ts')],
         '@pantrykit/data/plugins': [path.join(dataDist, 'plugins/index.d.ts')],
         '@pantrykit/data/react': [path.join(dataDist, 'react.d.ts')],
-        '@pantrykit/forms': [path.join(formsDist, 'index.d.ts')],
-        '@pantrykit/forms/persist': [path.join(formsDist, 'persist/index.d.ts')],
-        '@pantrykit/forms/react': [path.join(formsDist, 'react.d.ts')],
-        '@pantrykit/forms/testing': [path.join(formsDist, 'testing/index.d.ts')],
+        '@pantrykit/form': [path.join(formsDist, 'index.d.ts')],
+        '@pantrykit/form/persist': [path.join(formsDist, 'persist/index.d.ts')],
+        '@pantrykit/form/react': [path.join(formsDist, 'react.d.ts')],
+        '@pantrykit/form/testing': [path.join(formsDist, 'testing/index.d.ts')],
+        '@pantrykit/place': [path.join(placeDist, 'index.d.ts')],
+        '@pantrykit/place/react': [path.join(placeDist, 'react.d.ts')],
+        '@pantrykit/place/data': [path.join(placeDist, 'data/index.d.ts')],
         pantrykit: [path.join(pantrykitDist, 'index.d.ts')],
+        'pantrykit/core': [path.join(pantrykitDist, 'core/index.d.ts')],
         'pantrykit/data': [path.join(pantrykitDist, 'data/index.d.ts')],
         'pantrykit/data/plugins': [path.join(pantrykitDist, 'data/plugins.d.ts')],
         'pantrykit/data/react': [path.join(pantrykitDist, 'data/react.d.ts')],
-        'pantrykit/forms': [path.join(pantrykitDist, 'forms/index.d.ts')],
-        'pantrykit/forms/persist': [path.join(pantrykitDist, 'forms/persist.d.ts')],
-        'pantrykit/forms/react': [path.join(pantrykitDist, 'forms/react.d.ts')],
-        'pantrykit/forms/testing': [path.join(pantrykitDist, 'forms/testing.d.ts')],
+        'pantrykit/form': [path.join(pantrykitDist, 'form/index.d.ts')],
+        'pantrykit/form/persist': [path.join(pantrykitDist, 'form/persist.d.ts')],
+        'pantrykit/form/react': [path.join(pantrykitDist, 'form/react.d.ts')],
+        'pantrykit/form/testing': [path.join(pantrykitDist, 'form/testing.d.ts')],
+        'pantrykit/place': [path.join(pantrykitDist, 'place/index.d.ts')],
+        'pantrykit/place/data': [path.join(pantrykitDist, 'place/data.d.ts')],
+        'pantrykit/place/react': [path.join(pantrykitDist, 'place/react.d.ts')],
         effect: [path.join(root, 'node_modules/effect/dist/index.d.ts')],
         'effect/*': [
           path.join(root, 'node_modules/effect/dist/*/index.d.ts'),
@@ -103,11 +123,135 @@ try {
         'react/jsx-runtime': [path.join(root, 'node_modules/@types/react/jsx-runtime.d.ts')],
       },
     },
-    include: ['check-data.tsx', 'check-forms.tsx', 'check-pantrykit.tsx'],
+    include: ['check-core.ts', 'check-data.tsx', 'check-forms.tsx', 'check-place.tsx', 'check-pantrykit.tsx'],
   };
+
+  const placeCheckSource = `import { Api } from '@pantrykit/data';
+import { bind } from '@pantrykit/data/react';
+import {
+  CurrentPlace,
+  defineGroup,
+  defineView,
+  Place,
+  whenActive,
+} from '@pantrykit/place';
+import { placeRunsPlugin, type PlaceRunMeta, syncPlaceRuns } from '@pantrykit/place/data';
+import {
+  createHosts,
+  PlaceHost,
+  type PlaceHosts,
+  useBeforeClose,
+  usePlaceMutation,
+  usePlaceRunner,
+  usePlaceScope,
+} from '@pantrykit/place/react';
+import { Context, Effect, Option, Schema } from 'effect';
+import { Atom } from 'effect/reactivity';
+
+class Unprovided extends Context.Service<Unprovided, string>()('Unprovided') {}
+
+const Windows = defineGroup('window');
+const runtime = Atom.runtime(Place.layer);
+const hosts = createHosts(runtime);
+
+// @ts-expect-error Hand-forged PlaceHosts object without createHosts brand must be rejected
+export const badHosts: PlaceHosts = { runtime };
+
+export const DocView = defineView('DocView', {
+  params: Schema.Struct({ id: Schema.String, tab: Schema.String }),
+  props: ['id'],
+  setup: ({ props }) => Effect.succeed({ id: props.id }),
+});
+
+class PlaceData extends Api.service<PlaceData>()('PlaceCheckData', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+  meta: {} as PlaceRunMeta,
+  plugins: [placeRunsPlugin<PlaceRunMeta>()],
+}) {}
+class PlainData extends Api.service<PlainData>()('PlainCheckData', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+}) {}
+
+const savePlace = PlaceData.mutation('savePlace', {
+  run: (id: string) => Effect.succeed(id),
+  invalidates: () => [],
+});
+const savePlain = PlainData.mutation('savePlain', {
+  run: (id: string) => Effect.succeed(id),
+  invalidates: () => [],
+});
+const placeDataHooks = bind(PlaceData, Atom.runtime(PlaceData.layer));
+const plainDataHooks = bind(PlainData, Atom.runtime(PlainData.layer));
+
+export const placeProgram = Effect.scoped(
+  Effect.gen(function* () {
+    const tracker = yield* syncPlaceRuns(PlaceData);
+    const scope = yield* Windows.open('a');
+    void (yield* Windows.in('a')(CurrentPlace));
+    void tracker.runsFor(scope.origin).current();
+  })
+);
+
+export const gated = whenActive(Atom.make(true), Atom.make(1), 0);
+
+const Inner = () => {
+  const scope = usePlaceScope();
+  useBeforeClose(() => true);
+  const runInPlace = usePlaceRunner(placeDataHooks.useEffectRunner());
+  const placeSave = usePlaceMutation(placeDataHooks.useMutation(savePlace), {
+    cancelOnClose: true,
+  });
+  // @ts-expect-error usePlaceRunner must reject unprovided service requirements
+  void runInPlace(Unprovided);
+  // @ts-expect-error usePlaceMutation must reject mutations whose meta lacks PlaceRunMeta.origin
+  void usePlaceMutation(plainDataHooks.useMutation(savePlain));
+  void runInPlace(CurrentPlace);
+  void placeSave.start('1');
+  return <span>{Option.isSome(Option.some(scope)) ? scope.origin.slot : ''}</span>;
+};
+
+export const PlaceDemo = () => (
+  <PlaceHost hosts={hosts} group={Windows} slot="a" hide="activity">
+    <Inner />
+  </PlaceHost>
+);
+`;
+
+  const coreCheckSource = `import {
+  Batcher,
+  KeyMap,
+  notify,
+  Observable,
+  type BatcherOptions,
+  type ObservableOptions,
+  type Subscribable as CoreSubscribable,
+  type Waiter,
+} from '@pantrykit/core';
+import type { Api } from '@pantrykit/data';
+import type { Subscribable as FormsSubscribable } from '@pantrykit/form';
+
+const obsOptions: ObservableOptions = { onError: () => {} };
+const batchOptions: BatcherOptions = { onError: () => {} };
+const obs = new Observable(0, obsOptions);
+const coreSub: CoreSubscribable<number> = obs;
+const dataSub: Api.Subscribable<number> = coreSub;
+const formsSub: FormsSubscribable<number> = dataSub;
+const roundTrip: CoreSubscribable<number> = formsSub;
+
+const batcher = new Batcher(batchOptions);
+const waiter: Waiter = { done: () => true, wake: () => {} };
+const map = new KeyMap<string>();
+map.set({ a: 1 }, 'v');
+notify((n) => void n, roundTrip.current());
+void batcher;
+void waiter;
+`;
 
   const dataCheckSource = `import { Effect, Option, Stream } from 'effect';
 import { Atom } from 'effect/reactivity';
+import { Batcher, KeyMap, notify, Observable } from '@pantrykit/core';
 import { Api, RunResult } from '@pantrykit/data';
 import * as Plugins from '@pantrykit/data/plugins';
 import { bind } from '@pantrykit/data/react';
@@ -172,10 +316,10 @@ import {
   type FormFact,
   type FormPlugin,
   type Subscribable,
-} from '@pantrykit/forms';
-import { makeRunner, Persist, type Runner } from '@pantrykit/forms/persist';
-import { useFieldRows, useFieldValue, useFormIssues, useSubmitState } from '@pantrykit/forms/react';
-import { FormTest } from '@pantrykit/forms/testing';
+} from '@pantrykit/form';
+import { makeRunner, Persist, type Runner } from '@pantrykit/form/persist';
+import { useFieldRows, useFieldValue, useFormIssues, useSubmitState } from '@pantrykit/form/react';
+import { FormTest } from '@pantrykit/form/testing';
 
 const TagId = Schema.String.pipe(Schema.brand('TagId'));
 const Nested = Schema.Struct({ label: Schema.String });
@@ -244,21 +388,39 @@ export const FormsDemo = ({ form }: { readonly form: FormApi<ItemInput, ItemOutp
 };
 `;
 
-  const pantrykitCheckSource = `import { Effect, Option, Schema } from 'effect';
+  const pantrykitCheckSource = `import { Effect, Layer, Option, Schema } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { Data as RootData, Forms as RootForms } from 'pantrykit';
+import {
+  Core as RootCore,
+  Data as RootData,
+  Form as RootForm,
+  Place as RootPlace,
+} from 'pantrykit';
+import { Observable } from 'pantrykit/core';
 import { Api, RunResult } from 'pantrykit/data';
 import * as Plugins from 'pantrykit/data/plugins';
 import { bind } from 'pantrykit/data/react';
-import { Form, FormSchema, type FormApi } from 'pantrykit/forms';
-import { makeRunner, Persist } from 'pantrykit/forms/persist';
-import { useFieldValue, useTextField } from 'pantrykit/forms/react';
-import { FormTest } from 'pantrykit/forms/testing';
+import { Form, FormSchema, type FormApi } from 'pantrykit/form';
+import { makeRunner, Persist } from 'pantrykit/form/persist';
+import { useFieldValue, useTextField } from 'pantrykit/form/react';
+import { FormTest } from 'pantrykit/form/testing';
+import { defineGroup, Place } from 'pantrykit/place';
+import { placeRunsPlugin, type PlaceRunMeta, syncPlaceRuns } from 'pantrykit/place/data';
+import { createHosts, PlaceHost, type PlaceHosts } from 'pantrykit/place/react';
+
+const obs = new Observable(0);
+const Windows = defineGroup('window');
+const placeRuntime = Atom.runtime(Place.layer);
+const hosts = createHosts(placeRuntime);
+
+// @ts-expect-error Hand-forged PlaceHosts object without createHosts brand must be rejected via pantrykit/place/react
+export const badHosts: PlaceHosts = { runtime: placeRuntime };
 
 class U1 extends Api.service<U1>()('U1', {
   staleTime: '1 minute',
   gcTime: '5 minutes',
-  plugins: [Plugins.retry({ times: 1 })],
+  meta: {} as PlaceRunMeta,
+  plugins: [Plugins.retry({ times: 1 }), placeRunsPlugin<PlaceRunMeta>()],
 }) {}
 class U2 extends Api.service<U2>()('U2', { staleTime: '1 minute', gcTime: '5 minutes' }) {}
 
@@ -268,24 +430,27 @@ U1.mutation('badTarget', { run: () => Effect.void, invalidates: () => [other] })
 
 const Nested = Schema.Struct({ label: Schema.String });
 const BadSchema = Schema.Struct({ nested: Nested });
-// @ts-expect-error Undecided nested struct must remain rejected via pantrykit/forms
+// @ts-expect-error Undecided nested struct must remain rejected via pantrykit/form
 BadSchema.pipe(FormSchema.fromStruct((f) => f));
 
 export const OkSchema = Schema.Struct({ title: Schema.String }).pipe(
   FormSchema.fromStruct((f) => f)
 );
-export const rootRefs = [RootData.Api, RootForms.Form];
+export const rootRefs = [RootCore.Observable, RootData.Api, RootForm.Form, RootPlace.Place];
 export const hooks = bind(U1, Atom.runtime(U1.layer));
 export const runDemo = Effect.scoped(
   Effect.gen(function* () {
+    void (yield* syncPlaceRuns(U1));
+    yield* Windows.open('u');
     const form = yield* Form.make(OkSchema);
     const runner = makeRunner();
     yield* Persist.field(form, form.field('title'), { runner, write: () => Effect.void });
     const harness = yield* FormTest.make(OkSchema);
     void harness.replay();
+    void obs.current();
     return RunResult.idle;
   })
-);
+).pipe(Effect.provide(Layer.mergeAll(Place.layer, U1.layer)));
 export const UmbrellaDemo = ({
   form,
 }: {
@@ -293,24 +458,30 @@ export const UmbrellaDemo = ({
 }) => {
   const [title] = useFieldValue(form.field('title'));
   void useTextField;
-  return <span>{Option.getOrElse(title, () => '')}</span>;
+  return (
+    <PlaceHost hosts={hosts} group={Windows} slot="u" hide="activity">
+      <span>{Option.getOrElse(title, () => '')}</span>
+    </PlaceHost>
+  );
 };
 `;
 
   fs.writeFileSync(path.join(tmpDir, 'tsconfig.json'), JSON.stringify(consumerTsconfig, null, 2));
+  fs.writeFileSync(path.join(tmpDir, 'check-core.ts'), coreCheckSource);
   fs.writeFileSync(path.join(tmpDir, 'check-data.tsx'), dataCheckSource);
   fs.writeFileSync(path.join(tmpDir, 'check-forms.tsx'), formsCheckSource);
+  fs.writeFileSync(path.join(tmpDir, 'check-place.tsx'), placeCheckSource);
   fs.writeFileSync(path.join(tmpDir, 'check-pantrykit.tsx'), pantrykitCheckSource);
   execFileSync(tscBin, ['-p', path.join(tmpDir, 'tsconfig.json')], { stdio: 'inherit' });
 
-  // Strict check of @pantrykit/forms emitted declarations with skipLibCheck disabled.
+  // Strict check of @pantrykit/core, @pantrykit/form, @pantrykit/place, and pantrykit emitted declarations with skipLibCheck disabled.
   const formsStrictTsconfig = {
     ...consumerTsconfig,
     compilerOptions: {
       ...consumerTsconfig.compilerOptions,
       skipLibCheck: false,
     },
-    include: ['check-forms.tsx'],
+    include: ['check-core.ts', 'check-forms.tsx', 'check-place.tsx', 'check-pantrykit.tsx'],
   };
   fs.writeFileSync(
     path.join(tmpDir, 'tsconfig.forms-strict.json'),
@@ -322,6 +493,20 @@ export const UmbrellaDemo = ({
 }
 
 // 3. Verify npm pack tarball surfaces have required files and exclude tests and legacy code.
+const coreFiles = verifyTarball(
+  coreDir,
+  [
+    'dist/index.js',
+    'dist/index.d.ts',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'LLMS.md',
+    'LICENSE',
+    'README.md',
+  ],
+  (packed) => packed.includes('.test.') || packed.startsWith('test/')
+);
+
 const dataFiles = verifyTarball(
   dataDir,
   [
@@ -365,25 +550,51 @@ const formsFiles = verifyTarball(
   (packed) => packed.includes('.test.') || packed.startsWith('test/')
 );
 
+const placeFiles = verifyTarball(
+  placeDir,
+  [
+    'dist/index.js',
+    'dist/index.d.ts',
+    'dist/react.js',
+    'dist/react.d.ts',
+    'dist/data/index.js',
+    'dist/data/index.d.ts',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'LLMS.md',
+    'LICENSE',
+    'README.md',
+  ],
+  (packed) => packed.includes('.test.') || packed.startsWith('test/')
+);
+
 const pantrykitFiles = verifyTarball(
   pantrykitDir,
   [
     'dist/index.js',
     'dist/index.d.ts',
+    'dist/core/index.js',
+    'dist/core/index.d.ts',
     'dist/data/index.js',
     'dist/data/index.d.ts',
     'dist/data/plugins.js',
     'dist/data/plugins.d.ts',
     'dist/data/react.js',
     'dist/data/react.d.ts',
-    'dist/forms/index.js',
-    'dist/forms/index.d.ts',
-    'dist/forms/persist.js',
-    'dist/forms/persist.d.ts',
-    'dist/forms/react.js',
-    'dist/forms/react.d.ts',
-    'dist/forms/testing.js',
-    'dist/forms/testing.d.ts',
+    'dist/form/index.js',
+    'dist/form/index.d.ts',
+    'dist/form/persist.js',
+    'dist/form/persist.d.ts',
+    'dist/form/react.js',
+    'dist/form/react.d.ts',
+    'dist/form/testing.js',
+    'dist/form/testing.d.ts',
+    'dist/place/index.js',
+    'dist/place/index.d.ts',
+    'dist/place/data.js',
+    'dist/place/data.d.ts',
+    'dist/place/react.js',
+    'dist/place/react.d.ts',
     'AGENTS.md',
     'CLAUDE.md',
     'LLMS.md',
@@ -412,8 +623,10 @@ try {
       stdio: 'inherit',
     });
   };
+  installTarball(coreDir, '@pantrykit/core');
   installTarball(dataDir, '@pantrykit/data');
-  installTarball(formsDir, '@pantrykit/forms');
+  installTarball(formsDir, '@pantrykit/form');
+  installTarball(placeDir, '@pantrykit/place');
   installTarball(pantrykitDir, 'pantrykit');
   for (const dep of ['effect', '@effect', 'react', 'react-dom']) {
     const src = path.join(root, 'node_modules', dep);
@@ -429,21 +642,52 @@ try {
 import assert from 'node:assert/strict';
 import { Effect, Option, Stream } from 'effect';
 import { Atom } from 'effect/reactivity';
+import { Batcher, KeyMap, notify, Observable } from '@pantrykit/core';
 import { Api, RunResult } from '@pantrykit/data';
 import * as Plugins from '@pantrykit/data/plugins';
 import { bind } from '@pantrykit/data/react';
-import { Form } from '@pantrykit/forms';
-import { Persist } from '@pantrykit/forms/persist';
-import { useTextField } from '@pantrykit/forms/react';
-import { FormTest } from '@pantrykit/forms/testing';
-import { Data as UmbrellaData, Forms as UmbrellaForms } from 'pantrykit';
+import { Form } from '@pantrykit/form';
+import { Persist } from '@pantrykit/form/persist';
+import { useTextField } from '@pantrykit/form/react';
+import { FormTest } from '@pantrykit/form/testing';
+import { Place, defineView } from '@pantrykit/place';
+import { placeRunsPlugin, syncPlaceRuns } from '@pantrykit/place/data';
+import { PlaceHost, createHosts } from '@pantrykit/place/react';
+import {
+  Core as UmbrellaCore,
+  Data as UmbrellaData,
+  Form as UmbrellaForm,
+  Place as UmbrellaPlace,
+} from 'pantrykit';
+import { Observable as PCoreObs } from 'pantrykit/core';
 import { Api as PApi, RunResult as PRunResult } from 'pantrykit/data';
 import * as PPlugins from 'pantrykit/data/plugins';
 import { bind as pBind } from 'pantrykit/data/react';
-import { Form as PForm } from 'pantrykit/forms';
-import { Persist as PPersist } from 'pantrykit/forms/persist';
-import { useTextField as pUseTextField } from 'pantrykit/forms/react';
-import { FormTest as PFormTest } from 'pantrykit/forms/testing';
+import { Form as PForm } from 'pantrykit/form';
+import { Persist as PPersist } from 'pantrykit/form/persist';
+import { useTextField as pUseTextField } from 'pantrykit/form/react';
+import { FormTest as PFormTest } from 'pantrykit/form/testing';
+import { Place as PPlace } from 'pantrykit/place';
+import { placeRunsPlugin as pPlaceRunsPlugin } from 'pantrykit/place/data';
+import { PlaceHost as PPlaceHost } from 'pantrykit/place/react';
+import { Layer, Schema } from 'effect';
+
+const coreObs = new Observable(1);
+const coreSeen = [];
+const stopCore = coreObs.subscribe((v) => coreSeen.push(v));
+const coreBatcher = new Batcher();
+coreBatcher.run(() => {
+  coreObs.set(2);
+  coreBatcher.enqueue(() => coreObs.set(3));
+});
+stopCore();
+assert.deepEqual(coreSeen, [2, 3]);
+const coreMap = new KeyMap();
+coreMap.set({ k: 1 }, 'ok');
+assert.equal(coreMap.get({ k: 1 }), 'ok');
+let notified;
+notify((v) => { notified = v; }, 'hi');
+assert.equal(notified, 'hi');
 
 class S extends Api.service()('Smoke', {
   staleTime: '1 minute',
@@ -463,8 +707,16 @@ assert.equal(typeof Form.make, 'function');
 assert.equal(typeof Persist.field, 'function');
 assert.equal(typeof useTextField, 'function');
 assert.equal(typeof FormTest.make, 'function');
+assert.equal(typeof PlaceHost, 'function');
+assert.equal(typeof createHosts, 'function');
+assert.equal(typeof defineView, 'function');
+assert.equal(typeof placeRunsPlugin, 'function');
+assert.equal(typeof syncPlaceRuns, 'function');
+assert.equal(UmbrellaCore.Observable, Observable);
 assert.equal(UmbrellaData.Api, Api);
-assert.equal(UmbrellaForms.Form, Form);
+assert.equal(UmbrellaForm.Form, Form);
+assert.equal(UmbrellaPlace.Place, Place);
+assert.equal(PCoreObs, Observable);
 assert.equal(PApi, Api);
 assert.equal(PRunResult, RunResult);
 assert.equal(PPlugins.retry, Plugins.retry);
@@ -473,6 +725,44 @@ assert.equal(PForm, Form);
 assert.equal(PPersist, Persist);
 assert.equal(pUseTextField, useTextField);
 assert.equal(PFormTest, FormTest);
+assert.equal(PPlace, Place);
+assert.equal(pPlaceRunsPlugin, placeRunsPlugin);
+assert.equal(PPlaceHost, PlaceHost);
+
+const Windows = Place.group('window');
+const smokeView = defineView('SmokeView', {
+  params: Schema.Struct({ id: Schema.String, tab: Schema.String }),
+  props: ['id'],
+  setup: ({ props }) => Effect.succeed(props.id),
+});
+assert.equal(typeof smokeView.open, 'function');
+
+class PlaceS extends Api.service()('PlaceSmoke', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+  plugins: [placeRunsPlugin()],
+}) {}
+const placeMut = PlaceS.mutation('save', {
+  run: (v) => Effect.succeed(v),
+  invalidates: () => [],
+});
+const placeOut = await Effect.runPromise(
+  Effect.scoped(
+    Effect.gen(function* () {
+      const tracker = yield* syncPlaceRuns(PlaceS);
+      const scope = yield* Windows.open('doc-1');
+      let dirty = true;
+      scope.beforeClose(() => !dirty);
+      const blocked = yield* Windows.requestClose('doc-1');
+      const run = yield* Windows.in('doc-1')(placeMut.start('ok'));
+      const val = yield* run.join;
+      dirty = false;
+      const closed = yield* Windows.requestClose('doc-1');
+      return { blocked, closed, val, origin: run.meta.origin.slot, tracked: tracker.runsFor(scope.origin).current().length };
+    })
+  ).pipe(Effect.provide(Layer.mergeAll(Place.layer, PlaceS.layer)))
+);
+assert.deepEqual(placeOut, { blocked: false, closed: true, val: 'ok', origin: 'doc-1', tracked: 1 });
 
 const out = await Effect.runPromise(
   Effect.gen(function* () {
@@ -500,5 +790,5 @@ console.log('Tarball consumer ESM smoke passed.');
 }
 
 console.log(
-  `Dist & pack verification passed (@pantrykit/data: ${dataFiles} files, @pantrykit/forms: ${formsFiles} files, pantrykit: ${pantrykitFiles} files).`
+  `Dist & pack verification passed (@pantrykit/core: ${coreFiles} files, @pantrykit/data: ${dataFiles} files, @pantrykit/form: ${formsFiles} files, @pantrykit/place: ${placeFiles} files, pantrykit: ${pantrykitFiles} files).`
 );

@@ -1,7 +1,7 @@
 {
   "name": "pantrykit",
   "version": "0.1.0",
-  "description": "Effect-first application toolkit combining @pantrykit/data and @pantrykit/forms with subpath re-exports",
+  "description": "Effect-first application toolkit combining @pantrykit/core, @pantrykit/data, @pantrykit/form, and @pantrykit/place with subpath re-exports",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -20,10 +20,13 @@
     "effect",
     "effect-ts",
     "pantrykit",
+    "core",
     "data",
-    "forms",
+    "form",
+    "place",
     "cache",
     "schema",
+    "lifecycle",
     "react"
   ],
   "sideEffects": false,
@@ -32,6 +35,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./core": {
+      "types": "./dist/core/index.d.ts",
+      "import": "./dist/core/index.js"
     },
     "./data": {
       "types": "./dist/data/index.d.ts",
@@ -45,21 +52,33 @@
       "types": "./dist/data/react.d.ts",
       "import": "./dist/data/react.js"
     },
-    "./forms": {
-      "types": "./dist/forms/index.d.ts",
-      "import": "./dist/forms/index.js"
+    "./form": {
+      "types": "./dist/form/index.d.ts",
+      "import": "./dist/form/index.js"
     },
-    "./forms/persist": {
-      "types": "./dist/forms/persist.d.ts",
-      "import": "./dist/forms/persist.js"
+    "./form/persist": {
+      "types": "./dist/form/persist.d.ts",
+      "import": "./dist/form/persist.js"
     },
-    "./forms/react": {
-      "types": "./dist/forms/react.d.ts",
-      "import": "./dist/forms/react.js"
+    "./form/react": {
+      "types": "./dist/form/react.d.ts",
+      "import": "./dist/form/react.js"
     },
-    "./forms/testing": {
-      "types": "./dist/forms/testing.d.ts",
-      "import": "./dist/forms/testing.js"
+    "./form/testing": {
+      "types": "./dist/form/testing.d.ts",
+      "import": "./dist/form/testing.js"
+    },
+    "./place": {
+      "types": "./dist/place/index.d.ts",
+      "import": "./dist/place/index.js"
+    },
+    "./place/data": {
+      "types": "./dist/place/data.d.ts",
+      "import": "./dist/place/data.js"
+    },
+    "./place/react": {
+      "types": "./dist/place/react.d.ts",
+      "import": "./dist/place/react.js"
     }
   },
   "files": [
@@ -88,13 +107,15 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ai-docs/tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@pantrykit/data": "^0.1.0",
-    "@pantrykit/forms": "^0.1.0"
+    "@pantrykit/core": "^0.1.0",
+    "@pantrykit/data": "^0.1.1",
+    "@pantrykit/form": "^0.1.0",
+    "@pantrykit/place": "^0.1.0"
   },
   "peerDependencies": {
     "@effect/atom-react": "^4.1.5",
     "effect": "^4.1.5",
-    "react": "^19.0.0"
+    "react": "^19.2.0"
   },
   "peerDependenciesMeta": {
     "@effect/atom-react": {

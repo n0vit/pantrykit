@@ -8,7 +8,7 @@ import {
   FormSchema,
   issuesOf,
   rowKeysOf,
-} from '../../../packages/forms/src/index.ts';
+} from '../../../packages/form/src/index.ts';
 
 const Row = Schema.Struct({
   id: Schema.String,

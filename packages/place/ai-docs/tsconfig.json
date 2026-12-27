@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "extends": "../tsconfig.json",
+  "include": ["src/**/*.ts", "src/**/*.tsx"],
+  "exclude": [],
+  "compilerOptions": {
+    "noEmit": true,
+    "types": [],
+    "paths": {
+      "@pantrykit/core": ["../../core/src/index.ts"],
+      "@pantrykit/data": ["../../data/src/index.ts"],
+      "@pantrykit/data/plugins": ["../../data/src/plugins/index.ts"],
+      "@pantrykit/data/react": ["../../data/src/react.ts"],
+      "@pantrykit/place": ["../src/index.ts"],
+      "@pantrykit/place/react": ["../src/react.tsx"],
+      "@pantrykit/place/data": ["../src/data/index.ts"]
+    }
+  }
+}

@@ -19,6 +19,21 @@ let ids = 0;
 export const nextId = () => ++ids;
 
 /**
+ * Sentinel used when indexing unkeyed tags in `KeyMap` without allocating `Option`.
+ *
+ * @internal
+ */
+export const NO_KEY = Symbol('NoKey');
+
+/**
+ * Extracts a flat map key from a tag's optional key.
+ *
+ * @internal
+ */
+export const tagKeyOf = (key: Option.Option<unknown>): unknown =>
+  Option.isNone(key) ? NO_KEY : key.value;
+
+/**
  * Caches Effect span arguments per operation id.
  *
  * @internal
@@ -178,6 +193,22 @@ export interface Hooks<R = never> {
     call: { readonly op: SourceOp; readonly key: unknown },
     fetch: Effect.Effect<A, E, R>
   ): Effect.Effect<A, E, R>;
+  /**
+   * Runs synchronously when a mutation `Run` is created — before `Data.runs` tracks it and
+   * before it enters any `serial` lane — with access to the caller fiber's `context`.
+   * Returned key/value pairs merge into `run.meta`. For deduped joiners, `runStart` also runs
+   * with a caller-scoped `cancel` and `onFinish`; returned meta patches are ignored because the
+   * shared run's `meta` is already established. Call `onFinish` to detach resources when the run
+   * settles (if already settled, it runs immediately).
+   */
+  readonly runStart?: (call: {
+    readonly op: WriteOp;
+    readonly input: unknown;
+    readonly meta: unknown;
+    readonly context: Context.Context<never>;
+    readonly cancel: Effect.Effect<void>;
+    readonly onFinish: (cleanup: () => void) => void;
+  }) => Record<string, unknown> | void;
   /**
    * Goes around every execution of a mutation, in its lane and before anything is sent. For one
    * that answers with a stream, `run` pulls the whole stream.

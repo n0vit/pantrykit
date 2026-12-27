@@ -2,12 +2,11 @@
  * How a mutation runs: show the optimistic edits, wait for the lane, run, then settle the cache.
  * The cache settles before the run does, so whoever hears of a success reads a correct cache.
  */
+import { KeyMap, Observable } from '@pantrykit/core';
 import { Context, Deferred, Effect, Exit, Fiber, Option, Queue, Stream } from 'effect';
 import type { Engine, Entry, Write } from '../engine/engine.ts';
 import { EMPTY_ARRAY } from '../engine/entry.ts';
-import { KeyMap, tagKeyOf } from '../engine/keymap.ts';
-import { makeSpanCache, type SeedWrite, type WriteOp } from '../engine/model.ts';
-import { Observable } from '../observable.ts';
+import { makeSpanCache, type SeedWrite, tagKeyOf, type WriteOp } from '../engine/model.ts';
 import { interrupted, queued, running } from './runResult.ts';
 import { isSettled, makeRuns, type Run, type Runs, type RunState, stateOf } from './runs.ts';
 import { holdingNone, makeLanes } from './serial.ts';
@@ -40,7 +39,9 @@ interface Begin {
 interface ActiveRun {
   readonly run: Run<any, any, any, any, any>;
   readonly elements: Set<(value: unknown) => Effect.Effect<void>>;
+  readonly addCleanup: (fn: () => void) => void;
   callers: number;
+  holds: number;
   detached: boolean;
 }
 
@@ -83,6 +84,45 @@ export const makeWriter = (
       detach: boolean,
       element?: (value: unknown) => Effect.Effect<void>
     ): { readonly active: ActiveRun; readonly immediate: Exit.Exit<unknown, unknown> | undefined } => {
+      const makeInterruptedActive = (
+        runMeta: object,
+        runCancel: Effect.Effect<void>
+      ): { readonly active: ActiveRun; readonly immediate: Exit.Exit<unknown, unknown> } => {
+        const exit = Exit.interrupt();
+        const interruptedState = new Observable<RunState<unknown, unknown, unknown>>(interrupted);
+        const interruptedEnded = Deferred.makeUnsafe<unknown, unknown>();
+        Deferred.doneUnsafe(interruptedEnded, exit);
+        const interruptedRun: Run<any, any, any, any, any> = {
+          id: ++ids,
+          mutation: { id: op.id, label: op.label },
+          input,
+          meta: runMeta,
+          retryOf,
+          state: interruptedState,
+          join: Deferred.await(interruptedEnded),
+          cancel: runCancel,
+          retry: Effect.suspend(() =>
+            detached({
+              op,
+              input,
+              meta: runMeta,
+              retryOf: Option.some(Option.getOrElse(retryOf, () => interruptedRun.id)),
+            })
+          ),
+        };
+        return {
+          active: {
+            run: interruptedRun,
+            elements: new Set(),
+            addCleanup: (fn) => safely(op, 'runStart cleanup', fn, undefined),
+            callers: detach ? 0 : 1,
+            holds: 0,
+            detached: detach,
+          },
+          immediate: exit,
+        };
+      };
+
       const deduped =
         engine.isOpen() && (detach || Context.get(context, Within).length === 0)
           ? dedupeKey(op, input)
@@ -90,6 +130,48 @@ export const makeWriter = (
       if (deduped !== undefined) {
         const known = inFlight.get(op.id)?.get(deduped.key);
         if (known !== undefined && !isSettled(known.run.state.current())) {
+          const joinerHooks = engine.runStartHooksOf(op);
+          if (joinerHooks.length > 0) {
+            let joinerCancelled = false;
+            let joinerHeld = false;
+            const joinerCleanups: Array<() => void> = [];
+            const joinerCancel = Effect.suspend(() => {
+              if (joinerHeld) {
+                joinerHeld = false;
+                known.holds--;
+                return known.holds <= 0 ? known.run.cancel : Effect.void;
+              }
+              joinerCancelled = true;
+              return Effect.void;
+            });
+            for (const hooks of joinerHooks) {
+              safely<Record<string, unknown> | void>(
+                op,
+                'runStart',
+                () =>
+                  hooks.runStart!({
+                    op,
+                    input,
+                    meta,
+                    context,
+                    cancel: joinerCancel,
+                    onFinish: (fn) => {
+                      joinerCleanups.push(fn);
+                    },
+                  }),
+                undefined
+              );
+            }
+            if (joinerCancelled) {
+              for (const fn of joinerCleanups) safely(op, 'runStart cleanup', fn, undefined);
+              return makeInterruptedActive(meta, Effect.void);
+            }
+            known.holds++;
+            joinerHeld = true;
+            for (const fn of joinerCleanups) known.addCleanup(fn);
+          } else {
+            known.holds++;
+          }
           if (detach) known.detached = true;
           else known.callers++;
           if (element !== undefined) known.elements.add(element);
@@ -104,9 +186,27 @@ export const makeWriter = (
       let fiber: Fiber.Fiber<unknown, unknown> | undefined;
       let cancelled = false;
       let immediate: Exit.Exit<unknown, unknown> | undefined;
+      let cleanedUp = false;
+      let cleanups: Array<() => void> | undefined;
+      const addCleanup = (fn: () => void) => {
+        if (cleanedUp) {
+          safely(op, 'runStart cleanup', fn, undefined);
+          return;
+        }
+        (cleanups ??= []).push(fn);
+      };
+      const runCleanups = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        if (cleanups === undefined) return;
+        const pending = cleanups;
+        cleanups = undefined;
+        for (const fn of pending) safely(op, 'runStart cleanup', fn, undefined);
+      };
+      let run: Run<any, any, any, any, any> | undefined;
 
       const clearInFlight = () => {
-        if (deduped === undefined) return;
+        if (deduped === undefined || run === undefined) return;
         const byOp = inFlight.get(op.id);
         if (byOp === undefined) return;
         if (byOp.get(deduped.key)?.run === run) {
@@ -115,39 +215,86 @@ export const makeWriter = (
         }
       };
 
-      const run: Run<any, any, any, any, any> = {
+      const cancel = Effect.suspend(() => {
+        cancelled = true;
+        clearInFlight();
+        return fiber === undefined ? Effect.void : Effect.asVoid(Fiber.interrupt(fiber));
+      });
+
+      if (!engine.isOpen()) {
+        return makeInterruptedActive(meta, cancel);
+      }
+
+      let active: ActiveRun | undefined;
+      let starterHeld = true;
+      const starterCancel = Effect.suspend(() => {
+        if (!starterHeld) return Effect.void;
+        starterHeld = false;
+        if (active !== undefined) {
+          active.holds--;
+          if (active.holds > 0) return Effect.void;
+        }
+        return cancel;
+      });
+
+      // Evaluate per-operation plugin hooks before registering in `runs` or `inFlight` so a setup throw leaves no stuck state.
+      const mHooks = engine.mutationHooksOf(op);
+      const startHooks = engine.runStartHooksOf(op);
+      let resolvedMeta = meta;
+      for (const hooks of startHooks) {
+        const patch = safely<Record<string, unknown> | void>(
+          op,
+          'runStart',
+          () =>
+            hooks.runStart!({
+              op,
+              input,
+              meta: resolvedMeta,
+              context,
+              cancel: starterCancel,
+              onFinish: addCleanup,
+            }),
+          undefined
+        );
+        if (patch !== undefined && patch !== null && typeof patch === 'object') {
+          resolvedMeta = { ...resolvedMeta, ...patch };
+        }
+      }
+
+      const createdRun: Run<any, any, any, any, any> = {
         id: ++ids,
         mutation: { id: op.id, label: op.label },
         input,
-        meta,
+        meta: resolvedMeta,
         retryOf,
         state,
         join: Deferred.await(ended),
-        cancel: Effect.suspend(() => {
-          cancelled = true;
-          clearInFlight();
-          return fiber === undefined ? Effect.void : Effect.asVoid(Fiber.interrupt(fiber));
-        }),
+        cancel,
         retry: Effect.suspend(() =>
-          detached({ op, input, meta, retryOf: Option.some(Option.getOrElse(retryOf, () => run.id)) })
+          detached({
+            op,
+            input,
+            meta: resolvedMeta,
+            retryOf: Option.some(Option.getOrElse(retryOf, () => createdRun.id)),
+          })
         ),
       };
-      const active: ActiveRun = {
-        run,
+      run = createdRun;
+      active = {
+        run: createdRun,
         elements,
+        addCleanup,
         callers: detach ? 0 : 1,
+        holds: 1,
         detached: detach,
       };
-      if (!engine.isOpen()) {
-        // A run kept from before the service closed: nothing is left that could run it.
+      if (cancelled) {
+        runCleanups();
         const exit = Exit.interrupt();
         state.set(interrupted);
         Deferred.doneUnsafe(ended, exit);
         return { active, immediate: exit };
       }
-
-      // Evaluate per-operation plugin hooks before registering in `runs` or `inFlight` so a setup throw leaves no stuck state.
-      const mHooks = engine.mutationHooksOf(op);
 
       /** How the write itself ended. Cancelling the wait for a refetch does not change that. */
       let outcome: Exit.Exit<unknown, unknown> | undefined;
@@ -156,13 +303,18 @@ export const makeWriter = (
         clearInFlight();
         if (isSettled(state.current())) return;
         forget();
+        runCleanups();
         immediate = exit;
         state.set(stateOf(exit));
         Deferred.doneUnsafe(ended, exit);
       };
       // The service may close before the fiber below can say how it ended, and while others hear of the run.
       forget = engine.onClose(() => finish(outcome ?? Exit.interrupt()));
-      track(run);
+      track(createdRun);
+      if (cancelled) {
+        finish(Exit.interrupt());
+        return { active, immediate };
+      }
       if (isSettled(state.current())) return { active, immediate };
 
       if (deduped !== undefined) {

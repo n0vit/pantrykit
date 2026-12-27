@@ -1,7 +1,7 @@
+import { KeyMap } from '@pantrykit/core';
 import { Option } from 'effect';
 import { Entry } from './entry.ts';
-import { KeyMap, tagKeyOf } from './keymap.ts';
-import { type Address, type AnyOp, names, type SourceOp } from './model.ts';
+import { type Address, type AnyOp, names, type SourceOp, tagKeyOf } from './model.ts';
 
 interface Revoked {
   all: boolean;

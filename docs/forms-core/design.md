@@ -1,10 +1,10 @@
 # The forms core: synchronous engine, path-indexed atoms, everything else on top
 
-Status: implemented on `feat/forms-core` (2026-12-21). Package: `@pantrykit/forms`. How to use it: [guide.md](guide.md).
+Status: implemented on `feat/forms-core` (2026-12-21). Package: `@pantrykit/form`. How to use it: [guide.md](guide.md).
 
 ## Architecture
 
-`@pantrykit/forms` mirrors `@pantrykit/data`'s modular design: one synchronous core (`FormEngine` + `Observable<FormModel>` + `Batcher`), explicit public seams (`FormPlugin`, `Runner`, `Field.external`), and zero legacy app dependencies.
+`@pantrykit/form` mirrors `@pantrykit/data`'s modular design: one synchronous core (`FormEngine` + `Observable<FormModel>` + `Batcher`), explicit public seams (`FormPlugin`, `Runner`, `Field.external`), and zero legacy app dependencies.
 
 ```
 react.ts · hooks.ts · text.ts      React bindings and text input state machine

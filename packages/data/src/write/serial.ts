@@ -1,5 +1,5 @@
 import { Context, Effect, Equal } from 'effect';
-import { KeyMap } from '../engine/keymap.ts';
+import { KeyMap } from '@pantrykit/core';
 
 /** The lanes the current fiber already holds, so a nested write in one of them does not wait for itself. */
 const Held = Context.Reference<ReadonlyArray<{ readonly scope: number; readonly key: unknown }>>(

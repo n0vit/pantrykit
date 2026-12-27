@@ -9,6 +9,7 @@
     "stripInternal": true,
     "rewriteRelativeImportExtensions": true,
     "types": [],
+    "paths": {},
     "rootDir": "src",
     "outDir": "dist"
   },

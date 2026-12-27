@@ -1,0 +1,62 @@
+{
+  "name": "@pantrykit/core",
+  "version": "0.1.0",
+  "description": "Shared synchronous reactive primitives (Subscribable, Observable, Batcher, KeyMap) for PantryKit packages",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "homepage": "https://pantrykit-357.pages.dev/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/n0vit/pantrykit.git",
+    "directory": "packages/core"
+  },
+  "bugs": {
+    "url": "https://github.com/n0vit/pantrykit/issues"
+  },
+  "keywords": [
+    "effect",
+    "effect-ts",
+    "observable",
+    "subscribable",
+    "batcher",
+    "keymap",
+    "reactive"
+  ],
+  "sideEffects": false,
+  "exports": {
+    "./package.json": "./package.json",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/**/*.js",
+    "dist/**/*.js.map",
+    "dist/**/*.d.ts",
+    "dist/**/*.d.ts.map",
+    "src/**/*.ts",
+    "!src/**/*.test.ts",
+    "AGENTS.md",
+    "CLAUDE.md",
+    "LLMS.md",
+    "ai-docs/**/*",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "prepack": "npm run build",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p ai-docs/tsconfig.json --noEmit"
+  },
+  "peerDependencies": {
+    "effect": "^4.1.5"
+  }
+}

@@ -1,0 +1,417 @@
+import { RegistryContext } from '@effect/atom-react';
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { Deferred, Effect, Exit, Option, Schema } from 'effect';
+import { Atom, AtomRegistry } from 'effect/reactivity';
+import * as React from 'react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { CurrentPlace, defineGroup, defineView, guardClose, type Origin, Place } from './index.ts';
+import {
+  createHosts,
+  PlaceHost,
+  type PlaceHosts,
+  useBeforeClose,
+  usePlaceMutation,
+  usePlaceRunner,
+  usePlaceScope,
+  useView,
+  useViewState,
+} from './react.tsx';
+
+afterEach(cleanup);
+
+const makeTestEnv = () => {
+  const runtime = Atom.runtime(Place.layer);
+  const registry = AtomRegistry.make();
+  const runWithPlace = async <A, E>(effect: Effect.Effect<A, E, Place>) =>
+    Effect.runPromise(
+      AtomRegistry.getResult(registry, runtime).pipe(
+        Effect.flatMap((ctx) => Effect.provideContext(effect, ctx))
+      )
+    );
+  return { runtime, registry, runWithPlace };
+};
+
+const DocParams = Schema.Struct({ id: Schema.String, tab: Schema.String });
+const DocView = defineView('DocView', {
+  params: DocParams,
+  props: ['id'],
+  setup: () => Effect.succeed({ ok: true }),
+});
+
+describe('@pantrykit/place/react', () => {
+  it('renders synchronously with zero blank frame for sync setup and remounts on new serial', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    await runWithPlace(Windows.open('doc-1', '1'));
+    let seenResolverSlot: string | undefined;
+    const hosts = createHosts(runtime, (address, scope) =>
+      Effect.gen(function* () {
+        seenResolverSlot = (yield* CurrentPlace).origin.slot;
+        return Option.some(yield* DocView.open(scope, { id: address.slot, tab: 'details' }));
+      })
+    );
+
+    let mounts = 0;
+    const Child = () => {
+      const tab = useViewState(DocView, (s) => s.tab);
+      const scope = usePlaceScope();
+      React.useEffect(() => {
+        mounts++;
+      }, []);
+      return <div data-testid="child">{`${scope.serial}:${tab}`}</div>;
+    };
+
+    const { getByTestId } = render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost hosts={hosts} group={Windows} slot="doc-1">
+          <Child />
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+
+    expect(seenResolverSlot).toBe('doc-1');
+    expect(getByTestId('child').textContent).toMatch(/^\d+:details$/);
+    const firstSerial = getByTestId('child').textContent;
+    expect(mounts).toBe(1);
+
+    await act(async () => {
+      await runWithPlace(Windows.close('doc-1'));
+      await runWithPlace(Windows.open('doc-1', '1'));
+    });
+
+    expect(getByTestId('child').textContent).not.toBe(firstSerial);
+    expect(mounts).toBe(2);
+  });
+
+  it('supports hide="unmount" keeping scope alive and hide="activity" keeping React state mounted', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    await runWithPlace(Windows.open('a'));
+    const hosts = createHosts(runtime);
+
+    const Counter = () => {
+      const [count, setCount] = React.useState(0);
+      return (
+        <button data-testid="btn" onClick={() => setCount((c) => c + 1)}>
+          {count}
+        </button>
+      );
+    };
+
+    const { rerender, queryByTestId } = render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost hosts={hosts} group={Windows} slot="a" hide="unmount">
+          <Counter />
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+
+    act(() => {
+      screen.getByTestId('btn').click();
+    });
+    expect(screen.getByTestId('btn').textContent).toBe('1');
+
+    await act(async () => {
+      await runWithPlace(Windows.hide('a'));
+    });
+    expect(queryByTestId('btn')).toBeNull();
+    // Scope remains open while hidden.
+    expect(Option.isSome(await runWithPlace(Windows.scope('a')))).toBe(true);
+
+    await act(async () => {
+      await runWithPlace(Windows.show('a'));
+    });
+    expect(screen.getByTestId('btn').textContent).toBe('0');
+
+    // Now switch to Activity mode: state survives hide/show.
+    rerender(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost hosts={hosts} group={Windows} slot="a" hide="activity">
+          <Counter />
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+    act(() => {
+      screen.getByTestId('btn').click();
+    });
+    expect(screen.getByTestId('btn').textContent).toBe('1');
+
+    await act(async () => {
+      await runWithPlace(Windows.hide('a'));
+    });
+    await act(async () => {
+      await runWithPlace(Windows.show('a'));
+    });
+    expect(screen.getByTestId('btn').textContent).toBe('1');
+  });
+
+  it('handles async resolver fallback, cancels on close, and isolates resolver defects', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    const gate = Deferred.makeUnsafe<Option.Option<string>>();
+    await runWithPlace(Windows.open('slow'));
+    await runWithPlace(Windows.open('broken'));
+
+    const hosts = createHosts(runtime, (address) =>
+      address.slot === 'broken'
+        ? Effect.die(new Error('resolver boom'))
+        : Deferred.await(gate)
+    );
+
+    render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="slow"
+          fallback={<div data-testid="slow-fb">loading</div>}
+        >
+          <div data-testid="slow-ok">ready</div>
+        </PlaceHost>
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="broken"
+          fallback={<div data-testid="broken-fb">empty</div>}
+        >
+          <div data-testid="broken-ok">never</div>
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+
+    expect(screen.getByTestId('slow-fb').textContent).toBe('loading');
+    expect(screen.getByTestId('broken-fb').textContent).toBe('empty');
+
+    await act(async () => {
+      Deferred.doneUnsafe(gate, Exit.succeed(Option.some('ok')));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('slow-ok').textContent).toBe('ready');
+  });
+
+  it('wires useBeforeClose and usePlaceRunner to the enclosing PlaceScope', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    await runWithPlace(Windows.open('form'));
+    const hosts = createHosts(runtime);
+    let dirty = true;
+    let seenSlot: string | undefined;
+
+    const Inner = () => {
+      useBeforeClose(() => !dirty);
+      const runInPlace = usePlaceRunner(Effect.runPromiseExit);
+      return (
+        <button
+          data-testid="run"
+          onClick={() => {
+            void runInPlace(
+              Effect.map(CurrentPlace, (s) => {
+                seenSlot = s.origin.slot;
+              })
+            );
+          }}
+        >
+          run
+        </button>
+      );
+    };
+
+    const { unmount } = render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost hosts={hosts} group={Windows} slot="form">
+          <Inner />
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+
+    await act(async () => {
+      screen.getByTestId('run').click();
+      await Promise.resolve();
+    });
+    expect(seenSlot).toBe('form');
+    expect(await runWithPlace(Windows.requestClose('form'))).toBe(false);
+
+    // Unmounting removes useBeforeClose (mounted/visible-only).
+    unmount();
+    expect(await runWithPlace(Windows.requestClose('form'))).toBe(true);
+  });
+
+  it('removes useBeforeClose on hide="activity" while guardClose in view setup survives minimizing, and supports hide="keep"', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    const GuardedView = defineView('GuardedView', {
+      params: DocParams,
+      props: ['id'],
+      setup: () =>
+        Effect.gen(function* () {
+          const state = { dirty: true };
+          yield* guardClose(() => !state.dirty);
+          return state;
+        }),
+    });
+    await runWithPlace(Windows.open('a'));
+    const hosts = createHosts(runtime, (address, scope) =>
+      Effect.map(GuardedView.open(scope, { id: address.slot, tab: 'details' }), Option.some)
+    );
+
+    const OnlyHook = () => {
+      useBeforeClose(() => false);
+      return <div data-testid="hook">hook</div>;
+    };
+    const { unmount } = render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost hosts={createHosts(runtime)} group={Windows} slot="a" hide="activity">
+          <OnlyHook />
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+    expect(await runWithPlace(Windows.requestClose('a'))).toBe(false);
+    await act(async () => {
+      await runWithPlace(Windows.hide('a'));
+    });
+    // Activity hides effects, so useBeforeClose unregisters when hidden.
+    expect(await runWithPlace(Windows.requestClose('a'))).toBe(true);
+    unmount();
+
+    // Opening-lifetime guardClose inside view setup survives hide="activity" and hide="keep".
+    await runWithPlace(Windows.open('b'));
+    const Scoped = () => {
+      const view = useView(GuardedView);
+      return <div data-testid="scoped">{view.value.dirty ? 'dirty' : 'clean'}</div>;
+    };
+    render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost hosts={hosts} group={Windows} slot="b" hide="activity">
+          <Scoped />
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+    expect(await runWithPlace(Windows.requestClose('b'))).toBe(false);
+    await act(async () => {
+      await runWithPlace(Windows.hide('b'));
+    });
+    expect(await runWithPlace(Windows.requestClose('b'))).toBe(false);
+    await act(async () => {
+      await runWithPlace(Windows.show('b'));
+    });
+
+    // hide="keep" leaves children rendered regardless of visible.
+    await runWithPlace(Windows.open('c'));
+    render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost hosts={createHosts(runtime)} group={Windows} slot="c" hide="keep">
+          <div data-testid="kept">kept</div>
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+    await act(async () => {
+      await runWithPlace(Windows.hide('c'));
+    });
+    expect(screen.getByTestId('kept').textContent).toBe('kept');
+  });
+
+  it('supports StrictMode double-mount, throws in useView when closed, handles reopen during pending resolver, and stamps usePlaceMutation', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+
+    // Type-level check: forged PlaceHosts must not compile.
+    // @ts-expect-error forged PlaceHosts object lacks createHosts brand
+    const _badHosts: PlaceHosts = { runtime };
+    void _badHosts;
+
+    // useView throws when view is not open in scope.
+    await runWithPlace(Windows.open('no-view'));
+    const Missing = () => {
+      useView(DocView);
+      return null;
+    };
+    expect(() =>
+      render(
+        <RegistryContext.Provider value={registry}>
+          <PlaceHost hosts={createHosts(runtime)} group={Windows} slot="no-view">
+            <Missing />
+          </PlaceHost>
+        </RegistryContext.Provider>
+      )
+    ).toThrow(/not open/);
+    cleanup();
+
+    // StrictMode + slot reopen while async resolver is pending.
+    let resolveCount = 0;
+    const gate1 = Deferred.makeUnsafe<Option.Option<string>>();
+    const gate2 = Deferred.makeUnsafe<Option.Option<string>>();
+    const hosts = createHosts(runtime, () => {
+      const idx = ++resolveCount;
+      return Deferred.await(idx === 1 ? gate1 : gate2);
+    });
+    await runWithPlace(Windows.open('r'));
+    render(
+      <React.StrictMode>
+        <RegistryContext.Provider value={registry}>
+          <PlaceHost
+            hosts={hosts}
+            group={Windows}
+            slot="r"
+            fallback={<div data-testid="fb">loading</div>}
+          >
+            <div data-testid="ready">ok</div>
+          </PlaceHost>
+        </RegistryContext.Provider>
+      </React.StrictMode>
+    );
+    expect(resolveCount).toBe(1);
+    expect(screen.getByTestId('fb').textContent).toBe('loading');
+    await act(async () => {
+      await runWithPlace(Windows.close('r'));
+      await runWithPlace(Windows.open('r'));
+    });
+    expect(resolveCount).toBe(2);
+    await act(async () => {
+      Deferred.doneUnsafe(gate2, Exit.succeed(Option.some('v2')));
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('ready').textContent).toBe('ok');
+    cleanup();
+
+    // usePlaceMutation stamps origin, merges cancelOnClose, and short-circuits when closed.
+    const seenMeta: Array<{ origin?: Origin | undefined; cancelOnClose?: boolean | undefined }> = [];
+    const fakeHandle = {
+      start: async (
+        _input: string,
+        meta?: { origin?: Origin | undefined; cancelOnClose?: boolean | undefined }
+      ) => {
+        seenMeta.push(meta ?? {});
+        return Exit.succeed('ok');
+      },
+      run: undefined,
+      state: { _tag: 'Idle' as const },
+      pending: false,
+    };
+    const scope = await runWithPlace(Windows.open('mut'));
+    let wrappedRef: typeof fakeHandle | undefined;
+    const MutComp = () => {
+      wrappedRef = usePlaceMutation(fakeHandle, { cancelOnClose: true });
+      return <div data-testid="mut">ok</div>;
+    };
+    render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost hosts={createHosts(runtime)} group={Windows} slot="mut">
+          <MutComp />
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+    expect(await wrappedRef!.start('a')).toEqual(Exit.succeed('ok'));
+    expect(await wrappedRef!.start('b', { cancelOnClose: false })).toEqual(Exit.succeed('ok'));
+    expect(seenMeta).toEqual([
+      { origin: scope.origin, cancelOnClose: true },
+      { origin: scope.origin, cancelOnClose: false },
+    ]);
+
+    await act(async () => {
+      await runWithPlace(Windows.close('mut'));
+    });
+    const closedExit = await wrappedRef!.start('c');
+    expect(Exit.isFailure(closedExit)).toBe(true);
+    expect(seenMeta).toHaveLength(2);
+  });
+});

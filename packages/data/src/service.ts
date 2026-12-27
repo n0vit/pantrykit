@@ -42,7 +42,7 @@ import {
   type WriteOp,
 } from './engine/model.ts';
 import { follow, type FollowOptions } from './follow.ts';
-import type { Subscribable } from './observable.ts';
+import type { Subscribable } from '@pantrykit/core';
 import type { Run, Runs } from './write/runs.ts';
 import { makeWriter, Within, type Writer } from './write/writer.ts';
 

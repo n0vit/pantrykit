@@ -8,7 +8,7 @@ const PKG_TEST = join(dirname(SRC), 'test');
 const SELF = join(SRC, 'coreBoundary.test.ts');
 
 const SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*)['"]([^'"]+)['"]/g;
-const LIBRARY = /^(?:effect(?:\/.*)?|@effect\/atom-react|react)$/;
+const LIBRARY = /^(?:effect(?:\/.*)?|@effect\/atom-react|@pantrykit\/core|react)$/;
 const TEST_TOOL = /^(?:vitest|@effect\/vitest|@testing-library\/react|fast-check)$/;
 const TEST_FILE = /\.test\.tsx?$/;
 const SOURCE_FILE = /\.tsx?$/;
