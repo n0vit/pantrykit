@@ -1,0 +1,258 @@
+---
+export type HighlightVisualKind =
+  | 'data-contracts'
+  | 'data-ops'
+  | 'data-plugins'
+  | 'data-shared'
+  | 'form-schema'
+  | 'form-reactivity'
+  | 'form-lifecycle'
+  | 'form-persist'
+  | 'place-groups'
+  | 'place-guards'
+  | 'place-views'
+  | 'place-bridge';
+
+interface Props {
+  kind: HighlightVisualKind;
+}
+
+const { kind } = Astro.props;
+---
+<div class={`fv-box fv-${kind}`} aria-hidden="true">
+  {kind === 'data-contracts' && (
+    <div class="fv-flow">
+      <div class="fv-stack fv-stack-tight">
+        <span class="fv-node">Api.http</span>
+        <span class="fv-node">Api.rpc</span>
+      </div>
+      <svg class="fv-merge" viewBox="0 0 36 52" fill="none">
+        <path d="M1 12 C16 12, 16 26, 35 26" />
+        <path d="M1 40 C16 40, 16 26, 35 26" />
+      </svg>
+      <span class="fv-node fv-node-strong">Data</span>
+      <svg class="fv-arrow" viewBox="0 0 22 14" fill="none">
+        <path d="M1 7 H19 M14 2.5 L19 7 L14 11.5" />
+      </svg>
+      <span class="fv-pill fv-pill-active">drift: 0 ✓</span>
+    </div>
+  )}
+
+  {kind === 'data-ops' && (
+    <div class="fv-grid-6">
+      <span class="fv-pill fv-pill-active">query</span>
+      <span class="fv-pill fv-pill-surface">seeded</span>
+      <span class="fv-pill fv-pill-active">live</span>
+      <span class="fv-pill fv-pill-surface">pull</span>
+      <span class="fv-pill fv-pill-warm">mutation</span>
+      <span class="fv-pill fv-pill-warm">mutationStream</span>
+    </div>
+  )}
+
+  {kind === 'data-plugins' && (
+    <div class="fv-plugins">
+      <span class="fv-node fv-node-strong">Data engine</span>
+      <div class="fv-cloud">
+        <span class="fv-pill fv-pill-warm">retry</span>
+        <span class="fv-pill fv-pill-surface">poll</span>
+        <span class="fv-pill fv-pill-active">persist</span>
+        <span class="fv-pill fv-pill-warm">notices</span>
+        <span class="fv-pill fv-pill-surface">focusRefetch</span>
+        <span class="fv-pill fv-pill-surface">guardUnload</span>
+        <span class="fv-pill fv-pill-surface">log</span>
+        <span class="fv-pill fv-pill-surface">reactivityBridge</span>
+      </div>
+    </div>
+  )}
+
+  {kind === 'data-shared' && (
+    <div class="fv-flow fv-shared">
+      <span class="fv-node fv-node-strong">Cache</span>
+      <svg class="fv-fork" viewBox="0 0 36 74" fill="none">
+        <path d="M1 37 H14 C22 37, 20 11, 35 11" />
+        <path d="M1 37 H35" />
+        <path d="M1 37 H14 C22 37, 20 63, 35 63" />
+      </svg>
+      <div class="fv-stack fv-stack-tight">
+        <span class="fv-node"><strong>React</strong> · bind()</span>
+        <span class="fv-node"><strong>Effect</strong> · .watch()</span>
+        <span class="fv-node"><strong>TestClock</strong> · fake</span>
+      </div>
+    </div>
+  )}
+
+  {kind === 'form-schema' && (
+    <div class="fv-flow fv-transform">
+      <div class="fv-mini-card">
+        <span class="fv-mini-title">Schema.Struct</span>
+        <span class="fv-kv">title: string</span>
+        <span class="fv-kv">servings: Int</span>
+      </div>
+      <svg class="fv-arrow" viewBox="0 0 22 14" fill="none">
+        <path d="M1 7 H19 M14 2.5 L19 7 L14 11.5" />
+      </svg>
+      <div class="fv-mini-card fv-mini-active">
+        <span class="fv-mini-title">FormInput</span>
+        <span class="fv-kv">Option&lt;string&gt;</span>
+        <span class="fv-kv">Option&lt;number&gt;</span>
+      </div>
+    </div>
+  )}
+
+  {kind === 'form-reactivity' && (
+    <div class="fv-flow fv-reactivity">
+      <div class="fv-mini-card fv-mini-wide">
+        <div class="fv-row fv-field-warm">
+          <span>title</span>
+          <span class="fv-meta">1 render</span>
+        </div>
+        <div class="fv-row fv-field-quiet">
+          <span>servings</span>
+          <span class="fv-meta">0</span>
+        </div>
+        <div class="fv-row fv-field-quiet">
+          <span>tags</span>
+          <span class="fv-meta">0</span>
+        </div>
+      </div>
+      <div class="fv-stack fv-stack-center">
+        <span class="fv-pill fv-pill-active">useField()</span>
+        <span class="fv-micro">value · issues · set</span>
+      </div>
+    </div>
+  )}
+
+  {kind === 'form-lifecycle' && (
+    <div class="fv-mini-card fv-mini-full">
+      <div class="fv-row fv-field-warm">
+        <span>title</span>
+        <span class="fv-inline">
+          <svg class="fv-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="14" height="10" x="5" y="11" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </svg>
+          kept
+        </span>
+      </div>
+      <div class="fv-row fv-field-active">
+        <span>servings</span>
+        <span class="fv-meta-strong">2 → 4</span>
+      </div>
+      <div class="fv-card-foot">
+        <span class="fv-pill fv-pill-warm">keepLocalEdit</span>
+      </div>
+    </div>
+  )}
+
+  {kind === 'form-persist' && (
+    <div class="fv-stack fv-stack-full">
+      <div class="fv-flow fv-chain">
+        <span class="fv-node">Edit</span>
+        <svg class="fv-arrow" viewBox="0 0 20 14" fill="none">
+          <path d="M1 7 H17 M12.5 2.5 L17 7 L12.5 11.5" />
+        </svg>
+        <span class="fv-node">Check ✓</span>
+        <svg class="fv-arrow" viewBox="0 0 20 14" fill="none">
+          <path d="M1 7 H17 M12.5 2.5 L17 7 L12.5 11.5" />
+        </svg>
+        <span class="fv-node fv-node-strong">commitAt</span>
+      </div>
+      <div class="fv-row-pair">
+        <div class="fv-item">
+          <span>ing-2</span>
+          <span class="fv-pill fv-pill-active">clean</span>
+        </div>
+        <div class="fv-item">
+          <span>ing-3</span>
+          <span class="fv-pill fv-pill-warm">dirty</span>
+        </div>
+      </div>
+    </div>
+  )}
+
+  {kind === 'place-groups' && (
+    <div class="fv-split">
+      <div class="fv-group-slot">
+        <div class="fv-win-stack">
+          <div class="fv-win fv-win-back">
+            <span class="fv-win-head">
+              <span class="fv-dots"><i /><i /></span>
+              <span>doc-1</span>
+            </span>
+          </div>
+          <div class="fv-win fv-win-front">
+            <span class="fv-win-head">
+              <span class="fv-dots"><i /><i /></span>
+              <span>doc-2</span>
+            </span>
+          </div>
+        </div>
+        <span class="fv-micro">multi-slot</span>
+      </div>
+      <div class="fv-group-slot">
+        <div class="fv-win fv-win-single">
+          <span class="fv-win-head">
+            <span class="fv-dots"><i /><i /></span>
+            <span>route</span>
+          </span>
+        </div>
+        <span class="fv-micro">exclusive</span>
+      </div>
+    </div>
+  )}
+
+  {kind === 'place-guards' && (
+    <div class="fv-flow fv-guards">
+      <div class="fv-dock-mini">
+        <span class="fv-pill fv-pill-chip">doc-1 · hidden</span>
+      </div>
+      <span class="fv-pill fv-pill-danger fv-guard-pill">
+        <svg class="fv-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3 5 6v6c0 4.5 3 8 7 9 4-1 7-4.5 7-9V6l-7-3Z" />
+          <path d="M9.5 12.5 11.2 14l3.5-3.8" />
+        </svg>
+        guardClose → false
+      </span>
+    </div>
+  )}
+
+  {kind === 'place-views' && (
+    <div class="fv-mini-card fv-mini-full">
+      <div class="fv-row-pair">
+        <span class="fv-pill fv-pill-surface fv-inline">
+          <svg class="fv-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="14" height="10" x="5" y="11" rx="2" />
+            <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+          </svg>
+          props: {'{ id }'}
+        </span>
+        <span class="fv-pill fv-pill-active">state: {'{ tab }'}</span>
+      </div>
+      <div class="fv-card-foot fv-foot-center">
+        <span class="fv-node fv-node-mono">&lt;Activity mode=&quot;hidden&quot;&gt;</span>
+      </div>
+    </div>
+  )}
+
+  {kind === 'place-bridge' && (
+    <div class="fv-stack fv-stack-full">
+      <div class="fv-item fv-item-wide">
+        <span class="fv-inline">
+          <i class="fv-state-dot fv-dot-on" />
+          visible
+        </span>
+        <span class="fv-pill">toast muted</span>
+      </div>
+      <div class="fv-item fv-item-wide">
+        <span class="fv-inline">
+          <i class="fv-state-dot fv-dot-off" />
+          hidden
+        </span>
+        <span class="fv-toast">
+          <i class="fv-toast-dot" />
+          Saving…
+        </span>
+      </div>
+    </div>
+  )}
+</div>

@@ -1,5 +1,6 @@
 ---
 import CodeTabs, { type CodeTab } from '../../components/CodeTabs.astro';
+import HighlightVisual, { type HighlightVisualKind } from '../../components/HighlightVisual.astro';
 import Install from '../../components/Install.astro';
 import Snippet from '../../components/Snippet.astro';
 import DataStage from '../../components/stage/DataStage.tsx';
@@ -12,28 +13,37 @@ import {
   dataReactTab,
 } from '../../samples/data.ts';
 
-const features = [
+const features: ReadonlyArray<{
+  readonly kicker: string;
+  readonly title: string;
+  readonly text: string;
+  readonly visual: HighlightVisualKind;
+}> = [
   {
     kicker: 'Contracts',
     title: 'HttpApi & RpcGroup directly',
-    text: 'Pass generated endpoints straight into fetch, open, or run. Api.drift verifies labels and prevents accidental duplicate bindings.',
+    text: 'Pass generated endpoints straight into queries and mutations; Api.drift catches duplicate or mismatched bindings.',
+    visual: 'data-contracts',
   },
   {
     kicker: 'Operations',
     title: 'Six words for every data pattern',
-    text: 'query, seeded, live, pull, mutation, and mutationStream. Derived queries track .read() dependencies automatically.',
+    text: 'Every read, live stream, and write fits six primitives, with derived queries tracking .read() automatically.',
+    visual: 'data-ops',
   },
   {
     kicker: 'Runs & Plugins',
     title: 'Behavior outside the engine',
-    text: 'Serial FIFO tag lanes, opt-in dedupe, and eight plugins (retry, poll, persist, focusRefetch, log, notices, guardUnload, reactivityBridge).',
+    text: 'Keep the engine small with FIFO tag lanes and eight composable plugins attached where you need them.',
+    visual: 'data-plugins',
   },
   {
     kicker: 'Shared cache',
     title: 'Effect, React & clock tests',
-    text: 'One service serves components through bind() and Effect streams through .watch(). Swap Api.fake in Data.layerTest under TestClock.',
+    text: 'One service backs React hooks and Effect streams, and swaps in fakes under TestClock.',
+    visual: 'data-shared',
   },
-] as const;
+];
 
 const tabs: ReadonlyArray<CodeTab> = [
   { id: 'react', label: 'React Bindings', file: 'TodoCard.tsx', lang: 'tsx', code: dataReactTab },
@@ -89,6 +99,7 @@ const tabs: ReadonlyArray<CodeTab> = [
       <div class="feature-grid">
         {features.map((f) => (
           <article class="card sage feature-card">
+            <HighlightVisual kind={f.visual} />
             <span class="kicker">{f.kicker}</span>
             <h3>{f.title}</h3>
             <p>{f.text}</p>

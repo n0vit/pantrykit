@@ -1,5 +1,6 @@
 ---
 import CodeTabs, { type CodeTab } from '../../components/CodeTabs.astro';
+import HighlightVisual, { type HighlightVisualKind } from '../../components/HighlightVisual.astro';
 import Install from '../../components/Install.astro';
 import Snippet from '../../components/Snippet.astro';
 import PlaceStage from '../../components/stage/PlaceStage.tsx';
@@ -12,28 +13,37 @@ import {
   placeViewsTab,
 } from '../../samples/place.ts';
 
-const features = [
+const features: ReadonlyArray<{
+  readonly kicker: string;
+  readonly title: string;
+  readonly text: string;
+  readonly visual: HighlightVisualKind;
+}> = [
   {
     kicker: 'Groups',
     title: 'Windows, drawers & exclusive pages',
-    text: 'Model multi-slot floating openings or single-slot exclusive routes with one synchronous Place service and clean open/hide/show/close semantics.',
+    text: 'One synchronous Place service handles multi-slot floating openings and single-slot routes.',
+    visual: 'place-groups',
   },
   {
     kicker: 'Guards',
     title: 'Close protection that survives hiding',
-    text: 'guardClose lives on the opening’s PlaceScope so minimized drafts stay protected. useBeforeClose stays active only while mounted (including hide="keep").',
+    text: 'guardClose lives on PlaceScope so minimized drafts stay protected; useBeforeClose tracks mounted UI.',
+    visual: 'place-guards',
   },
   {
     kicker: 'Scoped views',
     title: 'React 19 Activity & props/state split',
-    text: 'defineView separates immutable identity props from mutable state. PlaceHost supports hide="activity", "unmount", and "keep" synchronously.',
+    text: 'Separate immutable identity props from mutable state and keep hidden views alive via Activity.',
+    visual: 'place-views',
   },
   {
     kicker: 'Data bridge',
     title: 'Mutation run presence out of the box',
-    text: 'placeRunsPlugin() stamps origin and cancels on close; syncPlaceRuns(Data) tracks runs and suppresses duplicate toasts while visible.',
+    text: 'placeRunsPlugin stamps origin and cancels on close; syncPlaceRuns quiets toasts while visible.',
+    visual: 'place-bridge',
   },
-] as const;
+];
 
 const tabs: ReadonlyArray<CodeTab> = [
   { id: 'react', label: 'React 19 Host', file: 'WindowFrame.tsx', lang: 'tsx', code: placeReactTab },
@@ -89,6 +99,7 @@ const tabs: ReadonlyArray<CodeTab> = [
       <div class="feature-grid">
         {features.map((f) => (
           <article class="card mist feature-card">
+            <HighlightVisual kind={f.visual} />
             <span class="kicker">{f.kicker}</span>
             <h3>{f.title}</h3>
             <p>{f.text}</p>
