@@ -327,13 +327,19 @@
   align-items: center;
   gap: 6px;
 }
+.st-row.form-persist-flow {
+  grid-template-columns: minmax(0, 1.2fr) 44px minmax(0, 0.8fr);
+  align-items: center;
+  gap: 8px;
+}
 @media (max-width: 760px) {
   .st-row,
   .st-row.home-focus,
   .st-row.two,
   .st-row.asym,
   .st-row.data-flow,
-  .st-row.home-data-flow {
+  .st-row.home-data-flow,
+  .st-row.form-persist-flow {
     grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }

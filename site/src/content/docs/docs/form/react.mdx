@@ -10,6 +10,7 @@ React bindings subscribe to individual path topics (`value`, `initial`, `rejecte
 {/* sync:start packages/form/ai-docs/src/03_react/10_hooks-and-text-field.tsx */}
 ```tsx title="10_hooks-and-text-field.tsx"
 import { Option } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import { Field, type FieldApi, type FormApi } from '@pantrykit/form';
 import {
   IntegerText,
@@ -48,15 +49,25 @@ export const RecipeEditor = ({ form }: { readonly form: FormApi<RecipeInput, Rec
 
   return (
     <form data-submit={submitState._tag} data-dirty={title.isDirty}>
-      <input
-        value={Option.getOrElse(Option.flatten(title.value), () => '')}
-        onChange={(e) =>
-          title.set(
-            e.target.value ? Option.some(e.target.value as RecipeInput['title'] extends Option.Option<infer T> ? T : never) : Option.none()
-          )
-        }
-        onBlur={title.blur}
-      />
+      {AsyncResult.match(title.result, {
+        onInitial: () => <input disabled placeholder="Loading…" />,
+        onFailure: () => <input disabled placeholder="Failed to load" />,
+        onSuccess: ({ value }) => (
+          <input
+            value={Option.getOrElse(value, () => '')}
+            onChange={(e) =>
+              title.set(
+                e.target.value
+                  ? Option.some(
+                      e.target.value as RecipeInput['title'] extends Option.Option<infer T> ? T : never
+                    )
+                  : Option.none()
+              )
+            }
+            onBlur={title.blur}
+          />
+        ),
+      })}
       {title.issues.map((issue, i) => (
         <span key={i}>{issue.message}</span>
       ))}
@@ -101,8 +112,23 @@ Reach for `useField(field)` when a control reads value, validation issues, statu
 
 ```tsx
 const title = useField(form.field('title'));
-// Flat:    title.value, title.isLoading, title.issues, title.isDirty, title.set, title.blur
-// Grouped: title.result, title.status, title.meta, title.actions
+
+return AsyncResult.match(title.result, {
+  onInitial: () => <input disabled placeholder="Loading…" />,
+  onFailure: () => <input disabled placeholder="Failed to load" />,
+  onSuccess: ({ value }) => (
+    <input
+      data-dirty={title.isDirty}
+      value={Option.getOrElse(value, () => '')}
+      onChange={(e) => {
+        const next = e.target.value;
+        title.set(next ? Option.some(next) : Option.none());
+      }}
+      onBlur={title.blur}
+      aria-invalid={title.issues.length > 0}
+    />
+  ),
+});
 ```
 
 Reach for individual slice hooks when minimizing subscriptions matters: `useFieldActions` never re-renders, `useFieldValue` ignores issue/status churn, and `useFieldIssues` ignores value changes until visible issues change.

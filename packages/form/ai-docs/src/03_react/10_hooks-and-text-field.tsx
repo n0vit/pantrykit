@@ -4,6 +4,7 @@
  * Render individual fields, keyed row lists, form-level submit status, and codec-backed text inputs without subscribing to the entire form record.
  */
 import { Option } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import { Field, type FieldApi, type FormApi } from '@pantrykit/form';
 import {
   IntegerText,
@@ -42,15 +43,25 @@ export const RecipeEditor = ({ form }: { readonly form: FormApi<RecipeInput, Rec
 
   return (
     <form data-submit={submitState._tag} data-dirty={title.isDirty}>
-      <input
-        value={Option.getOrElse(Option.flatten(title.value), () => '')}
-        onChange={(e) =>
-          title.set(
-            e.target.value ? Option.some(e.target.value as RecipeInput['title'] extends Option.Option<infer T> ? T : never) : Option.none()
-          )
-        }
-        onBlur={title.blur}
-      />
+      {AsyncResult.match(title.result, {
+        onInitial: () => <input disabled placeholder="Loading…" />,
+        onFailure: () => <input disabled placeholder="Failed to load" />,
+        onSuccess: ({ value }) => (
+          <input
+            value={Option.getOrElse(value, () => '')}
+            onChange={(e) =>
+              title.set(
+                e.target.value
+                  ? Option.some(
+                      e.target.value as RecipeInput['title'] extends Option.Option<infer T> ? T : never
+                    )
+                  : Option.none()
+              )
+            }
+            onBlur={title.blur}
+          />
+        ),
+      })}
       {title.issues.map((issue, i) => (
         <span key={i}>{issue.message}</span>
       ))}

@@ -1,4 +1,5 @@
 export const formHero = `import { Option, Schema } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import { type FieldApi, FormSchema } from '@pantrykit/form';
 import { useField } from '@pantrykit/form/react';
 
@@ -12,46 +13,57 @@ export function TitleInput(
   { field }: { readonly field: FieldApi<Option.Option<string>> }
 ) {
   const title = useField(field);
-  const value = Option.getOrElse(Option.flatten(title.value), () => '');
   return (
     <label data-dirty={title.isDirty}>
-      <input
-        value={value}
-        onChange={(e) => {
-          const next = e.target.value;
-          title.set(next ? Option.some(next) : Option.none());
-        }}
-        onBlur={title.blur}
-      />
+      {AsyncResult.match(title.result, {
+        onInitial: () => <input disabled placeholder="Loading…" />,
+        onFailure: () => <input disabled placeholder="Failed" />,
+        onSuccess: ({ value }) => (
+          <input
+            value={Option.getOrElse(value, () => '')}
+            onChange={(e) => {
+              const next = e.target.value;
+              title.set(next ? Option.some(next) : Option.none());
+            }}
+            onBlur={title.blur}
+          />
+        ),
+      })}
       {title.issues[0]?.message}
     </label>
   );
 }`;
 
 export const formUseFieldTab = `import { Option } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import type { FormApi } from '@pantrykit/form';
 import { useField, useSubmitState } from '@pantrykit/form/react';
 import type { Recipe, RecipeInput } from './recipe-form.ts';
 
-// One hook returns value, loading, issues, status, meta, and actions.
+// One hook returns result, issues, status, meta, and actions.
 export function RecipeEditor(
   { form }: { readonly form: FormApi<RecipeInput, Recipe> }
 ) {
   const title = useField(form.field('title'));
   const submitState = useSubmitState(form);
-  const value = Option.getOrElse(Option.flatten(title.value), () => '');
 
   return (
     <form data-submit={submitState._tag} data-dirty={title.isDirty}>
-      <input
-        value={value}
-        onChange={(e) => {
-          const next = e.target.value;
-          title.set(next ? Option.some(next) : Option.none());
-        }}
-        onBlur={title.blur}
-        aria-invalid={title.issues.length > 0}
-      />
+      {AsyncResult.match(title.result, {
+        onInitial: () => <input disabled placeholder="Loading…" />,
+        onFailure: () => <input disabled placeholder="Failed" />,
+        onSuccess: ({ value }) => (
+          <input
+            value={Option.getOrElse(value, () => '')}
+            onChange={(e) => {
+              const next = e.target.value;
+              title.set(next ? Option.some(next) : Option.none());
+            }}
+            onBlur={title.blur}
+            aria-invalid={title.issues.length > 0}
+          />
+        ),
+      })}
       {title.issues.map((issue, i) => <span key={i}>{issue.message}</span>)}
       <button type="button" onClick={() => title.reset()}>Reset</button>
     </form>

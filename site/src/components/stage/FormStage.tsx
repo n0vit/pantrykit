@@ -1,45 +1,45 @@
 import { AnimatePresence, motion } from 'motion/react';
-import ScenarioStage, { type ScenarioDef } from './ScenarioStage.tsx';
+import ScenarioStage, { Pipe, type ScenarioDef } from './ScenarioStage.tsx';
 
 const scenarios: ReadonlyArray<ScenarioDef> = [
   {
     id: 'tree',
-    label: 'Schema & tree',
-    summary: 'Edits validate only the changed leaf node',
+    label: 'Isolated edits',
+    summary: 'Only the edited field re-renders and validates — siblings stay untouched',
     beats: [
-      { label: 'Derive Option-wrapped fields.', apiCall: 'FormSchema.fromStruct', durationMs: 1400 },
-      { label: 'Validate only touched leaf.', apiCall: 'form.edit(title)', durationMs: 1700 },
-      { label: 'Submit decodes domain output.', apiCall: 'form.submit(save)', durationMs: 1500 },
+      { label: 'Form starts seeded from schema.', apiCall: 'FormSchema.fromStruct', durationMs: 1400 },
+      { label: 'Typing updates title only; siblings: 0 renders.', apiCall: "useField('title')", durationMs: 1700 },
+      { label: 'Submit outputs validated Recipe.', apiCall: 'form.submit(save)', durationMs: 1500 },
     ],
   },
   {
     id: 'rows',
-    label: 'Rows & variants',
-    summary: 'Stable keyed rows and narrowed union variants',
+    label: 'Dynamic lists',
+    summary: 'Insert at the top without shifting errors or drafts onto the wrong row',
     beats: [
-      { label: 'Stable identity per row.', apiCall: 'FormSchema.rows', durationMs: 1400 },
-      { label: 'Add/move touches changed keys.', apiCall: 'rowEdits.add()', durationMs: 1700 },
-      { label: 'Narrow tagged union variant.', apiCall: 'Field.variant()', durationMs: 1600 },
+      { label: 'Pasta has a missing-amount error.', apiCall: 'FormSchema.rows', durationMs: 1500 },
+      { label: 'Basil inserts at top; error stays on Pasta.', apiCall: 'rowEdits.add(before)', durationMs: 1800 },
+      { label: 'Fixing Pasta leaves other rows idle.', apiCall: 'Field.row(list, key)', durationMs: 1600 },
     ],
   },
   {
     id: 'sync',
     label: 'Server sync',
-    summary: 'Snapshots refresh clean fields without wiping drafts',
+    summary: 'Background refetch updates clean fields without wiping your unsaved edit',
     beats: [
-      { label: 'title dirty, servings clean.', apiCall: 'dirty: title', durationMs: 1400 },
+      { label: 'You edit title; servings is untouched.', apiCall: 'dirty: title', durationMs: 1400 },
       { label: 'Fresh server snapshot arrives.', apiCall: 'form.source(server)', durationMs: 1600 },
-      { label: 'servings updates; title locked.', apiCall: "'keepLocalEdit'", durationMs: 1700 },
+      { label: 'servings updates to 4; title stays safe.', apiCall: "merge: 'keepLocalEdit'", durationMs: 1700 },
     ],
   },
   {
     id: 'persist',
-    label: 'Persist & check',
-    summary: 'Debounced checks and per-row commitAt writes',
+    label: 'Save per row',
+    summary: 'Save one finished row without losing or submitting unfinished drafts',
     beats: [
-      { label: 'Debounced async check runs.', apiCall: 'uniqueTitle', durationMs: 1500 },
-      { label: 'Save row, call commitAt.', apiCall: 'commitAt(ing-2)', durationMs: 1600 },
-      { label: 'Saved row turns clean.', apiCall: 'Persist.list', durationMs: 1600 },
+      { label: 'Olive Oil is ready; Sea Salt is still a draft.', apiCall: '2 edited rows', durationMs: 1500 },
+      { label: 'Only Olive Oil sends PATCH to server.', apiCall: 'Persist.list', durationMs: 1700 },
+      { label: 'Olive Oil turns clean; Sea Salt draft stays.', apiCall: "commitAt('ing-2')", durationMs: 1600 },
     ],
   },
 ];
@@ -61,7 +61,9 @@ export default function FormStage() {
       id="form-stage"
       scenarios={scenarios}
       accent="peach"
-      renderStage={(scenarioId, beat) => {
+      renderStage={(scenarioId, beat, { playing, reduced }) => {
+        const pulse = playing && !reduced;
+
         if (scenarioId === 'tree') {
           const editing = beat === 1;
           const submitted = beat === 2;
@@ -107,7 +109,7 @@ export default function FormStage() {
                 <span className="st-kicker">Output</span>
                 <div className="st-title">{submitted ? 'Recipe (validated)' : 'Draft Input'}</div>
                 <code className="st-mono">
-                  {submitted ? '{ title: "Tomato Pasta", servings: 2 }' : 'Option<string> · Option<number>'}
+                  {submitted ? '{ title: "Tomato Pasta", servings: 2 }' : 'AsyncResult<Option<A>>'}
                 </code>
               </div>
             </div>
@@ -115,84 +117,86 @@ export default function FormStage() {
         }
 
         if (scenarioId === 'rows') {
-          const rows =
-            beat === 0
-              ? [
-                  { key: 'ing-1', name: 'Pasta · 200g', warm: false },
-                  { key: 'ing-2', name: 'Tomato · 150g', warm: false },
-                ]
-              : [
-                  { key: 'ing-3', name: 'Basil · 10g', warm: true },
-                  { key: 'ing-1', name: 'Pasta · 200g', warm: false },
-                  { key: 'ing-2', name: 'Tomato · 150g', warm: false },
-                ];
-          const imported = beat === 2;
+          const inserted = beat >= 1;
+          const fixed = beat === 2;
+          const rows = inserted
+            ? [
+                {
+                  key: 'ing-3',
+                  name: 'Basil · 10g',
+                  cardTone: beat === 1 ? 'warm' : undefined,
+                  pillTone: beat === 1 ? ('warm' as const) : ('ok' as const),
+                  pillLabel: beat === 1 ? 'new · #0' : '0 renders',
+                },
+                {
+                  key: 'ing-1',
+                  name: fixed ? 'Pasta · 200g' : 'Pasta · (empty)',
+                  cardTone: fixed ? undefined : 'danger',
+                  pillTone: fixed ? ('ok' as const) : ('danger' as const),
+                  pillLabel: fixed ? 'valid' : 'Required',
+                },
+                {
+                  key: 'ing-2',
+                  name: 'Tomato · 150g',
+                  cardTone: undefined,
+                  pillTone: 'ok' as const,
+                  pillLabel: fixed ? '0 renders' : 'valid',
+                },
+              ]
+            : [
+                {
+                  key: 'ing-1',
+                  name: 'Pasta · (empty)',
+                  cardTone: 'danger',
+                  pillTone: 'danger' as const,
+                  pillLabel: 'Required',
+                },
+                {
+                  key: 'ing-2',
+                  name: 'Tomato · 150g',
+                  cardTone: undefined,
+                  pillTone: 'ok' as const,
+                  pillLabel: 'valid',
+                },
+              ];
+
           return (
-            <div className="st-row two">
-              <div className="st-card">
-                <div className="st-card-top">
-                  <span className="st-kicker">Keyed rows</span>
-                  <span className="st-mono">rows</span>
-                </div>
-                <div className="st-stack">
-                  <AnimatePresence initial={false}>
-                    {rows.map((r) => (
-                      <motion.div
-                        key={r.key}
-                        layout
-                        className="st-list-item"
-                        data-tone={r.warm ? 'warm' : undefined}
-                        initial={{ opacity: 0, y: -6 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={spring}
-                      >
+            <div className="st-card" style={{ width: 'min(100%, 540px)', justifySelf: 'center' }}>
+              <div className="st-card-top">
+                <span className="st-kicker">Ingredients</span>
+                <span className="st-pill" data-tone="active">
+                  keyed by id
+                </span>
+              </div>
+              <div className="st-stack">
+                <AnimatePresence initial={false}>
+                  {rows.map((r) => (
+                    <motion.div
+                      key={r.key}
+                      layout
+                      className="st-list-item"
+                      data-tone={r.cardTone}
+                      style={
+                        r.cardTone === 'danger'
+                          ? {
+                              background: 'var(--pk-danger-soft)',
+                              boxShadow: 'inset 0 0 0 1.5px var(--pk-danger)',
+                            }
+                          : undefined
+                      }
+                      initial={{ opacity: 0, y: -8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={spring}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                         <span>{r.name}</span>
                         <code className="st-mono">{r.key}</code>
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
-                </div>
-              </div>
-
-              <div className="st-card" data-tone={imported ? 'active' : 'default'}>
-                <div className="st-card-top">
-                  <span className="st-kicker">Union</span>
-                  <div className="st-tab-pair" aria-hidden="true">
-                    <span data-on={!imported}>Manual</span>
-                    <span data-on={imported}>Imported</span>
-                  </div>
-                </div>
-                <AnimatePresence mode="wait" initial={false}>
-                  {imported ? (
-                    <motion.div
-                      key="imported"
-                      className="st-field"
-                      data-tone="active"
-                      initial={{ opacity: 0, x: 8 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: -8 }}
-                    >
-                      <span className="st-field-label">
-                        <span>note.url</span>
-                        <span>Imported</span>
                       </span>
-                      <span className="st-field-val">https://kitchen.dev/pasta</span>
-                    </motion.div>
-                  ) : (
-                    <motion.div
-                      key="manual"
-                      className="st-field"
-                      initial={{ opacity: 0, x: -8 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      exit={{ opacity: 0, x: 8 }}
-                    >
-                      <span className="st-field-label">
-                        <span>note.text</span>
-                        <span>Manual</span>
+                      <span className="st-pill" data-tone={r.pillTone}>
+                        {r.pillLabel}
                       </span>
-                      <span className="st-field-val">Simmer slowly</span>
                     </motion.div>
-                  )}
+                  ))}
                 </AnimatePresence>
               </div>
             </div>
@@ -267,36 +271,43 @@ export default function FormStage() {
           );
         }
 
-        // persist
-        const checked = beat >= 1;
+        // persist — Save per row
+        const saving = beat === 1;
         const committed = beat === 2;
         return (
-          <div className="st-row two">
-            <div className="st-card" data-tone={checked ? 'sage' : 'warm'}>
-              <div className="st-card-top">
-                <span className="st-kicker">Async check</span>
-                <span className="st-pill" data-tone={checked ? 'ok' : 'warm'}>
-                  {checked ? 'unique ✓' : 'checking…'}
-                </span>
-              </div>
-              <div className="st-title">“Sourdough”</div>
-            </div>
+          <div className="st-row form-persist-flow">
             <div className="st-card">
-              <span className="st-kicker">Persist.list</span>
+              <div className="st-card-top">
+                <span className="st-kicker">Ingredients</span>
+                <span className="st-mono">per-row save</span>
+              </div>
               <div className="st-stack">
                 <div className="st-list-item" data-tone={committed ? 'ok' : 'warm'}>
-                  <span>ing-2 · Olive Oil</span>
+                  <span>Olive Oil · 2 tbsp</span>
                   <span className="st-pill" data-tone={committed ? 'ok' : 'warm'}>
-                    {committed ? 'clean' : 'dirty'}
+                    {committed ? 'saved · clean' : saving ? 'saving…' : 'ready'}
                   </span>
                 </div>
                 <div className="st-list-item" data-tone="warm">
-                  <span>ing-3 · Sea Salt</span>
+                  <span>Sea Salt · (typing…)</span>
                   <span className="st-pill" data-tone="warm">
-                    dirty
+                    {committed ? 'draft kept' : 'draft'}
                   </span>
                 </div>
               </div>
+            </div>
+
+            <Pipe active={pulse && saving} dashed={!saving} />
+
+            <div className="st-card" data-tone={committed ? 'sage' : saving ? 'warm' : 'dim'}>
+              <div className="st-card-top">
+                <span className="st-kicker">Server API</span>
+                <span className="st-pill" data-tone={committed ? 'ok' : saving ? 'warm' : undefined}>
+                  {committed ? '200 OK' : saving ? 'saving…' : 'idle'}
+                </span>
+              </div>
+              <div className="st-title">PATCH /ingredients/2</div>
+              <code className="st-mono">{committed ? 'committed ing-2' : saving ? 'sending Olive Oil' : 'Sea Salt skipped'}</code>
             </div>
           </div>
         );
