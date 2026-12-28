@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Effect, Exit, Option, Schema, Scope } from 'effect';
+import { BigDecimal, Data, DateTime, Effect, Exit, HashMap, HashSet, Option, Schema, Scope } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { defineGroup, defineView, guardClose, Place, whenActive } from './index.ts';
 
@@ -200,6 +200,87 @@ describe('defineView and whenActive', () => {
       );
       expect(Exit.isFailure(mismatch)).toBe(true);
     }).pipe(Effect.provide(Place.layer));
+  });
+
+  it('distinguishes Set, Map, Option, HashSet, HashMap, RegExp, URL, and rejects opaque class props', () => {
+    const MixedParams = Schema.Struct({
+      id: Schema.Any,
+      tab: Schema.String,
+    });
+    const MixedView = defineView('MixedKeyView', {
+      params: MixedParams,
+      props: ['id'],
+      setup: ({ props }) => Effect.succeed(props.id),
+    });
+    const keyOf = (id: unknown) => MixedView.key({ id, tab: 'a' });
+
+    expect(keyOf(new Set([1]))).not.toBe(keyOf(new Set([2])));
+    expect(keyOf(new Set([1, 2]))).toBe(keyOf(new Set([2, 1])));
+    expect(keyOf(new Set())).not.toBe(keyOf({}));
+    expect(keyOf(new Set())).not.toBe(keyOf(new Map()));
+
+    expect(keyOf(new Map([['a', 1]]))).not.toBe(keyOf(new Map([['a', 2]])));
+    expect(keyOf(new Map([['a', 1]]))).not.toBe(keyOf(new Map([['b', 1]])));
+    expect(keyOf(new Map([['a', 1], ['b', 2]]))).toBe(keyOf(new Map([['b', 2], ['a', 1]])));
+
+    expect(keyOf(Option.none())).not.toBe(keyOf({}));
+    expect(keyOf(Option.some(1))).not.toBe(keyOf({ value: 1 }));
+    expect(keyOf(Option.some(1))).not.toBe(keyOf(Option.some(2)));
+
+    expect(keyOf(HashSet.fromIterable([1]))).not.toBe(keyOf(HashSet.fromIterable([2])));
+    expect(keyOf(HashSet.fromIterable([1, 2]))).toBe(keyOf(HashSet.fromIterable([2, 1])));
+    expect(keyOf(HashSet.fromIterable([-0]))).toBe(keyOf(HashSet.fromIterable([0])));
+    expect(keyOf(new Set([-0]))).toBe(keyOf(new Set([0])));
+    expect(keyOf(HashMap.fromIterable([['a', 1]]))).not.toBe(
+      keyOf(HashMap.fromIterable([['a', 2]]))
+    );
+
+    // Symbol descriptions with delimiters do not collide inside collections.
+    expect(keyOf(new Set([Symbol('a,y:b')]))).not.toBe(keyOf(new Set([Symbol('a'), Symbol('b')])));
+    expect(keyOf(Symbol())).not.toBe(keyOf(Symbol('')));
+
+    // Effect DateTime (including named zones and sub-minute offset zones) and BigDecimal inside HashSet.
+    const berlin = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 'Europe/Berlin' });
+    const tokyo = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 'Asia/Tokyo' });
+    const off1 = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 1000 });
+    const off2 = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 2000 });
+    expect(keyOf(berlin)).not.toBe(keyOf(tokyo));
+    expect(keyOf(off1)).not.toBe(keyOf(off2));
+    expect(keyOf(DateTime.makeUnsafe(1700000000000))).not.toBe(keyOf(berlin));
+    expect(keyOf(HashSet.fromIterable([BigDecimal.fromNumberUnsafe(1.5)]))).toBe(
+      keyOf(HashSet.fromIterable([BigDecimal.fromStringUnsafe('1.50')]))
+    );
+    expect(keyOf(BigDecimal.fromNumberUnsafe(1.5))).not.toBe(
+      keyOf(BigDecimal.fromNumberUnsafe(2.5))
+    );
+
+    // Cross-realm-like empty plain objects remain valid, while null-prototype classes with hidden state throw.
+    const foreignProto = Object.create(null) as { constructor?: unknown };
+    foreignProto.constructor = function Object() {};
+    expect(keyOf(Object.create(foreignProto))).toBe(keyOf({}));
+    const nullClassProto = Object.create(null) as { constructor?: unknown };
+    nullClassProto.constructor = function OpaqueNull() {};
+    expect(() => keyOf(Object.create(nullClassProto))).toThrow(/OpaqueNull/);
+
+    expect(keyOf(/abc/i)).not.toBe(keyOf(/abc/g));
+    expect(keyOf(new URL('https://example.com/a'))).not.toBe(
+      keyOf(new URL('https://example.com/b'))
+    );
+    expect(keyOf(new Uint8Array([1, 2]))).not.toBe(keyOf(new Uint8Array([1, 3])));
+
+    class Box extends Data.Class<{ readonly x: number }> {}
+    expect(keyOf(new Box({ x: 1 }))).not.toBe(keyOf(new Box({ x: 2 })));
+
+    class Opaque {
+      #secret: number;
+      constructor(secret: number) {
+        this.#secret = secret;
+      }
+      get value() {
+        return this.#secret;
+      }
+    }
+    expect(() => keyOf(new Opaque(1))).toThrow(/Opaque/);
   });
 
   it('whenActive starting inactive returns initial with zero upstream subscriptions', () => {

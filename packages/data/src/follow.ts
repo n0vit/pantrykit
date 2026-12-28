@@ -66,6 +66,10 @@ export const follow = (
       const subscription = engine.subscribe(op, next.value, (result) => {
         if (key === next) present(result);
       });
+      if (key !== next) {
+        subscription.leave();
+        return;
+      }
       leave = subscription.leave;
       present(subscription.result);
     },

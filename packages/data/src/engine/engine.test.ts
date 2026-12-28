@@ -132,6 +132,63 @@ describe('reading', () => {
       expect([valueOf(last()), last().waiting]).toEqual(['B', false]);
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('a second subscriber refetches a stale or failed entry, while sharing an in-flight request', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    let calls = 0;
+    let fail = false;
+    const q = D.query('q', {
+      fetch: () =>
+        Effect.suspend(() => {
+          calls++;
+          return fail ? Effect.fail(`err-${calls}`) : Effect.succeed(`v-${calls}`);
+        }),
+      staleTime: '30 seconds',
+    });
+
+    return Effect.gen(function* () {
+      const a = yield* screen(q.watch());
+      expect([calls, valueOf(a.last())]).toEqual([1, 'v-1']);
+
+      // Fresh: a second subscriber reuses the cached value without refetching.
+      const fresh = yield* screen(q.watch());
+      expect([calls, valueOf(fresh.last())]).toEqual([1, 'v-1']);
+      yield* fresh.leave;
+
+      // Stale: a second subscriber triggers a refetch and both listeners receive the new value.
+      yield* TestClock.adjust('31 seconds');
+      const b = yield* screen(q.watch());
+      expect([calls, valueOf(a.last()), valueOf(b.last())]).toEqual([2, 'v-2', 'v-2']);
+      yield* b.leave;
+
+      // Failed: a new subscriber retries a failed entry when no request is in flight.
+      fail = true;
+      yield* Effect.exit(q.refresh());
+      yield* ticks;
+      expect(AsyncResult.isFailure(a.last())).toBe(true);
+      fail = false;
+      const c = yield* screen(q.watch());
+      expect([calls, AsyncResult.isSuccess(a.last()), valueOf(c.last())]).toEqual([4, true, 'v-4']);
+      yield* c.leave;
+      yield* a.leave;
+
+      // Concurrent subscribers on a stale entry share a single in-flight request.
+      const server = gates<string>();
+      const shared = D.query('shared', { fetch: () => server.ask, staleTime: '10 seconds' });
+      const s1 = yield* screen(shared.watch());
+      yield* server.answer(0, 'first');
+      yield* TestClock.adjust('11 seconds');
+      const s2 = yield* screen(shared.watch());
+      const s3 = yield* screen(shared.watch());
+      expect(server.asked.length).toBe(2);
+      yield* server.answer(1, 'second');
+      expect([valueOf(s1.last()), valueOf(s2.last()), valueOf(s3.last())]).toEqual([
+        'second',
+        'second',
+        'second',
+      ]);
+    }).pipe(Effect.provide(D.layer));
+  });
 });
 
 describe('sources of a value', () => {

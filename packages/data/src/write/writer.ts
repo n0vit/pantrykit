@@ -368,6 +368,7 @@ export const makeWriter = (
       const settle = (exit: Exit.Exit<unknown, unknown>) => {
         if (outcome !== undefined) return;
         outcome = exit;
+        clearInFlight();
         const landed = Exit.isSuccess(exit);
         // What an Effect answered, or the last element of a stream.
         const answer = !landed

@@ -64,4 +64,39 @@ describe('follow & keeping', () => {
       expect(seen.length).toBe(afterClose);
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('re-entrant follow.to(None) during stale subscribe releases the obsolete subscription', () => {
+    class D extends Api.service<D>()('D', { staleTime: '0 millis', gcTime: '5 minutes' }) {}
+    const server = gates<string>();
+    const q = D.query('q', { fetch: (_key: string) => server.ask });
+    return Effect.gen(function* () {
+      const core = yield* D;
+      const seen: Array<AsyncResult.AsyncResult<any, any>> = [];
+      let follower: ReturnType<typeof follow> | undefined;
+      let cleared = false;
+
+      // First listener watches 'a' until it settles (stale immediately with staleTime: 0).
+      const sub1 = core['~engine'].subscribe(q['~op'], 'a', (res) => {
+        if (!cleared && follower !== undefined && res.waiting) {
+          cleared = true;
+          follower.to(Option.none());
+        }
+      });
+      yield* server.answer(0, 'v1');
+      yield* ticks;
+
+      // Second follower subscribes to stale 'a'; sub1 reacts synchronously to `waiting` by clearing follower to None.
+      follower = follow(core['~engine'], q['~op'], undefined, (res) => seen.push(res));
+      follower.to('a');
+      expect(cleared).toBe(true);
+      expect(AsyncResult.isInitial(seen.at(-1)!)).toBe(true);
+      expect(seen.at(-1)!.waiting).toBe(false);
+
+      // Once sub1 leaves, no listener remains on 'a' (follower released its obsolete subscription).
+      sub1.leave();
+      yield* ticks;
+      expect(core['~engine'].entries().every((entry) => !entry.watched)).toBe(true);
+      follower.close();
+    }).pipe(Effect.provide(D.layer));
+  });
 });
