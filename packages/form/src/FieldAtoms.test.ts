@@ -4,7 +4,7 @@ import { AsyncResult } from 'effect/reactivity';
 import { describe, expect } from 'vitest';
 import { atomTest, successValue } from "../test/atom.ts";
 import { Field } from './field.ts';
-import { atomsOf, issuesOf, rowEditsOf, rowKeysOf } from './atoms.ts';
+import { atomsOf, derived, issuesOf, rowEditsOf, rowKeysOf, submitStateOf } from './atoms.ts';
 import { Form } from './engine/engine.ts';
 import { FormSchema } from './schema/index.ts';
 
@@ -143,6 +143,56 @@ describe('a field of a form', () => {
 
       name.reset();
       expect(t.registry().get(name.status)).toMatchObject({ isDirty: false, isEdited: false });
+    })
+  );
+
+  it.effect('publishes value, status, and form-level atoms in one atomic batch without tearing', () =>
+    Effect.gen(function* () {
+      const form = yield* seeded;
+      const name = atomsOf(form.field('name'));
+      const submitState = submitStateOf(form);
+      const snapshots: Array<{
+        readonly value: unknown;
+        readonly isDirty: boolean;
+        readonly isEdited: boolean;
+        readonly submitTag: string;
+      }> = [];
+      let builds = 0;
+
+      const combined = derived((get) => {
+        builds++;
+        const value = successValue(get(name.value));
+        const status = get(name.status);
+        const submit = get(submitState);
+        return {
+          value,
+          isDirty: status.isDirty,
+          isEdited: status.isEdited,
+          submitTag: submit._tag,
+        };
+      });
+
+      const stop = t.registry().subscribe(combined, (snap) => snapshots.push(snap), {
+        immediate: true,
+      });
+      const buildsAfterMount = builds;
+
+      name.set(some('Anna'));
+      expect(builds).toBe(buildsAfterMount + 1);
+      expect(snapshots).toEqual([
+        { value: Option.none(), isDirty: false, isEdited: false, submitTag: 'Invalid' },
+        { value: some('Anna'), isDirty: true, isEdited: true, submitTag: 'Ready' },
+      ]);
+
+      name.reset();
+      expect(builds).toBe(buildsAfterMount + 2);
+      expect(snapshots[snapshots.length - 1]).toEqual({
+        value: Option.none(),
+        isDirty: false,
+        isEdited: false,
+        submitTag: 'Invalid',
+      });
+      stop();
     })
   );
 

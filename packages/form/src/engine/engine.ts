@@ -19,6 +19,7 @@ import {
   type Schema,
   Stream,
 } from 'effect';
+import { Atom } from 'effect/reactivity';
 import type { Invariant } from 'effect/Types';
 import {
   type FormAlreadySeeded,
@@ -264,24 +265,26 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
     ): void => {
       const prev = model.current();
       if (next === prev) return;
-      model.set(next);
-      if (rowsGoneListeners.size > 0) {
-        const beforeDraft = Option.getOrUndefined(prev.draft);
-        const afterDraft = Option.getOrUndefined(next.draft);
-        if (
-          beforeDraft !== undefined &&
-          afterDraft !== undefined &&
-          beforeDraft.tree !== afterDraft.tree
-        ) {
-          const removed = Draft.removedRows(beforeDraft, afterDraft);
-          if (removed.length > 0) {
-            for (const listener of Array.from(rowsGoneListeners)) {
-              batcher.guard(() => listener(removed));
+      Atom.batch(() => {
+        model.set(next);
+        if (rowsGoneListeners.size > 0) {
+          const beforeDraft = Option.getOrUndefined(prev.draft);
+          const afterDraft = Option.getOrUndefined(next.draft);
+          if (
+            beforeDraft !== undefined &&
+            afterDraft !== undefined &&
+            beforeDraft.tree !== afterDraft.tree
+          ) {
+            const removed = Draft.removedRows(beforeDraft, afterDraft);
+            if (removed.length > 0) {
+              for (const listener of Array.from(rowsGoneListeners)) {
+                batcher.guard(() => listener(removed));
+              }
             }
           }
         }
-      }
-      notifier.notify(prev, next);
+        notifier.notify(prev, next);
+      });
       if (plugins.length > 0) {
         if (Option.isSome(fact)) {
           const accepted = fact.value;
