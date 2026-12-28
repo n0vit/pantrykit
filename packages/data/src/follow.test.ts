@@ -99,4 +99,35 @@ describe('follow & keeping', () => {
       follower.close();
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('onNone: keep preserves the last settled value and avoids fetching when a gated key turns None', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const asked: Array<string> = [];
+    const q = D.query('q', {
+      fetch: (key: string) =>
+        Effect.sync(() => {
+          asked.push(key);
+          return `val-${key}`;
+        }),
+    });
+    return Effect.gen(function* () {
+      const core = yield* D;
+      const seen: Array<AsyncResult.AsyncResult<any, any>> = [];
+      const f = follow(core['~engine'], q['~op'], { onNone: 'keep' }, (res) => seen.push(res));
+
+      f.to(Option.none());
+      expect(AsyncResult.isInitial(seen.at(-1)!)).toBe(true);
+
+      f.to('a');
+      yield* ticks;
+      expect(valueOf(seen.at(-1)!)).toBe('val-a');
+
+      f.to(Option.none());
+      expect(valueOf(seen.at(-1)!)).toBe('val-a');
+      expect(seen.at(-1)!.waiting).toBe(false);
+      expect(asked).toEqual(['a']);
+
+      f.close();
+    }).pipe(Effect.provide(D.layer));
+  });
 });

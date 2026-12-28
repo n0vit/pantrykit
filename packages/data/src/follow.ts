@@ -19,6 +19,12 @@ import type { SourceOp } from './engine/model.ts';
 export interface FollowOptions {
   /** Keep showing the last answer, as waiting, until the next key has one. */
   readonly keepPrevious?: boolean | undefined;
+  /**
+   * What to show when the key becomes `Option.none()`:
+   * - `'reset'` (default): returns `AsyncResult.initial()`.
+   * - `'keep'`: keeps the last settled value (with `waiting: false`), or `Initial` if none was received yet.
+   */
+  readonly onNone?: 'reset' | 'keep' | undefined;
 }
 
 /**
@@ -32,6 +38,19 @@ export const keeping = (previous: Result | undefined, next: Result): Result => {
   return Option.match(AsyncResult.value(previous), {
     onNone: () => next,
     onSome: (value) => AsyncResult.success(value, { waiting: true }),
+  });
+};
+
+/**
+ * Resolves the result to display when the key is `Option.none()`.
+ *
+ * @internal
+ */
+export const onNoneResult = (previous: Result | undefined, onNone: FollowOptions['onNone']): Result => {
+  if (onNone !== 'keep' || previous === undefined) return AsyncResult.initial();
+  return Option.match(AsyncResult.value(previous), {
+    onNone: () => AsyncResult.initial(),
+    onSome: (value) => (AsyncResult.isSuccess(previous) && !previous.waiting ? previous : AsyncResult.success(value)),
   });
 };
 
@@ -62,7 +81,13 @@ export const follow = (
       key = next;
       leave();
       leave = () => {};
-      if (Option.isNone(next)) return present(AsyncResult.initial());
+      if (Option.isNone(next)) {
+        const nextShown = onNoneResult(shown, options?.onNone);
+        if (nextShown === shown) return;
+        shown = nextShown;
+        show(nextShown);
+        return;
+      }
       const subscription = engine.subscribe(op, next.value, (result) => {
         if (key === next) present(result);
       });

@@ -61,7 +61,7 @@ export class Planner extends Context.Service<Planner>()('pantry/Planner', {
       /** Every page of one search again, and no other search. Done when the screen has the news. */
       refreshSearch: (search: string) =>
         Data.invalidate([listDishes.where(({ query }) => query.search === search)], {
-          awaitRefetch: true,
+          awaitRefetch: '5 seconds',
         }).pipe(bound),
 
       /** The name of whichever dish is chosen, for as long as anyone listens. */

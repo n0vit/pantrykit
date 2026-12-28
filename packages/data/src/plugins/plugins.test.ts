@@ -810,4 +810,98 @@ describe('runStart plugin hook', () => {
       expect(lateRan).toBe(true);
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('notices showSuccessWhenVisible surfaces visible successes on opt-in runs', () => {
+    class D extends Api.service<D>()('D', {
+      ...policy,
+      meta: { toastOnSuccess: false },
+    }) {}
+    const gate1 = Deferred.makeUnsafe<string>();
+    const gate2 = Deferred.makeUnsafe<string>();
+    const quiet = D.mutation('quiet', { run: () => Deferred.await(gate1), invalidates: () => [] });
+    const loud = D.mutation('loud', {
+      run: () => Deferred.await(gate2),
+      invalidates: () => [],
+      meta: { toastOnSuccess: true },
+    });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const runs = yield* D.runs;
+        const n = yield* Plugins.notices(D, {
+          when: () => true,
+          keepSuccess: '3 seconds',
+          showSuccessWhenVisible: (run) => run.meta.toastOnSuccess,
+        });
+        yield* ticks;
+
+        // Suppress visible success by default even after the screen closes.
+        const r1 = yield* quiet.start(undefined);
+        const release1 = runs.show(r1);
+        yield* Deferred.succeed(gate1, 'ok');
+        yield* r1.join;
+        yield* ticks;
+        expect(n.list.current()).toHaveLength(0);
+        release1();
+        yield* ticks;
+        expect(n.list.current()).toHaveLength(0);
+
+        // Opt-in run surfaces its success notice even while visible, then expires after keepSuccess.
+        const r2 = yield* loud.start(undefined);
+        const release2 = runs.show(r2);
+        yield* Deferred.succeed(gate2, 'created');
+        yield* r2.join;
+        yield* ticks;
+        expect(n.list.current().map((item) => [item.run.id, item.state._tag])).toEqual([
+          [r2.id, 'Success'],
+        ]);
+        release2();
+        yield* TestClock.adjust('3 seconds');
+        yield* ticks;
+        expect(n.list.current()).toHaveLength(0);
+      })
+    ).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('focusRefetch supports exclude (label and tag) and when filters', () => {
+    const NoFocus = Api.tag('no-focus');
+    let aCalls = 0;
+    let bCalls = 0;
+    let cCalls = 0;
+    let dCalls = 0;
+
+    return Effect.gen(function* () {
+      const focus = yield* PubSub.unbounded<void>();
+      class Filtered extends Api.service<Filtered>()('Filtered', {
+        staleTime: '1 second',
+        gcTime: '1 minute',
+        plugins: [
+          Plugins.focusRefetch({
+            signal: Stream.fromPubSub(focus),
+            exclude: ['fa', NoFocus],
+            when: (entry) => entry.op.label !== 'fc',
+          }),
+        ],
+      }) {}
+      const fa = Filtered.query('fa', { fetch: () => Effect.sync(() => ++aCalls) });
+      const fb = Filtered.query('fb', {
+        fetch: () => Effect.sync(() => ++bCalls),
+        tags: () => [NoFocus],
+      });
+      const fc = Filtered.query('fc', { fetch: () => Effect.sync(() => ++cCalls) });
+      const fd = Filtered.query('fd', { fetch: () => Effect.sync(() => ++dCalls) });
+
+      return yield* Effect.gen(function* () {
+        yield* screen(fa.watch());
+        yield* screen(fb.watch());
+        yield* screen(fc.watch());
+        yield* screen(fd.watch());
+        expect([aCalls, bCalls, cCalls, dCalls]).toEqual([1, 1, 1, 1]);
+        yield* TestClock.adjust('2 seconds');
+        yield* PubSub.publish(focus, undefined);
+        yield* ticks;
+        // fa excluded by label, fb by tag, fc by `when`; only fd refetched.
+        expect([aCalls, bCalls, cCalls, dCalls]).toEqual([1, 1, 1, 2]);
+      }).pipe(Effect.provide(Filtered.layer));
+    });
+  });
 });

@@ -339,13 +339,28 @@ export interface CachePolicy {
 }
 
 /**
+ * Service-wide and per-operation policy for in-flight requests (`query` and `pull`).
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.2.0
+ */
+export interface RequestPolicy {
+  /**
+   * How long to let an in-flight request keep running after its last viewer or waiter leaves.
+   * Defaults to `Infinity` (finish and warm the cache). Set to `0` to cancel immediately (for example, live search).
+   */
+  readonly abortAfter?: Duration.Input;
+}
+
+/**
  * Declaration shape accepted by `Data.query`.
  *
  * @stability experimental
  * @category options
  * @since 0.1.0
  */
-export interface QueryDeclaration<S, R, K, V, E> extends Partial<CachePolicy> {
+export interface QueryDeclaration<S, R, K, V, E> extends Partial<CachePolicy>, RequestPolicy {
   readonly fetch: (key: K) => Effect.Effect<V, E, R>;
   /** Used instead of `fetch` when the entry already holds a value. */
   readonly refetch?: (previous: NoInfer<V>, key: NoInfer<K>) => Effect.Effect<NoInfer<V>, NoInfer<E>, R>;
@@ -374,7 +389,7 @@ export interface SeededDeclaration<K, V, R> {
  * @category options
  * @since 0.1.0
  */
-export interface PullDeclaration<S, R, K, A, E> extends Partial<CachePolicy> {
+export interface PullDeclaration<S, R, K, A, E> extends Partial<CachePolicy>, RequestPolicy {
   readonly open: (key: K) => Stream.Stream<A, E, R>;
   readonly tags?: (key: NoInfer<K>) => ReadonlyArray<EntryTag>;
   /** Newly pulled items this chunk fills into other entries. */
@@ -420,13 +435,14 @@ interface WriteDeclaration<S, R, I, A, Meta> {
   /** Calls with an equal value wait for each other; a tag makes the lane common to every mutation that returns it. */
   readonly serial?: (input: NoInfer<I>) => Lane;
   /**
-   * Ends only once the watched entries it made stale have been asked for again. The write has landed
-   * by then, so a refetch that fails does not fail it. A write called by another write does not wait
-   * for what that one holds back.
+   * Waits up to this duration for watched entries made stale by the write to finish refetching.
+   * Pass `Infinity` (or `Duration.infinity`) to wait without a timeout. The write has landed by then,
+   * so a refetch that fails or times out does not fail the write. A write called by another write does
+   * not wait for what that one holds back.
    */
-  readonly awaitRefetch?: boolean;
-  /** What subscribers of `runs` read, over the service's own `meta`. */
-  readonly meta?: Partial<Meta>;
+  readonly awaitRefetch?: Duration.Input;
+  /** What subscribers of `runs` read, over the service's own `meta`. May be a static object or derived from `input`. */
+  readonly meta?: Partial<Meta> | ((input: NoInfer<I>) => Partial<Meta>);
   readonly use?: ReadonlyArray<Plugin<NoInfer<I>, any, R>>;
 }
 /**
@@ -487,7 +503,7 @@ export interface Core<Meta> {
 /** Runs of a service that declares no `meta` take none. */
 type NoMeta = { readonly [field: string]: never };
 
-interface ServiceOptions<Meta, R> extends CachePolicy {
+interface ServiceOptions<Meta, R> extends CachePolicy, RequestPolicy {
   /** What a run carries when its caller says nothing. Its type is the type of every run's `meta`. */
   readonly meta?: Meta;
   readonly plugins?: ReadonlyArray<Plugin<unknown, any, R>>;
@@ -546,7 +562,7 @@ export interface ServiceClass<Self, R, Id extends string, Meta>
   /** Makes targets stale, for something no mutation of this service did. */
   readonly invalidate: (
     targets: ReadonlyArray<Target<Self>>,
-    options?: { readonly awaitRefetch?: boolean }
+    options?: { readonly awaitRefetch?: Duration.Input }
   ) => Effect.Effect<void, never, Self>;
   readonly runs: Effect.Effect<Runs<Meta>, never, Self>;
   /** One layer, so everything built with it shares one cache. */
@@ -737,7 +753,8 @@ export const service =
           ((answer, input) => declaration.seeds!(answer, input).map((seed) => seed['~seed'])),
         serial: declaration.serial,
         dedupe: declaration.dedupe,
-        awaitRefetch: declaration.awaitRefetch ?? false,
+        awaitRefetchMs:
+          declaration.awaitRefetch === undefined ? undefined : millis(declaration.awaitRefetch),
         meta: declaration.meta ?? {},
         use: declaration.use ?? [],
       });
@@ -766,6 +783,7 @@ export const service =
             refetch,
             staleMs: millis(declaration.staleTime ?? options.staleTime),
             gcMs: millis(declaration.gcTime ?? options.gcTime),
+            abortMs: millis(declaration.abortAfter ?? options.abortAfter ?? Infinity),
             tags: tags && ((key) => tags(key).map((tag) => tag['~address'])),
             seeds: seeds && ((value, key) => seeds(value, key).map((seed) => seed['~seed'])),
             use: use ?? [],
@@ -781,6 +799,7 @@ export const service =
             fetch: () => Effect.fail(new NotCached({ label })),
             staleMs: Infinity,
             gcMs: Infinity,
+            abortMs: Infinity,
             tags: tags && ((key) => tags(key).map((tag) => tag['~address'])),
             use: use ?? [],
           })
@@ -794,6 +813,7 @@ export const service =
           fetch: declaration.open,
           staleMs: 0,
           gcMs: millis(declaration.gcTime ?? options.gcTime),
+          abortMs: 0,
           use: declaration.use ?? [],
         });
         return {
@@ -811,6 +831,7 @@ export const service =
           fetch: open,
           staleMs: millis(declaration.staleTime ?? options.staleTime),
           gcMs: millis(declaration.gcTime ?? options.gcTime),
+          abortMs: millis(declaration.abortAfter ?? options.abortAfter ?? Infinity),
           tags: tags && ((key) => tags(key).map((tag) => tag['~address'])),
           seeds: seeds && ((value, key) => seeds(value, key).map((seed) => seed['~seed'])),
           use: use ?? [],
@@ -841,15 +862,16 @@ export const service =
       }
       static invalidate(
         targets: ReadonlyArray<Target<any>>,
-        how: { readonly awaitRefetch?: boolean } = {}
+        how: { readonly awaitRefetch?: Duration.Input } = {}
       ) {
         return Effect.contextWith((ctx: Context.Context<never>) => {
           const engine = engineOf(ctx);
           const addresses = targets.map((target) => target['~address']);
           const stale = engine.invalidate(addresses);
-          return how.awaitRefetch === true
-            ? engine.settled(stale, Context.get(ctx, Within))
-            : Effect.void;
+          if (how.awaitRefetch === undefined) return Effect.void;
+          const wait = engine.settled(stale, Context.get(ctx, Within));
+          const ms = millis(how.awaitRefetch);
+          return Number.isFinite(ms) ? Effect.asVoid(Effect.timeoutOption(wait, Duration.millis(ms))) : wait;
         });
       }
       static readonly runs = Effect.map(Service as any, (core: Core<Meta>) => core.runs);

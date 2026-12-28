@@ -54,17 +54,24 @@ export const notices = <Meta, S>(
   options: {
     readonly when: (run: Run<unknown, unknown, unknown, unknown, Meta>) => boolean;
     readonly keepSuccess?: Duration.Input;
+    /**
+     * When `true` for a run, its `Success` notice is shown even if the run was visible on screen
+     * (for example, a modal mutation that closes itself immediately upon succeeding). Defaults to `false`.
+     */
+    readonly showSuccessWhenVisible?: (run: Run<unknown, unknown, unknown, unknown, Meta>) => boolean;
   }
 ): Effect.Effect<Notices<Meta>, never, S | Scope.Scope> =>
   Effect.gen(function* () {
     const runs = yield* service.runs;
     const known = new Map<number, Notice<Meta> & { readonly quiet: boolean }>();
     const list = new Observable<ReadonlyArray<Notice<Meta>>>([]);
+    const showVisibleSuccess = (run: Run<unknown, unknown, unknown, unknown, Meta>): boolean =>
+      options.showSuccessWhenVisible?.(run) === true;
     const publish = () => {
       const onScreen = runs.onScreen.current();
       const next = Array.from(known.values()).filter(
         ({ run, state, quiet }) =>
-          !onScreen.has(run.id) &&
+          (!onScreen.has(run.id) || (state._tag === 'Success' && showVisibleSuccess(run))) &&
           !(quiet && !isSettled(state)) &&
           run.state.current()._tag !== 'Interrupted'
       );
@@ -123,8 +130,11 @@ export const notices = <Meta, S>(
         const seen = runs.onScreen.current().has(run.id);
         const prev = known.get(id);
         const quiet = prev?.run === run && prev.quiet && !settled;
-        if (state._tag === 'Interrupted' || (state._tag === 'Success' && seen)) known.delete(id);
-        else known.set(id, { id, run, state, quiet });
+        if (state._tag === 'Interrupted' || (state._tag === 'Success' && seen && !showVisibleSuccess(run))) {
+          known.delete(id);
+        } else {
+          known.set(id, { id, run, state, quiet });
+        }
         publish();
         if (state._tag !== 'Success') return Effect.void;
         return Effect.sync(() => {

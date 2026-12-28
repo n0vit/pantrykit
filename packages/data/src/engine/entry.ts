@@ -79,6 +79,7 @@ export class Entry implements EntryView {
   freshUntil = -Infinity;
   idleSince = 0;
   flight: Flight | undefined;
+  abandonFiber: Fiber.Fiber<unknown, unknown> | undefined = undefined;
   /** Live connections or pull-stream scopes still closing. The next one waits for all of them. */
   closing: Array<Fiber.Fiber<unknown, unknown>> | undefined = undefined;
   /** Open pull-stream handle and number of chunks pulled in the current session. */

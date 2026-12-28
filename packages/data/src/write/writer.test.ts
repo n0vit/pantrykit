@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@effect/vitest';
 import { Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Stream } from 'effect';
+import { TestClock } from 'effect/testing';
 import { gates, policy, screen, ticks, valueOf } from '../../test/api.ts';
 import * as Api from '../api.ts';
 
@@ -108,7 +109,7 @@ describe('a call', () => {
     class D extends Api.service<D>()('D', policy) {}
     const server = gates<string>();
     const q = D.query('q', { fetch: () => server.ask });
-    const save = D.mutation('save', { run: () => Effect.void, invalidates: () => [q], awaitRefetch: true });
+    const save = D.mutation('save', { run: () => Effect.void, invalidates: () => [q], awaitRefetch: Infinity });
     return Effect.gen(function* () {
       const { last } = yield* screen(q.watch());
       yield* server.answer(0, 'a');
@@ -540,7 +541,7 @@ describe('dedupe', () => {
     const innerRefetch = D.mutation('innerRefetch', {
       run: (_: string) => Deferred.await(gateInner),
       dedupe: true,
-      awaitRefetch: true,
+      awaitRefetch: Infinity,
       invalidates: () => [q],
     });
     const outerRefetch = D.mutation('outerRefetch', {
@@ -678,7 +679,7 @@ describe('dedupe', () => {
           return next;
         }),
       dedupe: true,
-      awaitRefetch: true,
+      awaitRefetch: Infinity,
       invalidates: () => [doc],
     });
     const sentShared: Array<string> = [];
@@ -690,7 +691,7 @@ describe('dedupe', () => {
           return next;
         }),
       dedupe: () => 'doc',
-      awaitRefetch: true,
+      awaitRefetch: Infinity,
       invalidates: () => [doc],
     });
 
@@ -739,6 +740,42 @@ describe('dedupe', () => {
       yield* s1.join;
       yield* s2.join;
       expect(value).toBe('two');
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('supports dynamic meta(input) with per-call override and bounded awaitRefetch timeouts', () => {
+    class D extends Api.service<D>()('D', {
+      ...policy,
+      meta: { tag: 'default', id: '' },
+    }) {}
+    const server = gates<string>();
+    const q = D.query('q', { fetch: () => server.ask });
+    const save = D.mutation('save', {
+      run: (input: { readonly id: string; readonly label: string }) => Effect.succeed(input.label),
+      invalidates: () => [q],
+      awaitRefetch: '5 seconds',
+      meta: (input) => ({ tag: `item:${input.id}`, id: input.id }),
+    });
+    return Effect.gen(function* () {
+      yield* screen(q.watch());
+      yield* server.answer(0, 'initial');
+
+      const r1 = yield* save.start({ id: 'a', label: 'A' });
+      expect(r1.meta).toEqual({ tag: 'item:a', id: 'a' });
+      yield* ticks;
+      // Still waiting on the hung refetch before timeout.
+      expect(r1.state.current()._tag).toBe('Running');
+      yield* TestClock.adjust('5 seconds');
+      yield* ticks;
+      expect(yield* r1.join).toBe('A');
+      expect(r1.state.current()._tag).toBe('Success');
+
+      // Per-call meta overrides dynamic op meta.
+      const r2 = yield* save.start({ id: 'b', label: 'B' }, { tag: 'override' });
+      expect(r2.meta).toEqual({ tag: 'override', id: 'b' });
+      yield* TestClock.adjust('5 seconds');
+      yield* ticks;
+      expect(yield* r2.join).toBe('B');
     }).pipe(Effect.provide(D.layer));
   });
 });

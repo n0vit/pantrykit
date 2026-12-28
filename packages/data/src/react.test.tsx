@@ -742,4 +742,46 @@ describe('react', () => {
     expect(view.getByTestId('s2').textContent).toBe('v-2');
     view.unmount();
   });
+
+  it('atomFrom with onNone: keep and a gated key skips fetching when closing and changing key simultaneously', async () => {
+    class Data extends Api.service<Data>()('Data', policy) {}
+    const asked: Array<string> = [];
+    const query = Data.query('item', {
+      fetch: (id: string) =>
+        Effect.sync(() => {
+          asked.push(id);
+          return `item-${id}`;
+        }),
+    });
+    const runtime = Atom.runtime(Data.layer);
+    const hooks = bind(Data, runtime);
+    const registry = AtomRegistry.make();
+
+    const url = Atom.make({ open: true, id: '1' });
+    const gatedKey = Atom.readable((get) => {
+      const state = get(url);
+      return state.open ? Option.some(state.id) : Option.none<string>();
+    });
+    const itemAtom = hooks.atomFrom(query, gatedKey, { onNone: 'keep' });
+
+    const seen: Array<AsyncResult.AsyncResult<string, never>> = [];
+    const stop = registry.subscribe(itemAtom, (res) => seen.push(res), { immediate: true });
+    await settle();
+    expect(asked).toEqual(['1']);
+    expect(AsyncResult.value(seen.at(-1)!)).toEqual(Option.some('item-1'));
+
+    // Close the section AND change the id in one update: must NOT fetch '2' and must keep 'item-1'.
+    registry.set(url, { open: false, id: '2' });
+    await settle();
+    expect(asked).toEqual(['1']);
+    expect(AsyncResult.value(seen.at(-1)!)).toEqual(Option.some('item-1'));
+    expect(seen.at(-1)!.waiting).toBe(false);
+
+    // Reopening fetches '2'.
+    registry.set(url, { open: true, id: '2' });
+    await settle();
+    expect(asked).toEqual(['1', '2']);
+    expect(AsyncResult.value(seen.at(-1)!)).toEqual(Option.some('item-2'));
+    stop();
+  });
 });

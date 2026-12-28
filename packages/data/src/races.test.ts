@@ -138,7 +138,7 @@ it.effect('awaitRefetch waits for a refetch that another write holds back', () =
   const save = D.mutation('save', {
     run: () => Effect.void,
     invalidates: () => [q],
-    awaitRefetch: true,
+    awaitRefetch: Infinity,
   });
   return Effect.gen(function* () {
     yield* screen(q.watch());
@@ -398,11 +398,11 @@ describe('found by the second review', () => {
       run: () => Effect.void,
       serial: () => Lane,
       invalidates: () => [q],
-      awaitRefetch: true,
+      awaitRefetch: Infinity,
     });
     const Lane = Api.tag('Lane');
     const outer = D.mutation('outer', {
-      run: () => Effect.andThen(inner(), D.invalidate([q], { awaitRefetch: true })),
+      run: () => Effect.andThen(inner(), D.invalidate([q], { awaitRefetch: Infinity })),
       serial: () => Lane,
       optimistic: () => [q.edit(undefined, (n) => n + 1)],
       invalidates: () => [q],
@@ -545,13 +545,13 @@ describe('found by the second review', () => {
     const touch = D.mutation('touch', {
       run: () => Effect.void,
       invalidates: () => [q],
-      awaitRefetch: true,
+      awaitRefetch: Infinity,
     });
     const fill = D.mutation('fill', {
       run: () => Effect.succeed(2),
       seeds: (n) => [row.entry(undefined, n)],
       invalidates: () => [row],
-      awaitRefetch: true,
+      awaitRefetch: Infinity,
     });
     return Effect.gen(function* () {
       const view = yield* screen(q.watch());

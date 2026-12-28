@@ -3,7 +3,7 @@
  * The cache settles before the run does, so whoever hears of a success reads a correct cache.
  */
 import { KeyMap, Observable } from '@pantrykit/core';
-import { Context, Deferred, Effect, Exit, Fiber, Option, Queue, Stream } from 'effect';
+import { Context, Deferred, Duration, Effect, Exit, Fiber, Option, Queue, Stream } from 'effect';
 import type { Engine, Entry, Write } from '../engine/engine.ts';
 import { EMPTY_ARRAY } from '../engine/entry.ts';
 import { makeSpanCache, type SeedWrite, tagKeyOf, type WriteOp } from '../engine/model.ts';
@@ -410,12 +410,15 @@ export const makeWriter = (
         Effect.withSpan(spanName, spanOpts),
         // It may have ended in the queue, before anything was sent.
         Effect.onExit((exit) =>
-          op.awaitRefetch
+          op.awaitRefetchMs !== undefined
             ? Effect.suspend(() => {
                 settle(exit);
-                return outcome !== undefined && Exit.isSuccess(outcome)
-                  ? Effect.ignore(Effect.interruptible(engine.settled(stale, Context.get(context, Within))))
-                  : Effect.void;
+                if (outcome === undefined || !Exit.isSuccess(outcome)) return Effect.void;
+                const wait = engine.settled(stale, Context.get(context, Within));
+                const bounded = Number.isFinite(op.awaitRefetchMs!)
+                  ? Effect.timeoutOption(wait, Duration.millis(op.awaitRefetchMs!))
+                  : wait;
+                return Effect.ignore(Effect.interruptible(bounded));
               }).pipe(Effect.ensuring(Effect.sync(() => finish(outcome ?? exit))))
             : Effect.sync(() => {
                 settle(exit);
@@ -430,15 +433,22 @@ export const makeWriter = (
     };
     const detached = (options: Begin) =>
       Effect.map(Effect.context<never>(), (context) => acquire(options, context, true).active.run).pipe(holdingNone);
-    const options = (op: WriteOp, input: unknown, meta?: object): Begin => ({
-      op,
-      input,
-      meta:
-        !hasDefaults && meta === undefined && Object.keys(op.meta).length === 0
+    const options = (op: WriteOp, input: unknown, meta?: object): Begin => {
+      const opMeta =
+        typeof op.meta === 'function'
+          ? safely<object>(op, 'meta', () => (op.meta as (input: unknown) => object)(input), EMPTY_META)
+          : op.meta;
+      const resolved =
+        !hasDefaults && meta === undefined && Object.keys(opMeta).length === 0
           ? EMPTY_META
-          : { ...defaults, ...op.meta, ...meta },
-      retryOf: Option.none(),
-    });
+          : { ...defaults, ...opMeta, ...meta };
+      return {
+        op,
+        input,
+        meta: resolved,
+        retryOf: Option.none(),
+      };
+    };
 
     return {
       runs,

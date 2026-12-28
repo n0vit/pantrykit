@@ -67,11 +67,13 @@ export class PluginRegistry {
       entries: () => opts.index.entries(op),
       invalidate: opts.invalidate,
       refresh: opts.refresh,
-      askStale: () => {
+      askStale: (accepts) => {
         if (!opts.isOpen()) return;
         opts.batch(() => {
           for (const entry of opts.index.entries(op)) {
-            if (entry.op.kind !== 'live') opts.askEntry(entry);
+            if (entry.op.kind !== 'live' && (accepts === undefined || accepts(entry))) {
+              opts.askEntry(entry);
+            }
           }
         });
       },
