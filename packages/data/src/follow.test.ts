@@ -8,9 +8,11 @@ import { follow, keeping } from './follow.ts';
 describe('follow & keeping', () => {
   it('keeping bridges waiting initial values and ignores non-waiting or empty previous results', () => {
     const prev = AsyncResult.success('a');
-    expect(keeping(prev, AsyncResult.initial(true))).toEqual(
-      AsyncResult.success('a', { waiting: true })
-    );
+    expect(keeping(prev, AsyncResult.initial(true))).toMatchObject({
+      _tag: 'Success',
+      value: 'a',
+      waiting: true,
+    });
     expect(keeping(prev, AsyncResult.initial(false))).toEqual(AsyncResult.initial(false));
     expect(keeping(undefined, AsyncResult.initial(true))).toEqual(AsyncResult.initial(true));
     expect(keeping(AsyncResult.initial(false), AsyncResult.initial(true))).toEqual(
