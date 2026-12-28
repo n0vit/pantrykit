@@ -17,7 +17,7 @@ import { Context, Effect, Exit, type Layer, Option } from 'effect';
 import { AsyncResult, Atom, AtomRegistry, type Reactivity } from 'effect/reactivity';
 import * as React from 'react';
 import type { Result } from './engine/engine.ts';
-import { follow, type FollowOptions, keeping } from './follow.ts';
+import { follow, type FollowOptions, keeping, onNoneResult } from './follow.ts';
 import type { Subscribable } from '@pantrykit/core';
 import type { Core, Pull, PullData, Source } from './service.ts';
 import type { WriteOp } from './engine/model.ts';
@@ -160,7 +160,13 @@ export const bind = <Self, Meta, RR, RE>(
     }
     return family(key);
   };
-  /** The entry at the key another atom holds. Build it once, at module level. `None` asks for nothing. */
+  /**
+   * The entry at the key another atom holds. Build it once, at module level. `None` asks for nothing.
+   *
+   * To pause queries while a section is inactive without fetching a simultaneously changing key,
+   * gate the key atom before passing it in:
+   * `atomFrom(query, Atom.readable((get) => (get(active) ? get(keyAtom) : Option.none())), { onNone: 'keep' })`.
+   */
   const atomFrom = <K, V, E>(
     source: Source<Self, K, V, E>,
     keyAtom: Atom.Atom<KeyOf<K>>,
@@ -225,24 +231,30 @@ export const bind = <Self, Meta, RR, RE>(
       // eslint-disable-next-line react-hooks/exhaustive-deps -- `targetAtom` changes iff the structural key changes.
     }, [registry, source, targetAtom]);
     const last = React.useRef<
-      { readonly registry: AtomRegistry.AtomRegistry; readonly source: object; readonly result: Result } | undefined
+      | {
+          readonly registry: AtomRegistry.AtomRegistry;
+          readonly source: object;
+          readonly result: Result;
+          readonly settled: Result | undefined;
+        }
+      | undefined
     >(undefined);
     const keep = options?.keepPrevious === true;
+    const onNone = options?.onNone;
+    const isNoneKey = Option.isNone(wanted);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `last` is read when `result` changes.
-    const shown = React.useMemo(
-      () =>
-        keep
-          ? keeping(
-              last.current?.registry === registry && last.current.source === source
-                ? last.current.result
-                : undefined,
-              result
-            )
-          : result,
-      [registry, source, result, keep]
-    );
+    const shown = React.useMemo(() => {
+      const same = last.current?.registry === registry && last.current.source === source;
+      const prev = same ? last.current!.result : undefined;
+      const prevSettled = same ? last.current!.settled : undefined;
+      if (isNoneKey) return onNoneResult(prevSettled, onNone);
+      return keep ? keeping(prev, result) : result;
+    }, [registry, source, result, keep, onNone, isNoneKey]);
     React.useEffect(() => {
-      last.current = { registry, source, result: shown };
+      const same = last.current?.registry === registry && last.current.source === source;
+      const prevSettled = same ? last.current!.settled : undefined;
+      const nextSettled = !isNoneKey && !AsyncResult.isInitial(result) ? result : prevSettled;
+      last.current = { registry, source, result: shown, settled: nextSettled };
     });
     return shown;
   };

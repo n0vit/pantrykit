@@ -10,7 +10,7 @@
  * @stability experimental
  * @since 0.1.0
  */
-export { focusRefetch, windowFocus } from './focus.ts';
+export { type FocusExclude, focusRefetch, type FocusRefetchOptions, windowFocus } from './focus.ts';
 export { log, type LogEntry } from './log.ts';
 export { notices, type Notice, type Notices } from './notices.ts';
 export { persist, PersistStore } from './persist.ts';

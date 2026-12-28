@@ -396,6 +396,7 @@ describe('Data.pull', () => {
     let n1 = 0;
     let n2 = 0;
     const feed1 = D.pull('feed1', {
+      abortAfter: 0,
       open: () =>
         Stream.fromIterable([1, 2, 3, 4]).pipe(
           Stream.rechunk(1),
@@ -677,7 +678,7 @@ describe('Data.pull', () => {
       yield* feed.pull('a');
       yield* feed.pull('a');
       expect(chunkCalls).toBe(3);
-      yield* D.invalidate([feed.at('a')], { awaitRefetch: true });
+      yield* D.invalidate([feed.at('a')], { awaitRefetch: Infinity });
       expect(chunkCalls).toBe(6);
 
       // Two concurrent optimistic edits stack across a pull arrival.
@@ -751,7 +752,7 @@ describe('Data.pull', () => {
         run: () => Effect.andThen(Effect.yieldNow, r() < 0.5 ? Effect.void : Effect.fail('no')),
         optimistic: () => [feed.edit(undefined, (d) => d)],
         invalidates: () => (r() < 0.5 ? [feed] : []),
-        awaitRefetch: r() < 0.5,
+        ...(r() < 0.5 ? { awaitRefetch: Infinity } : {}),
       });
       const stuck = await Effect.runPromise(
         Effect.gen(function* () {

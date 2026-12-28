@@ -303,4 +303,92 @@ describe('defineView and whenActive', () => {
     expect(activeSubscriptions).toBe(1);
     stop();
   });
+
+  it.effect('setup mount keeps view-scoped atoms alive across unmounted readers and unmounts on close', () => {
+    const Windows = defineGroup('window');
+    let finalizers = 0;
+    const LangView = defineView('LangView', {
+      params: DocParams,
+      props: ['id'],
+      setup: ({ mount }) =>
+        Effect.sync(() => {
+          const lang = mount(Atom.make('en'));
+          const unmounted = Atom.make('en');
+          const resource = mount(
+            Atom.readable((get) => {
+              get.addFinalizer(() => {
+                finalizers++;
+              });
+              return 'alive';
+            })
+          );
+          return { lang, unmounted, resource };
+        }),
+    });
+    const registry = AtomRegistry.make();
+    const flushMicrotasks = Effect.promise(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    );
+    return Effect.gen(function* () {
+      const scope = yield* Windows.open('doc-1');
+      const inst = yield* LangView.open(scope, { id: '1', tab: 'details' }).pipe(
+        Effect.provideService(AtomRegistry.AtomRegistry, registry)
+      );
+
+      const stop1 = registry.subscribe(inst.value.lang, () => {}, { immediate: true });
+      const stop2 = registry.subscribe(inst.value.unmounted, () => {}, { immediate: true });
+      registry.set(inst.value.lang, 'de');
+      registry.set(inst.value.unmounted, 'de');
+      stop1();
+      stop2();
+      yield* flushMicrotasks;
+
+      // Without mount, AtomRegistry resets the atom; with mount, it stays alive until close.
+      expect(registry.get(inst.value.unmounted)).toBe('en');
+      expect(registry.get(inst.value.lang)).toBe('de');
+      expect(registry.get(inst.value.resource)).toBe('alive');
+      expect(finalizers).toBe(0);
+
+      yield* Windows.close('doc-1');
+      yield* flushMicrotasks;
+      expect(finalizers).toBe(1);
+      expect(registry.get(inst.value.lang)).toBe('en');
+    }).pipe(Effect.provide(Place.layer));
+  });
+
+  it.effect('setup mount cleans up already-mounted atoms when setup fails midway', () => {
+    const Windows = defineGroup('window');
+    let cleanedUp = 0;
+    const FailingView = defineView('FailingView', {
+      params: DocParams,
+      props: ['id'],
+      setup: ({ mount }) =>
+        Effect.gen(function* () {
+          mount(
+            Atom.readable((get) => {
+              get.addFinalizer(() => {
+                cleanedUp++;
+              });
+              return 'mounted';
+            })
+          );
+          return yield* Effect.die(new Error('setup boom'));
+        }),
+    });
+    const registry = AtomRegistry.make();
+    const flushMicrotasks = Effect.promise(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    );
+    return Effect.gen(function* () {
+      const scope = yield* Windows.open('doc-fail');
+      const exit = yield* Effect.exit(
+        FailingView.open(scope, { id: '1', tab: 'details' }).pipe(
+          Effect.provideService(AtomRegistry.AtomRegistry, registry)
+        )
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      yield* flushMicrotasks;
+      expect(cleanedUp).toBe(1);
+    }).pipe(Effect.provide(Place.layer));
+  });
 });

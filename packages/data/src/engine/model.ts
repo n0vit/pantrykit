@@ -72,6 +72,7 @@ export interface SourceOp {
   readonly refetch?: ((previous: any, key: any) => AnyEffect) | undefined;
   readonly staleMs: number;
   readonly gcMs: number;
+  readonly abortMs: number;
   readonly tags?: ((key: any) => ReadonlyArray<Address>) | undefined;
   readonly seeds?: ((value: any, key: any) => ReadonlyArray<SeedWrite>) | undefined;
   readonly use: ReadonlyArray<Plugin<any, any, any>>;
@@ -94,8 +95,8 @@ export interface WriteOp {
   readonly seeds?: ((answer: any, input: any) => ReadonlyArray<SeedWrite>) | undefined;
   readonly serial?: ((input: any) => unknown) | undefined;
   readonly dedupe?: true | ((input: any) => unknown) | undefined;
-  readonly awaitRefetch: boolean;
-  readonly meta: object;
+  readonly awaitRefetchMs: number | undefined;
+  readonly meta: object | ((input: any) => object);
   readonly use: ReadonlyArray<Plugin<any, any, any>>;
 }
 
@@ -244,8 +245,8 @@ export interface Host<R = never> {
   readonly invalidate: (targets: ReadonlyArray<Address>) => void;
   /** Asks again for an entry, replacing a request in flight. */
   readonly refresh: (entry: EntryView) => Effect.Effect<void>;
-  /** Asks for every stale entry that has listeners. */
-  readonly askStale: () => void;
+  /** Asks for every stale entry that has listeners, optionally filtered by `accepts`. */
+  readonly askStale: (accepts?: (entry: EntryView) => boolean) => void;
   /**
    * Gives an empty entry a value to show until its first answer. It counts as stale, except
    * in a seeded row, which nobody can be asked for.

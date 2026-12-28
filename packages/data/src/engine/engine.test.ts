@@ -23,18 +23,69 @@ describe('reading', () => {
     }).pipe(Effect.provide(D.layer));
   });
 
-  it.effect('a request nobody waits for is interrupted, and one someone returns to is not', () => {
+  it.effect('RequestPolicy abortAfter controls whether abandoned requests finish, cancel immediately, or wait a grace period', () => {
     class D extends Api.service<D>()('D', policy) {}
-    let stopped = 0;
-    const q = D.query('q', { fetch: () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => void stopped++)) });
+    let stoppedImmediate = 0;
+    let stoppedDelayed = 0;
+    const defaultGate = Deferred.makeUnsafe<string>();
+    const qDefault = D.query('qDefault', { fetch: () => Deferred.await(defaultGate) });
+    const qImmediate = D.query('qImmediate', {
+      abortAfter: 0,
+      fetch: () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => void stoppedImmediate++)),
+    });
+    const qDelayed = D.query('qDelayed', {
+      abortAfter: '2 seconds',
+      fetch: () => Effect.onInterrupt(Effect.never, () => Effect.sync(() => void stoppedDelayed++)),
+    });
     return Effect.gen(function* () {
-      const a = yield* Effect.forkChild(q.read());
+      // Default (abortAfter: Infinity) lets the request finish and warm the cache.
+      const a = yield* Effect.forkChild(qDefault.read());
       yield* ticks;
       yield* Fiber.interrupt(a);
       yield* ticks;
-      expect(stopped).toBe(1);
-      const { last } = yield* screen(q.watch());
+      yield* Deferred.succeed(defaultGate, 'warmed');
+      yield* ticks;
+      expect(yield* qDefault.peek()).toEqual(Option.some('warmed'));
+
+      // abortAfter: 0 interrupts immediately when no viewer/waiter remains.
+      const b = yield* Effect.forkChild(qImmediate.read());
+      yield* ticks;
+      yield* Fiber.interrupt(b);
+      yield* ticks;
+      expect(stoppedImmediate).toBe(1);
+      const { last } = yield* screen(qImmediate.watch());
       expect(last().waiting).toBe(true);
+
+      // abortAfter: '2 seconds' survives a brief gap when a viewer returns, then cancels after 2s unwatched.
+      const s1 = yield* screen(qDelayed.watch());
+      yield* s1.leave;
+      yield* TestClock.adjust('1 second');
+      yield* ticks;
+      expect(stoppedDelayed).toBe(0);
+      const s2 = yield* screen(qDelayed.watch());
+      yield* TestClock.adjust('5 seconds');
+      yield* ticks;
+      expect(stoppedDelayed).toBe(0);
+      yield* s2.leave;
+      yield* TestClock.adjust('2 seconds');
+      yield* ticks;
+      expect(stoppedDelayed).toBe(1);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('invalidate awaitRefetch respects a finite timeout when refetch hangs', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const server = gates<string>();
+    const q = D.query('q', { fetch: () => server.ask });
+    return Effect.gen(function* () {
+      yield* screen(q.watch());
+      yield* server.answer(0, 'v1');
+      const waiting = yield* Effect.forkChild(D.invalidate([q], { awaitRefetch: '5 seconds' }));
+      yield* ticks;
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust('5 seconds');
+      yield* ticks;
+      expect(waiting.pollUnsafe()).toBeDefined();
     }).pipe(Effect.provide(D.layer));
   });
 
@@ -339,7 +390,7 @@ describe('targets', () => {
     return Effect.gen(function* () {
       yield* screen(q.watch());
       yield* server.answer(0, 'a');
-      const waiting = yield* Effect.forkChild(D.invalidate([q], { awaitRefetch: true }));
+      const waiting = yield* Effect.forkChild(D.invalidate([q], { awaitRefetch: Infinity }));
       yield* ticks;
       expect(waiting.pollUnsafe()).toBeUndefined();
       yield* server.answer(1, 'b');
@@ -628,7 +679,7 @@ describe('what reviews found', () => {
       run: () => Effect.succeed('saved'),
       optimistic: () => [q.edit(undefined, (n) => n + 1)],
       invalidates: () => [],
-      awaitRefetch: true,
+      awaitRefetch: Infinity,
     });
     return Effect.gen(function* () {
       yield* screen(q.watch());
@@ -745,7 +796,7 @@ describe('closing', () => {
     let otherCalls = 0;
     const q = D.query('q', { fetch: () => g.ask });
     const other = D.query('other', { fetch: () => Effect.sync(() => ++otherCalls) });
-    const save = D.mutation('save', { run: () => Effect.void, invalidates: () => [q], awaitRefetch: true });
+    const save = D.mutation('save', { run: () => Effect.void, invalidates: () => [q], awaitRefetch: Infinity });
     return Effect.gen(function* () {
       yield* screen(q.watch());
       yield* g.answer(0, 1);
@@ -753,7 +804,7 @@ describe('closing', () => {
 
       const afterInvalidate = yield* Effect.forkChild(
         Effect.gen(function* () {
-          yield* D.invalidate([q], { awaitRefetch: true });
+          yield* D.invalidate([q], { awaitRefetch: Infinity });
           yield* other.set(undefined, 42);
           return yield* other.refresh();
         })
@@ -776,7 +827,7 @@ describe('closing', () => {
       expect(otherCalls).toBe(3);
 
       const afterSet = yield* Effect.forkChild(
-        Effect.andThen(D.invalidate([q], { awaitRefetch: true }), other.set(undefined, 99))
+        Effect.andThen(D.invalidate([q], { awaitRefetch: Infinity }), other.set(undefined, 99))
       );
       yield* ticks;
       yield* g.answer(3, 4);

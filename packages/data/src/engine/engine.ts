@@ -10,7 +10,7 @@
  * Every transition is synchronous and runs inside `batch`; Effects only carry the requests.
  */
 import {
-  Clock, Context, Deferred, Effect, Equal, Exit, Fiber, FiberSet, Option, Pull, Scope, Stream,
+  Clock, Context, Deferred, Duration, Effect, Equal, Exit, Fiber, FiberSet, Option, Pull, Scope, Stream,
 } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Batcher } from './batch.ts';
@@ -210,7 +210,14 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       session.reading.session = undefined;
       closeScope(entry, session.scope);
     };
+    const cancelAbandon = (entry: Entry) => {
+      const timer = entry.abandonFiber;
+      if (timer === undefined) return;
+      entry.abandonFiber = undefined;
+      timer.interruptUnsafe();
+    };
     const supersede = (entry: Entry) => {
+      cancelAbandon(entry);
       const flight = entry.flight;
       if (flight === undefined) return;
       entry.flight = undefined;
@@ -490,6 +497,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       }
       const accepted = Exit.isSuccess(exit) && !outdated && !entry.writing && flight.asked > entry.asOf;
       if (Exit.isFailure(exit)) {
+        cancelAbandon(entry);
         entry.flight = undefined;
         if (entry.closing !== undefined) activeClosing(entry);
         entry.idleSince = now();
@@ -513,6 +521,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       if (!accepted) {
         for (const source of flight.reads.keys()) unlink(source, entry);
         entry.freshUntil = -Infinity;
+        cancelAbandon(entry);
         entry.flight = undefined;
         if (entry.closing !== undefined) activeClosing(entry);
         entry.idleSince = now();
@@ -557,6 +566,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         } catch (error) {
           const dieExit = Exit.die(error);
           exit = dieExit;
+          cancelAbandon(entry);
           entry.flight = undefined;
           if (entry.closing !== undefined) activeClosing(entry);
           entry.idleSince = now();
@@ -611,6 +621,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         entry.pullChunks += 1;
       }
 
+      cancelAbandon(entry);
       entry.flight = undefined;
       if (entry.closing !== undefined) activeClosing(entry);
       entry.idleSince = now();
@@ -669,6 +680,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
           exit = Exit.die(error);
         }
       }
+      cancelAbandon(entry);
       entry.flight = undefined;
       if (entry.closing !== undefined) activeClosing(entry);
       entry.idleSince = now();
@@ -709,19 +721,31 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       emit({ _tag: 'Written', entry });
     };
     const abandon = (entry: Entry) => {
-      const unwanted = () => entry.flight !== undefined && entry.flight.waiters === 0 && !entry.watched;
-      if (!open || !unwanted()) return;
-      fork(
-        Effect.andThen(Effect.yieldNow, Effect.sync(() => batch(() => {
-          if (!unwanted()) return;
-          supersede(entry);
-          sweeper.track(entry);
-        })))
+      const flight = entry.flight;
+      if (!open || flight === undefined || flight.waiters > 0 || entry.watched) return;
+      const abortMs = entry.op.kind === 'live' ? 0 : entry.op.abortMs;
+      if (!Number.isFinite(abortMs)) return;
+      cancelAbandon(entry);
+      const wait = abortMs <= 0 ? Effect.yieldNow : Effect.sleep(Duration.millis(abortMs));
+      const timer = fork(
+        Effect.andThen(
+          wait,
+          Effect.sync(() =>
+            batch(() => {
+              if (entry.abandonFiber === timer) entry.abandonFiber = undefined;
+              if (entry.flight !== flight || flight.waiters > 0 || entry.watched) return;
+              supersede(entry);
+              sweeper.track(entry);
+            })
+          )
+        )
       );
+      entry.abandonFiber = timer;
     };
     const join = (flight: Flight, reader: Flight | undefined) =>
       Effect.acquireUseRelease(
         Effect.sync(() => {
+          cancelAbandon(flight.entry);
           flight.waiters++;
           reader?.waitsFor.add(flight);
         }),
@@ -935,6 +959,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         const mine: Listener = (result) => listener(result);
         batch(() => {
           entry.listeners.add(mine);
+          cancelAbandon(entry);
           if (entry.listeners.size === 1) {
             sweeper.untrack(entry);
             const watchedHooks = plugins.hooks(op).watched;
@@ -1068,6 +1093,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         batch(() => {
           open = false;
           for (const entry of index.entries()) {
+            cancelAbandon(entry);
             if (entry.pull !== undefined) {
               pullScopes.push(entry.pull.scope);
               entry.pull = undefined;

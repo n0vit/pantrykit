@@ -414,4 +414,142 @@ describe('@pantrykit/place/react', () => {
     expect(Exit.isFailure(closedExit)).toBe(true);
     expect(seenMeta).toHaveLength(2);
   });
+
+  it('PlaceHost retries a died resolver after hide/show or remount while keeping empty cached until close', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    await runWithPlace(Windows.open('flaky'));
+    await runWithPlace(Windows.open('empty'));
+
+    let flakyCalls = 0;
+    let emptyCalls = 0;
+    const hosts = createHosts(runtime, (address) => {
+      if (address.slot === 'empty') {
+        emptyCalls++;
+        return Effect.succeed(Option.none());
+      }
+      flakyCalls++;
+      return flakyCalls === 1
+        ? Effect.die(new Error('transient'))
+        : Effect.succeed(Option.some('recovered'));
+    });
+
+    const { rerender } = render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="flaky"
+          fallback={<div data-testid="flaky-fb">fb</div>}
+        >
+          <div data-testid="flaky-ok">ok</div>
+        </PlaceHost>
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="empty"
+          fallback={<div data-testid="empty-fb">empty</div>}
+        >
+          <div data-testid="empty-ok">never</div>
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+
+    expect(screen.getByTestId('flaky-fb').textContent).toBe('fb');
+    expect(screen.getByTestId('empty-fb').textContent).toBe('empty');
+    expect(flakyCalls).toBe(1);
+    expect(emptyCalls).toBe(1);
+
+    // Hiding and showing retries the died resolver, while empty remains cached for the scope.
+    await act(async () => {
+      await runWithPlace(Windows.hide('flaky'));
+      await runWithPlace(Windows.hide('empty'));
+    });
+    await act(async () => {
+      await runWithPlace(Windows.show('flaky'));
+      await runWithPlace(Windows.show('empty'));
+    });
+    expect(screen.getByTestId('flaky-ok').textContent).toBe('ok');
+    expect(flakyCalls).toBe(2);
+    expect(emptyCalls).toBe(1);
+
+    // Remounting PlaceHost also does not re-run a cached empty resolution.
+    rerender(<RegistryContext.Provider value={registry}>{null}</RegistryContext.Provider>);
+    rerender(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="empty"
+          fallback={<div data-testid="empty-fb">empty</div>}
+        >
+          <div data-testid="empty-ok">never</div>
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+    expect(emptyCalls).toBe(1);
+  });
+
+  it('PlaceHost retries async resolver that dies after unmount and still resolves initially-hidden openings under hide="keep"', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    await runWithPlace(Windows.open('async-die'));
+    await runWithPlace(Windows.open('pre-hidden'));
+    await runWithPlace(Windows.hide('pre-hidden'));
+
+    const gate = Deferred.makeUnsafe<Option.Option<string>>();
+    let asyncCalls = 0;
+    let hiddenCalls = 0;
+    const hosts = createHosts(runtime, (address) => {
+      if (address.slot === 'pre-hidden') {
+        hiddenCalls++;
+        return Effect.succeed(Option.some('hidden-ok'));
+      }
+      asyncCalls++;
+      return asyncCalls === 1 ? Deferred.await(gate) : Effect.succeed(Option.some('retried'));
+    });
+
+    const tree = (showAsync: boolean) => (
+      <RegistryContext.Provider value={registry}>
+        {showAsync && (
+          <PlaceHost
+            hosts={hosts}
+            group={Windows}
+            slot="async-die"
+            fallback={<div data-testid="ad-fb">loading</div>}
+          >
+            <div data-testid="ad-ok">ready</div>
+          </PlaceHost>
+        )}
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="pre-hidden"
+          hide="keep"
+          fallback={<div data-testid="ph-fb">fb</div>}
+        >
+          <div data-testid="ph-ok">hidden-ready</div>
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+
+    const view1 = render(tree(true));
+
+    // Initially-hidden opening under hide="keep" still resolves and renders children.
+    expect(hiddenCalls).toBe(1);
+    expect(screen.getByTestId('ph-ok').textContent).toBe('hidden-ready');
+    expect(asyncCalls).toBe(1);
+
+    // Unmount async-die host while resolver is pending, then let it die asynchronously.
+    view1.rerender(tree(false));
+    await act(async () => {
+      Deferred.doneUnsafe(gate, Exit.die(new Error('late boom')));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Remounting retries resolution instead of sticking on the dead entry.
+    view1.rerender(tree(true));
+    expect(asyncCalls).toBe(2);
+    expect(screen.getByTestId('ad-ok').textContent).toBe('ready');
+  });
 });

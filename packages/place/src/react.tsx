@@ -207,7 +207,12 @@ export const usePlaceMutation = <Handle extends PlaceMutationHandle>(
 
 /**
  * Optional resolver invoked once per slot opening before `<PlaceHost>` renders its children.
- * Return `Option.none()` to keep the slot empty.
+ *
+ * - Return `Option.some(...)` to render children once resolved.
+ * - Return `Option.none()` to keep the slot empty. This empty outcome is cached for the lifetime of
+ *   the `PlaceScope` until the opening closes.
+ * - If the resolver fails/dies, the failure is cleared when the opening hides or `<PlaceHost>`
+ *   unmounts so showing or remounting retries resolution.
  *
  * @stability experimental
  * @category models
@@ -223,13 +228,26 @@ type SlotStatus = 'pending' | 'ready' | 'empty' | 'died';
 interface SlotResolution {
   status: SlotStatus;
   readonly listeners: Set<() => void>;
+  retryOnVisible: boolean;
+  discardIfDied: boolean;
 }
 
-const READY_RESOLUTION: SlotResolution = { status: 'ready', listeners: new Set() };
-const EMPTY_RESOLUTION: SlotResolution = { status: 'empty', listeners: new Set() };
+const READY_RESOLUTION: SlotResolution = {
+  status: 'ready',
+  listeners: new Set(),
+  retryOnVisible: false,
+  discardIfDied: false,
+};
+const EMPTY_RESOLUTION: SlotResolution = {
+  status: 'empty',
+  listeners: new Set(),
+  retryOnVisible: false,
+  discardIfDied: false,
+};
 
 const createController = (resolve?: Resolver<any>) => {
   const resolutions = new WeakMap<PlaceScope, SlotResolution>();
+  const hostCounts = new WeakMap<PlaceScope, number>();
 
   const notify = (resolution: SlotResolution) => {
     for (const listener of Array.from(resolution.listeners)) {
@@ -237,11 +255,36 @@ const createController = (resolve?: Resolver<any>) => {
     }
   };
 
+  const attach = (scope: PlaceScope) => {
+    hostCounts.set(scope, (hostCounts.get(scope) ?? 0) + 1);
+    const existing = resolutions.get(scope);
+    if (existing !== undefined && existing.status === 'pending') {
+      existing.discardIfDied = false;
+    }
+  };
+
+  const detach = (scope: PlaceScope) => {
+    const next = Math.max(0, (hostCounts.get(scope) ?? 0) - 1);
+    if (next > 0) {
+      hostCounts.set(scope, next);
+      return;
+    }
+    hostCounts.delete(scope);
+    const existing = resolutions.get(scope);
+    if (existing === undefined) return;
+    if (existing.status === 'died') {
+      resolutions.delete(scope);
+    } else if (existing.status === 'pending') {
+      existing.discardIfDied = true;
+    }
+  };
+
   const ensure = (
     address: SlotAddress,
     scope: PlaceScope,
     context: Context.Context<any>,
-    registry: AtomRegistry.AtomRegistry
+    registry: AtomRegistry.AtomRegistry,
+    visible: boolean
   ): SlotResolution => {
     if (scope.isClosed()) {
       return EMPTY_RESOLUTION;
@@ -250,9 +293,28 @@ const createController = (resolve?: Resolver<any>) => {
       return READY_RESOLUTION;
     }
     const existing = resolutions.get(scope);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      if (existing.status === 'died') {
+        if (!visible) {
+          existing.retryOnVisible = true;
+          return existing;
+        }
+        if (existing.retryOnVisible) {
+          resolutions.delete(scope);
+        } else {
+          return existing;
+        }
+      } else {
+        return existing;
+      }
+    }
 
-    const slotState: SlotResolution = { status: 'pending', listeners: new Set() };
+    const slotState: SlotResolution = {
+      status: 'pending',
+      listeners: new Set(),
+      retryOnVisible: false,
+      discardIfDied: false,
+    };
     resolutions.set(scope, slotState);
 
     const applyExit = (exit: Exit.Exit<Option.Option<unknown>, unknown>) => {
@@ -261,6 +323,11 @@ const createController = (resolve?: Resolver<any>) => {
       } else {
         Effect.runFork(Effect.logError('PlaceHost resolver failed', exit.cause));
         slotState.status = 'died';
+        if (slotState.discardIfDied) {
+          if (resolutions.get(scope) === slotState) resolutions.delete(scope);
+        } else if (!visible) {
+          slotState.retryOnVisible = true;
+        }
       }
     };
 
@@ -289,7 +356,7 @@ const createController = (resolve?: Resolver<any>) => {
     return slotState;
   };
 
-  return { ensure };
+  return { ensure, attach, detach };
 };
 
 /**
@@ -406,9 +473,19 @@ const ActivePlaceHost = ({
     () => new SlotAddress({ group: group.name, slot }),
     [group.name, slot]
   );
+  const controller = hosts['~controller'](registry);
+  const currentScope = Option.isSome(entry) ? entry.value.scope : undefined;
+  React.useEffect(() => {
+    if (currentScope === undefined) return;
+    controller.attach(currentScope);
+    return () => {
+      controller.detach(currentScope);
+    };
+  }, [controller, currentScope]);
+
   const resolution =
     typeof window !== 'undefined' && Option.isSome(entry)
-      ? hosts['~controller'](registry).ensure(address, entry.value.scope, context, registry)
+      ? controller.ensure(address, entry.value.scope, context, registry, entry.value.visible)
       : undefined;
 
   const subscribeResolution = React.useCallback(

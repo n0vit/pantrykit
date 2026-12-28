@@ -132,7 +132,7 @@ export const removeDish = Data.mutation('removeDish', {
   // when it is still there.
   invalidates: (id, answer) => [DishList, ...(Option.isNone(answer) ? [getDish.at(id)] : [])],
   // The dialog closes when the list no longer shows the dish.
-  awaitRefetch: true,
+  awaitRefetch: '5 seconds',
   meta: { toast: { doing: 'Removing…', done: 'Off the menu' } },
 });
 
