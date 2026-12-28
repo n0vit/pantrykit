@@ -659,4 +659,86 @@ describe('dedupe', () => {
       expect(invalidated).toBe(1);
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('dedupe releases its slot once the write settles, even while awaitRefetch is still pending', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const refetchGates = gates<string>();
+    let value = 'init';
+    const doc = D.query('doc', {
+      fetch: () => refetchGates.ask,
+    });
+    const sent: Array<string> = [];
+    const writeGate = Deferred.makeUnsafe<void>();
+    const saveByValue = D.mutation('saveByValue', {
+      run: (next: string) =>
+        Effect.gen(function* () {
+          sent.push(next);
+          if (next === 'first-gated') yield* Deferred.await(writeGate);
+          value = next;
+          return next;
+        }),
+      dedupe: true,
+      awaitRefetch: true,
+      invalidates: () => [doc],
+    });
+    const sentShared: Array<string> = [];
+    const saveShared = D.mutation('saveShared', {
+      run: (next: string) =>
+        Effect.sync(() => {
+          sentShared.push(next);
+          value = next;
+          return next;
+        }),
+      dedupe: () => 'doc',
+      awaitRefetch: true,
+      invalidates: () => [doc],
+    });
+
+    return Effect.gen(function* () {
+      const s = yield* screen(doc.watch());
+      yield* refetchGates.answer(0, value);
+      expect(valueOf(s.last())).toBe('init');
+
+      // While the write itself is still running, identical calls still dedupe.
+      const g1 = yield* saveByValue.start('first-gated');
+      const g2 = yield* saveByValue.start('first-gated');
+      expect(g2).toBe(g1);
+      yield* Deferred.succeed(writeGate, undefined);
+      yield* ticks;
+      yield* refetchGates.answer(1, value);
+      yield* g1.join;
+      expect(sent).toEqual(['first-gated']);
+
+      // A -> B -> A while A's awaitRefetch is still waiting: all three writes must reach the server.
+      sent.length = 0;
+      const rA1 = yield* saveByValue.start('A');
+      yield* ticks;
+      const rB = yield* saveByValue.start('B');
+      yield* ticks;
+      const rA2 = yield* saveByValue.start('A');
+      yield* ticks;
+      expect(rA2).not.toBe(rA1);
+      expect(sent).toEqual(['A', 'B', 'A']);
+      for (let i = 2; i < refetchGates.asked.length; i++) {
+        yield* refetchGates.answer(i, value);
+      }
+      yield* rA1.join;
+      yield* rB.join;
+      yield* rA2.join;
+
+      // With a shared dedupe key across inputs, the second save must not join the landed first save.
+      const s1 = yield* saveShared.start('one');
+      yield* ticks;
+      const s2 = yield* saveShared.start('two');
+      yield* ticks;
+      expect(s2).not.toBe(s1);
+      expect(sentShared).toEqual(['one', 'two']);
+      for (let i = 2; i < refetchGates.asked.length; i++) {
+        yield* refetchGates.answer(i, value);
+      }
+      yield* s1.join;
+      yield* s2.join;
+      expect(value).toBe('two');
+    }).pipe(Effect.provide(D.layer));
+  });
 });

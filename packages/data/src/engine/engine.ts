@@ -931,11 +931,14 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         const mine: Listener = (result) => listener(result);
         batch(() => {
           entry.listeners.add(mine);
-          if (entry.listeners.size > 1) return;
-          sweeper.untrack(entry);
-          const watchedHooks = plugins.hooks(op).watched;
-          if (watchedHooks.length > 0) {
-            entry.watching = watchedHooks.map((hooks) => fork(Effect.suspend(() => hooks.watched!(entry))));
+          if (entry.listeners.size === 1) {
+            sweeper.untrack(entry);
+            const watchedHooks = plugins.hooks(op).watched;
+            if (watchedHooks.length > 0) {
+              entry.watching = watchedHooks.map((hooks) => fork(Effect.suspend(() => hooks.watched!(entry))));
+            }
+          } else if (op.kind === 'live') {
+            return;
           }
           if (!entry.flight && !entry.writing && !entry.freshAt(now())) batcher.ask(entry);
         });
