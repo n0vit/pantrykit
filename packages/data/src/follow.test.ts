@@ -130,4 +130,37 @@ describe('follow & keeping', () => {
       f.close();
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('onNone: keep retains last settled Success across loading transitions and retains settled Failure', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const server = gates<string, string>();
+    const q = D.query('q', { fetch: (_key: string) => server.ask });
+    return Effect.gen(function* () {
+      const core = yield* D;
+      const seen: Array<AsyncResult.AsyncResult<any, any>> = [];
+      const f = follow(core['~engine'], q['~op'], { onNone: 'keep' }, (res) => seen.push(res));
+
+      // A settles -> B starts loading (Initial without keepPrevious) -> None retains A.
+      f.to('a');
+      yield* server.answer(0, 'val-a');
+      yield* ticks;
+      f.to('b');
+      yield* ticks;
+      expect(AsyncResult.isInitial(seen.at(-1)!)).toBe(true);
+      f.to(Option.none());
+      expect(valueOf(seen.at(-1)!)).toBe('val-a');
+      expect(seen.at(-1)!.waiting).toBe(false);
+
+      // Failure settles -> None retains the Failure (with waiting: false).
+      f.to('c');
+      yield* server.fail(2, 'boom');
+      yield* ticks;
+      expect(AsyncResult.isFailure(seen.at(-1)!)).toBe(true);
+      f.to(Option.none());
+      expect(AsyncResult.isFailure(seen.at(-1)!)).toBe(true);
+      expect(seen.at(-1)!.waiting).toBe(false);
+
+      f.close();
+    }).pipe(Effect.provide(D.layer));
+  });
 });

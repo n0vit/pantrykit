@@ -355,4 +355,40 @@ describe('defineView and whenActive', () => {
       expect(registry.get(inst.value.lang)).toBe('en');
     }).pipe(Effect.provide(Place.layer));
   });
+
+  it.effect('setup mount cleans up already-mounted atoms when setup fails midway', () => {
+    const Windows = defineGroup('window');
+    let cleanedUp = 0;
+    const FailingView = defineView('FailingView', {
+      params: DocParams,
+      props: ['id'],
+      setup: ({ mount }) =>
+        Effect.gen(function* () {
+          mount(
+            Atom.readable((get) => {
+              get.addFinalizer(() => {
+                cleanedUp++;
+              });
+              return 'mounted';
+            })
+          );
+          return yield* Effect.die(new Error('setup boom'));
+        }),
+    });
+    const registry = AtomRegistry.make();
+    const flushMicrotasks = Effect.promise(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    );
+    return Effect.gen(function* () {
+      const scope = yield* Windows.open('doc-fail');
+      const exit = yield* Effect.exit(
+        FailingView.open(scope, { id: '1', tab: 'details' }).pipe(
+          Effect.provideService(AtomRegistry.AtomRegistry, registry)
+        )
+      );
+      expect(Exit.isFailure(exit)).toBe(true);
+      yield* flushMicrotasks;
+      expect(cleanedUp).toBe(1);
+    }).pipe(Effect.provide(Place.layer));
+  });
 });

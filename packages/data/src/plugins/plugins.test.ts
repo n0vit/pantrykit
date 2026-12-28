@@ -904,4 +904,60 @@ describe('runStart plugin hook', () => {
       }).pipe(Effect.provide(Filtered.layer));
     });
   });
+
+  it.effect('focusRefetch only passes watched stale entries to when and survives throwing predicates', () => {
+    let seenLabels: Array<string> = [];
+    let staleCalls = 0;
+    let freshCalls = 0;
+    let unwatchedCalls = 0;
+    let throwerCalls = 0;
+
+    return Effect.gen(function* () {
+      const focus = yield* PubSub.unbounded<void>();
+      class Guarded extends Api.service<Guarded>()('Guarded', {
+        staleTime: '1 second',
+        gcTime: '1 minute',
+        plugins: [
+          Plugins.focusRefetch({
+            signal: Stream.fromPubSub(focus),
+            when: (entry) => {
+              seenLabels.push(entry.op.label);
+              if (entry.op.label === 'thrower') throw new Error('predicate boom');
+              return true;
+            },
+          }),
+        ],
+      }) {}
+      const thrower = Guarded.query('thrower', { fetch: () => Effect.sync(() => ++throwerCalls) });
+      const ok = Guarded.query('ok', { fetch: () => Effect.sync(() => ++staleCalls) });
+      const fresh = Guarded.query('fresh', {
+        staleTime: '10 minutes',
+        fetch: () => Effect.sync(() => ++freshCalls),
+      });
+      const unwatched = Guarded.query('unwatched', {
+        fetch: () => Effect.sync(() => ++unwatchedCalls),
+      });
+
+      return yield* Effect.gen(function* () {
+        yield* screen(thrower.watch());
+        yield* screen(ok.watch());
+        yield* screen(fresh.watch());
+        yield* unwatched.read();
+        yield* TestClock.adjust('2 seconds');
+
+        yield* PubSub.publish(focus, undefined);
+        yield* ticks;
+        // Fresh and unwatched entries were never passed to `when`; throwing predicate didn't break `ok`.
+        expect(seenLabels.sort()).toEqual(['ok', 'thrower']);
+        expect([throwerCalls, staleCalls, freshCalls, unwatchedCalls]).toEqual([1, 2, 1, 1]);
+
+        // Subsequent focus signal still works after the earlier throw.
+        seenLabels = [];
+        yield* TestClock.adjust('2 seconds');
+        yield* PubSub.publish(focus, undefined);
+        yield* ticks;
+        expect([throwerCalls, staleCalls]).toEqual([1, 3]);
+      }).pipe(Effect.provide(Guarded.layer));
+    });
+  });
 });

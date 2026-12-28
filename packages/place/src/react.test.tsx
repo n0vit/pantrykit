@@ -489,4 +489,67 @@ describe('@pantrykit/place/react', () => {
     );
     expect(emptyCalls).toBe(1);
   });
+
+  it('PlaceHost retries async resolver that dies after unmount and still resolves initially-hidden openings under hide="keep"', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    await runWithPlace(Windows.open('async-die'));
+    await runWithPlace(Windows.open('pre-hidden'));
+    await runWithPlace(Windows.hide('pre-hidden'));
+
+    const gate = Deferred.makeUnsafe<Option.Option<string>>();
+    let asyncCalls = 0;
+    let hiddenCalls = 0;
+    const hosts = createHosts(runtime, (address) => {
+      if (address.slot === 'pre-hidden') {
+        hiddenCalls++;
+        return Effect.succeed(Option.some('hidden-ok'));
+      }
+      asyncCalls++;
+      return asyncCalls === 1 ? Deferred.await(gate) : Effect.succeed(Option.some('retried'));
+    });
+
+    const tree = (showAsync: boolean) => (
+      <RegistryContext.Provider value={registry}>
+        {showAsync && (
+          <PlaceHost
+            hosts={hosts}
+            group={Windows}
+            slot="async-die"
+            fallback={<div data-testid="ad-fb">loading</div>}
+          >
+            <div data-testid="ad-ok">ready</div>
+          </PlaceHost>
+        )}
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="pre-hidden"
+          hide="keep"
+          fallback={<div data-testid="ph-fb">fb</div>}
+        >
+          <div data-testid="ph-ok">hidden-ready</div>
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+
+    const view1 = render(tree(true));
+
+    // Initially-hidden opening under hide="keep" still resolves and renders children.
+    expect(hiddenCalls).toBe(1);
+    expect(screen.getByTestId('ph-ok').textContent).toBe('hidden-ready');
+    expect(asyncCalls).toBe(1);
+
+    // Unmount async-die host while resolver is pending, then let it die asynchronously.
+    view1.rerender(tree(false));
+    await act(async () => {
+      Deferred.doneUnsafe(gate, Exit.die(new Error('late boom')));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    // Remounting retries resolution instead of sticking on the dead entry.
+    view1.rerender(tree(true));
+    expect(asyncCalls).toBe(2);
+    expect(screen.getByTestId('ad-ok').textContent).toBe('ready');
+  });
 });

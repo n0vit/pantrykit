@@ -228,13 +228,26 @@ type SlotStatus = 'pending' | 'ready' | 'empty' | 'died';
 interface SlotResolution {
   status: SlotStatus;
   readonly listeners: Set<() => void>;
+  retryOnVisible: boolean;
+  discardIfDied: boolean;
 }
 
-const READY_RESOLUTION: SlotResolution = { status: 'ready', listeners: new Set() };
-const EMPTY_RESOLUTION: SlotResolution = { status: 'empty', listeners: new Set() };
+const READY_RESOLUTION: SlotResolution = {
+  status: 'ready',
+  listeners: new Set(),
+  retryOnVisible: false,
+  discardIfDied: false,
+};
+const EMPTY_RESOLUTION: SlotResolution = {
+  status: 'empty',
+  listeners: new Set(),
+  retryOnVisible: false,
+  discardIfDied: false,
+};
 
 const createController = (resolve?: Resolver<any>) => {
   const resolutions = new WeakMap<PlaceScope, SlotResolution>();
+  const hostCounts = new WeakMap<PlaceScope, number>();
 
   const notify = (resolution: SlotResolution) => {
     for (const listener of Array.from(resolution.listeners)) {
@@ -242,10 +255,27 @@ const createController = (resolve?: Resolver<any>) => {
     }
   };
 
-  const clearFailed = (scope: PlaceScope) => {
+  const attach = (scope: PlaceScope) => {
+    hostCounts.set(scope, (hostCounts.get(scope) ?? 0) + 1);
     const existing = resolutions.get(scope);
-    if (existing?.status === 'died') {
+    if (existing !== undefined && existing.status === 'pending') {
+      existing.discardIfDied = false;
+    }
+  };
+
+  const detach = (scope: PlaceScope) => {
+    const next = Math.max(0, (hostCounts.get(scope) ?? 0) - 1);
+    if (next > 0) {
+      hostCounts.set(scope, next);
+      return;
+    }
+    hostCounts.delete(scope);
+    const existing = resolutions.get(scope);
+    if (existing === undefined) return;
+    if (existing.status === 'died') {
       resolutions.delete(scope);
+    } else if (existing.status === 'pending') {
+      existing.discardIfDied = true;
     }
   };
 
@@ -264,17 +294,27 @@ const createController = (resolve?: Resolver<any>) => {
     }
     const existing = resolutions.get(scope);
     if (existing !== undefined) {
-      if (!visible && existing.status === 'died') {
-        resolutions.delete(scope);
-        return EMPTY_RESOLUTION;
+      if (existing.status === 'died') {
+        if (!visible) {
+          existing.retryOnVisible = true;
+          return existing;
+        }
+        if (existing.retryOnVisible) {
+          resolutions.delete(scope);
+        } else {
+          return existing;
+        }
+      } else {
+        return existing;
       }
-      return existing;
-    }
-    if (!visible) {
-      return EMPTY_RESOLUTION;
     }
 
-    const slotState: SlotResolution = { status: 'pending', listeners: new Set() };
+    const slotState: SlotResolution = {
+      status: 'pending',
+      listeners: new Set(),
+      retryOnVisible: false,
+      discardIfDied: false,
+    };
     resolutions.set(scope, slotState);
 
     const applyExit = (exit: Exit.Exit<Option.Option<unknown>, unknown>) => {
@@ -283,6 +323,11 @@ const createController = (resolve?: Resolver<any>) => {
       } else {
         Effect.runFork(Effect.logError('PlaceHost resolver failed', exit.cause));
         slotState.status = 'died';
+        if (slotState.discardIfDied) {
+          if (resolutions.get(scope) === slotState) resolutions.delete(scope);
+        } else if (!visible) {
+          slotState.retryOnVisible = true;
+        }
       }
     };
 
@@ -311,7 +356,7 @@ const createController = (resolve?: Resolver<any>) => {
     return slotState;
   };
 
-  return { ensure, clearFailed };
+  return { ensure, attach, detach };
 };
 
 /**
@@ -430,12 +475,13 @@ const ActivePlaceHost = ({
   );
   const controller = hosts['~controller'](registry);
   const currentScope = Option.isSome(entry) ? entry.value.scope : undefined;
-  React.useEffect(
-    () => () => {
-      if (currentScope !== undefined) controller.clearFailed(currentScope);
-    },
-    [controller, currentScope]
-  );
+  React.useEffect(() => {
+    if (currentScope === undefined) return;
+    controller.attach(currentScope);
+    return () => {
+      controller.detach(currentScope);
+    };
+  }, [controller, currentScope]);
 
   const resolution =
     typeof window !== 'undefined' && Option.isSome(entry)

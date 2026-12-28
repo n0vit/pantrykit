@@ -231,22 +231,30 @@ export const bind = <Self, Meta, RR, RE>(
       // eslint-disable-next-line react-hooks/exhaustive-deps -- `targetAtom` changes iff the structural key changes.
     }, [registry, source, targetAtom]);
     const last = React.useRef<
-      { readonly registry: AtomRegistry.AtomRegistry; readonly source: object; readonly result: Result } | undefined
+      | {
+          readonly registry: AtomRegistry.AtomRegistry;
+          readonly source: object;
+          readonly result: Result;
+          readonly settled: Result | undefined;
+        }
+      | undefined
     >(undefined);
     const keep = options?.keepPrevious === true;
     const onNone = options?.onNone;
     const isNoneKey = Option.isNone(wanted);
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- `last` is read when `result` changes.
     const shown = React.useMemo(() => {
-      const prev =
-        last.current?.registry === registry && last.current.source === source
-          ? last.current.result
-          : undefined;
-      if (isNoneKey) return onNoneResult(prev, onNone);
+      const same = last.current?.registry === registry && last.current.source === source;
+      const prev = same ? last.current!.result : undefined;
+      const prevSettled = same ? last.current!.settled : undefined;
+      if (isNoneKey) return onNoneResult(prevSettled, onNone);
       return keep ? keeping(prev, result) : result;
     }, [registry, source, result, keep, onNone, isNoneKey]);
     React.useEffect(() => {
-      last.current = { registry, source, result: shown };
+      const same = last.current?.registry === registry && last.current.source === source;
+      const prevSettled = same ? last.current!.settled : undefined;
+      const nextSettled = !isNoneKey && !AsyncResult.isInitial(result) ? result : prevSettled;
+      last.current = { registry, source, result: shown, settled: nextSettled };
     });
     return shown;
   };

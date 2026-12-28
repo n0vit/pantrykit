@@ -41,7 +41,11 @@ export interface PlaceRunMeta {
 export interface SyncPlaceRunsOptions {
   /** How long a succeeded run stays tracked after settling. Defaults to `'2 seconds'`. */
   readonly keepSuccess?: Duration.Input | undefined;
-  /** How long a failed run stays tracked so reopened views can show it. Defaults to `'5 minutes'`. */
+  /**
+   * How long a failed run stays tracked while its opening is hidden (so reopened views can show it).
+   * Expiry pauses while the opening is visible and cancels if shown again before elapsing.
+   * Defaults to `'5 minutes'`.
+   */
   readonly keepFailure?: Duration.Input | undefined;
 }
 
@@ -319,15 +323,19 @@ export const syncPlaceRuns = <Meta extends PlaceRunMeta, S>(
       rec.expiryScheduled = false;
     };
 
-    const scheduleExpiry = (rec: EntryRecord<Meta>, delay: Duration.Input) => {
-      if (rec.expiryScheduled) return;
+    const scheduleExpiry = (
+      rec: EntryRecord<Meta>,
+      delay: Duration.Input,
+      dismissIfVisible: boolean
+    ) => {
+      if (byRunId.get(rec.run.id) !== rec || rec.expiryScheduled) return;
       rec.expiryScheduled = true;
       rec.expiry = runFork(
         Effect.delay(
           Effect.sync(() => {
             rec.expiry = undefined;
             rec.expiryScheduled = false;
-            drop(rec, true);
+            drop(rec, dismissIfVisible);
           }),
           delay
         )
@@ -362,7 +370,7 @@ export const syncPlaceRuns = <Meta extends PlaceRunMeta, S>(
           release();
         }
         if (rec.state._tag === 'Failure') {
-          scheduleExpiry(rec, keepFailure);
+          scheduleExpiry(rec, keepFailure, true);
         }
       }
     };
@@ -397,7 +405,7 @@ export const syncPlaceRuns = <Meta extends PlaceRunMeta, S>(
           Equal.equals(existing.run.meta?.trackKey, trackKey) &&
           isSettled(existing.state)
         ) {
-          drop(existing, true);
+          drop(existing, existing.state._tag === 'Failure');
         }
       }
 
@@ -426,9 +434,9 @@ export const syncPlaceRuns = <Meta extends PlaceRunMeta, S>(
           syncVisibility(rec);
         }
         if (next._tag === 'Success') {
-          scheduleExpiry(rec, keepSuccess);
+          scheduleExpiry(rec, keepSuccess, false);
         } else if (next._tag === 'Failure' && !place.isVisible(rec.origin)) {
-          scheduleExpiry(rec, keepFailure);
+          scheduleExpiry(rec, keepFailure, true);
         }
       };
 

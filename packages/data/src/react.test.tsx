@@ -784,4 +784,38 @@ describe('react', () => {
     expect(AsyncResult.value(seen.at(-1)!)).toEqual(Option.some('item-2'));
     stop();
   });
+
+  it('useQuery with onNone: keep preserves the last settled value when key becomes Option.none()', async () => {
+    class Data extends Api.service<Data>()('Data', policy) {}
+    const query = Data.query('item', {
+      fetch: (id: string) => Effect.succeed(`val-${id}`),
+    });
+    const runtime = Atom.runtime(Data.layer);
+    const hooks = bind(Data, runtime);
+    const registry = AtomRegistry.make();
+
+    const View = ({ id }: { readonly id: Option.Option<string> }) => {
+      const res = hooks.useQuery(query, id, { onNone: 'keep' });
+      const text = Option.getOrElse(AsyncResult.value(res), () => 'none');
+      return <div data-testid="val">{text}</div>;
+    };
+
+    const view = render(
+      <RegistryContext.Provider value={registry}>
+        <View id={Option.some('1')} />
+      </RegistryContext.Provider>
+    );
+    await settle();
+    expect(view.getByTestId('val').textContent).toBe('val-1');
+
+    await act(async () => {
+      view.rerender(
+        <RegistryContext.Provider value={registry}>
+          <View id={Option.none()} />
+        </RegistryContext.Provider>
+      );
+    });
+    expect(view.getByTestId('val').textContent).toBe('val-1');
+    view.unmount();
+  });
 });

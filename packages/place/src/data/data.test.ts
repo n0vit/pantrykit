@@ -410,4 +410,49 @@ it.effect('binds cancelOnClose retry to originating opening and ref-counts dedup
       })
     ).pipe(Effect.provide(env));
   });
+
+  it.effect('syncPlaceRuns keepSuccess expiry does not cut showSuccessWhenVisible toasts short', () => {
+    const Windows = defineGroup('window');
+    class D extends Api.service<D>()('VisibleToastData', {
+      staleTime: '1 minute',
+      gcTime: '5 minutes',
+      meta: {} as PlaceRunMeta & { readonly toastOnSuccess?: boolean },
+      plugins: [placeRunsPlugin<PlaceRunMeta & { readonly toastOnSuccess?: boolean }>()],
+    }) {}
+
+    const save = D.mutation('save', {
+      run: () => Effect.succeed('saved'),
+      invalidates: () => [],
+      meta: { toastOnSuccess: true },
+    });
+
+    const env = Layer.mergeAll(Place.layer, D.layer);
+    return Effect.scoped(
+      Effect.gen(function* () {
+        yield* syncPlaceRuns(D, { keepSuccess: '2 seconds', keepFailure: '5 minutes' });
+        const n = yield* Plugins.notices(D, {
+          when: () => true,
+          keepSuccess: '4 seconds',
+          showSuccessWhenVisible: (run) => run.meta.toastOnSuccess === true,
+        });
+        yield* ticks;
+
+        yield* Windows.open('win');
+        const r = yield* Windows.in('win')(save.start(undefined));
+        yield* r.join;
+        yield* ticks;
+        expect(n.list.current()).toHaveLength(1);
+
+        // After 2s (keepSuccess on tracker), the 4s notice must still be visible.
+        yield* TestClock.adjust('2 seconds');
+        yield* ticks;
+        expect(n.list.current()).toHaveLength(1);
+
+        // After another 2s (4s total), the notice clears on its own schedule.
+        yield* TestClock.adjust('2 seconds');
+        yield* ticks;
+        expect(n.list.current()).toHaveLength(0);
+      })
+    ).pipe(Effect.provide(env));
+  });
 });

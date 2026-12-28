@@ -22,7 +22,8 @@ export interface FollowOptions {
   /**
    * What to show when the key becomes `Option.none()`:
    * - `'reset'` (default): returns `AsyncResult.initial()`.
-   * - `'keep'`: keeps the last settled value (with `waiting: false`), or `Initial` if none was received yet.
+   * - `'keep'`: keeps the last settled result (`Success` or `Failure`, with `waiting: false`),
+   *   or `Initial` if no settled result was received yet.
    */
   readonly onNone?: 'reset' | 'keep' | undefined;
 }
@@ -47,11 +48,13 @@ export const keeping = (previous: Result | undefined, next: Result): Result => {
  * @internal
  */
 export const onNoneResult = (previous: Result | undefined, onNone: FollowOptions['onNone']): Result => {
-  if (onNone !== 'keep' || previous === undefined) return AsyncResult.initial();
-  return Option.match(AsyncResult.value(previous), {
-    onNone: () => AsyncResult.initial(),
-    onSome: (value) => (AsyncResult.isSuccess(previous) && !previous.waiting ? previous : AsyncResult.success(value)),
-  });
+  if (onNone !== 'keep' || previous === undefined || AsyncResult.isInitial(previous)) {
+    return AsyncResult.initial();
+  }
+  if (!previous.waiting) return previous;
+  return AsyncResult.isSuccess(previous)
+    ? AsyncResult.success(previous.value)
+    : AsyncResult.failure(previous.cause, { previousSuccess: previous.previousSuccess });
 };
 
 /**
@@ -68,8 +71,10 @@ export const follow = (
   let key: Option.Option<unknown> | undefined;
   let leave = () => {};
   let shown: Result | undefined;
+  let lastSettled: Result | undefined;
   const present = (result: Result) => {
     const next = options?.keepPrevious === true ? keeping(shown, result) : result;
+    if (!AsyncResult.isInitial(result)) lastSettled = result;
     if (next === shown) return;
     shown = next;
     show(next);
@@ -82,7 +87,7 @@ export const follow = (
       leave();
       leave = () => {};
       if (Option.isNone(next)) {
-        const nextShown = onNoneResult(shown, options?.onNone);
+        const nextShown = onNoneResult(lastSettled, options?.onNone);
         if (nextShown === shown) return;
         shown = nextShown;
         show(nextShown);

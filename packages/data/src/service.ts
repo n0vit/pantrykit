@@ -349,6 +349,8 @@ export interface RequestPolicy {
   /**
    * How long to let an in-flight request keep running after its last viewer or waiter leaves.
    * Defaults to `Infinity` (finish and warm the cache). Set to `0` to cancel immediately (for example, live search).
+   * With `Infinity`, a hung fetch stays in flight until it resolves or times out, so configure a finite
+   * `abortAfter` or an Effect timeout on `fetch` when endpoints may stall indefinitely.
    */
   readonly abortAfter?: Duration.Input;
 }

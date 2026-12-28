@@ -9,7 +9,10 @@ import { type Address, type EntryView, names, type Plugin } from '../engine/mode
 
 /**
  * Entry excluded from `focusRefetch`: an operation label, an invalidation target/tag (`Api.tag`),
- * or an operation handle (`Query` / `Pull`).
+ * or an operation handle (`Query` / `Pull` declared outside the service class).
+ *
+ * Inside `Api.service(..., { plugins: [focusRefetch({ exclude: [...] })] })`, pass operation
+ * labels (`'search'`) or `Api.tag(...)` values rather than queries declared on the service class.
  *
  * @stability experimental
  * @category options
