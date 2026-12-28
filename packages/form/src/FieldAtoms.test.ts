@@ -196,6 +196,38 @@ describe('a field of a form', () => {
     })
   );
 
+  it.effect('isolates a throwing atom subscriber so writes succeed and plugin hooks still run', () =>
+    Effect.gen(function* () {
+      const facts: Array<string> = [];
+      const transitions: Array<string> = [];
+      const form = yield* Form.make(Person, {
+        plugins: [
+          {
+            onFact: (fact) => void facts.push(fact._tag),
+            onTransition: (_prev, _next, event) => void transitions.push(event._tag),
+          },
+        ],
+      });
+      yield* form.seed(FormSchema.empty(Person));
+      const name = atomsOf(form.field('name'));
+      const seenAfterThrow: Array<unknown> = [];
+
+      const stopBad = t.registry().subscribe(name.value, () => {
+        throw new Error('subscriber boom');
+      });
+      const stopGood = t.registry().subscribe(name.status, (s) => seenAfterThrow.push(s.isDirty));
+
+      expect(() => name.set(some('Anna'))).not.toThrow();
+      expect(successValue(t.registry().get(name.value))).toEqual(some('Anna'));
+      expect(seenAfterThrow).toEqual([true]);
+      expect(facts).toContain('Edited');
+      expect(transitions).toContain('Edit');
+
+      stopBad();
+      stopGood();
+    })
+  );
+
   it.effect('keeps rejected text until it is accepted', () =>
     Effect.gen(function* () {
       const form = yield* seeded;

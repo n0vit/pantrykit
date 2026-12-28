@@ -185,12 +185,38 @@ export const bind = <Self, Meta, RR, RE>(
   ): AsyncResult.AsyncResult<V, E | RE> => {
     const registry = React.useContext(RegistryContext);
     const wanted: Option.Option<unknown> = Option.isOption(key) ? key : Option.some(key);
-    const result = useAtomValue(
-      Option.match(wanted, {
-        onNone: () => nothing,
-        onSome: (key) => (atomOf as (source: object, key: unknown) => Atom.Atom<Result>)(source, key),
-      })
-    );
+    const targetAtom = Option.match(wanted, {
+      onNone: () => nothing,
+      onSome: (k) => (atomOf as (source: object, key: unknown) => Atom.Atom<Result>)(source, k),
+    });
+    const prevTarget = React.useRef<Atom.Atom<Result> | undefined>(undefined);
+    const touchOnCommit = React.useRef(false);
+    if (prevTarget.current !== targetAtom) {
+      prevTarget.current = targetAtom;
+      if (Option.isSome(wanted)) {
+        const built = registry.get(ready);
+        touchOnCommit.current =
+          AsyncResult.isSuccess(built) &&
+          (Context.get(built.value, service as never) as Core<Meta>)['~engine'].isWatched(
+            source['~op'],
+            wanted.value
+          );
+      } else {
+        touchOnCommit.current = false;
+      }
+    }
+    const result = useAtomValue(targetAtom);
+    React.useEffect(() => {
+      if (!touchOnCommit.current || Option.isNone(wanted)) return;
+      touchOnCommit.current = false;
+      const built = registry.get(ready);
+      if (!AsyncResult.isSuccess(built)) return;
+      (Context.get(built.value, service as never) as Core<Meta>)['~engine'].touch(
+        source['~op'],
+        wanted.value
+      );
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- `targetAtom` changes iff the structural key changes.
+    }, [registry, source, targetAtom]);
     const last = React.useRef<
       { readonly registry: AtomRegistry.AtomRegistry; readonly source: object; readonly result: Result } | undefined
     >(undefined);

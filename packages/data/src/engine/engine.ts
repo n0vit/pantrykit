@@ -60,6 +60,10 @@ export interface Engine {
   readonly set: (op: SourceOp, key: unknown, value: unknown) => void;
   readonly update: (op: SourceOp, key: unknown, f: (value: any) => unknown) => void;
   readonly subscribe: (op: SourceOp, key: unknown, listener: Listener) => { readonly result: Result; readonly leave: () => void };
+  /** Returns true when at least one listener currently watches `(op, key)`. */
+  readonly isWatched: (op: SourceOp, key: unknown) => boolean;
+  /** Revalidates an already-watched non-live entry if it is stale or failed and idle. */
+  readonly touch: (op: SourceOp, key: unknown) => void;
   readonly invalidate: (targets: ReadonlyArray<Address>) => ReadonlyArray<Entry>;
   readonly settled: (entries: ReadonlyArray<Entry>, within: ReadonlyArray<Write>) => Effect.Effect<void>;
   readonly beginWrite: (edits: ReadonlyArray<Edit>) => Write;
@@ -958,6 +962,17 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
               sweeper.track(entry);
             }),
         };
+      },
+      isWatched: (op, key) => open && index.find(op, key)?.watched === true,
+      touch: (op, key) => {
+        if (!open || op.kind === 'live') return;
+        const entry = index.find(op, key);
+        if (entry === undefined || !entry.watched) return;
+        if (!entry.flight && !entry.writing && !entry.freshAt(now())) {
+          batch(() => {
+            batcher.ask(entry);
+          });
+        }
       },
       invalidate,
       settled: (entries, within) => batcher.waitSettled(entries, within),

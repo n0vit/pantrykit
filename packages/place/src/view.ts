@@ -6,6 +6,8 @@
  */
 import {
   Array as Arr,
+  BigDecimal,
+  DateTime,
   Effect,
   Equal,
   HashMap,
@@ -127,7 +129,12 @@ const makeUrlState = <Params, State>(
     );
   });
 
-const encodeKeyValue = (value: unknown): string => {
+const isPlainObject = (value: object): boolean => {
+  const proto = Object.getPrototypeOf(value);
+  return proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null;
+};
+
+const encodeKeyValue = (value: unknown, normalizeZero = false): string => {
   if (value === undefined) return 'u';
   if (value === null) return 'n';
   switch (typeof value) {
@@ -135,19 +142,28 @@ const encodeKeyValue = (value: unknown): string => {
       return value ? 'b:1' : 'b:0';
     case 'number':
       if (Number.isNaN(value)) return 'd:NaN';
-      if (Object.is(value, -0)) return 'd:-0';
+      if (Object.is(value, -0)) return normalizeZero ? 'd:0' : 'd:-0';
       return `d:${String(value)}`;
     case 'bigint':
       return `i:${value.toString()}`;
     case 'string':
       return `s:${JSON.stringify(value)}`;
     case 'symbol':
-      return `y:${String(value.description ?? '')}`;
+      return value.description === undefined ? 'y:u' : `y:${JSON.stringify(value.description)}`;
     case 'function':
       throw new Error('View key props cannot contain functions');
     default: {
       if (value instanceof Date) {
         return `t:${Number.isNaN(value.getTime()) ? 'NaN' : value.toISOString()}`;
+      }
+      if (DateTime.isDateTime(value)) {
+        const zone = DateTime.isZoned(value)
+          ? JSON.stringify(DateTime.zoneToString(value.zone))
+          : 'utc';
+        return `dt:${String(DateTime.toEpochMillis(value))}:${zone}`;
+      }
+      if (BigDecimal.isBigDecimal(value)) {
+        return `dec:${BigDecimal.format(BigDecimal.normalize(value))}`;
       }
       if (value instanceof RegExp) {
         return `r:${JSON.stringify(value.source)}:${value.flags}`;
@@ -156,12 +172,12 @@ const encodeKeyValue = (value: unknown): string => {
         return `url:${JSON.stringify(value.href)}`;
       }
       if (value instanceof Set) {
-        return `set:[${Array.from(value, encodeKeyValue).sort().join(',')}]`;
+        return `set:[${Array.from(value, (v) => encodeKeyValue(v, true)).sort().join(',')}]`;
       }
       if (value instanceof Map) {
         const entries = Array.from(
           value.entries(),
-          ([k, v]) => `[${encodeKeyValue(k)},${encodeKeyValue(v)}]`
+          ([k, v]) => `[${encodeKeyValue(k, true)},${encodeKeyValue(v, normalizeZero)}]`
         ).sort();
         return `map:[${entries.join(',')}]`;
       }
@@ -170,23 +186,27 @@ const encodeKeyValue = (value: unknown): string => {
         return `bin:${value.constructor.name}:[${bytes.join(',')}]`;
       }
       if (Option.isOption(value)) {
-        return Option.isSome(value) ? `opt:some(${encodeKeyValue(value.value)})` : 'opt:none';
+        return Option.isSome(value)
+          ? `opt:some(${encodeKeyValue(value.value, normalizeZero)})`
+          : 'opt:none';
       }
       if (HashSet.isHashSet(value)) {
-        return `hset:[${Array.from(value, encodeKeyValue).sort().join(',')}]`;
+        return `hset:[${Array.from(value, (v) => encodeKeyValue(v, true)).sort().join(',')}]`;
       }
       if (HashMap.isHashMap(value)) {
         const entries = Array.from(
           value,
-          ([k, v]) => `[${encodeKeyValue(k)},${encodeKeyValue(v)}]`
+          ([k, v]) => `[${encodeKeyValue(k, true)},${encodeKeyValue(v, normalizeZero)}]`
         ).sort();
         return `hmap:[${entries.join(',')}]`;
       }
-      if (Array.isArray(value)) return `[${value.map(encodeKeyValue).join(',')}]`;
+      if (Array.isArray(value)) {
+        return `[${value.map((v) => encodeKeyValue(v, normalizeZero)).join(',')}]`;
+      }
       const record = value as Record<string, unknown>;
       const keys = Object.keys(record);
-      const proto = Object.getPrototypeOf(value);
-      if (keys.length === 0 && proto !== Object.prototype && proto !== null) {
+      if (keys.length === 0 && !isPlainObject(value)) {
+        const proto = Object.getPrototypeOf(value);
         const name = (proto?.constructor as { readonly name?: string } | undefined)?.name || 'Object';
         throw new Error(
           `View key props cannot encode ${name} instances without enumerable properties; provide a custom key function`
@@ -194,7 +214,7 @@ const encodeKeyValue = (value: unknown): string => {
       }
       const entries = keys
         .sort()
-        .map((k) => `${JSON.stringify(k)}:${encodeKeyValue(record[k])}`);
+        .map((k) => `${JSON.stringify(k)}:${encodeKeyValue(record[k], normalizeZero)}`);
       return `{${entries.join(',')}}`;
     }
   }

@@ -704,4 +704,42 @@ describe('react', () => {
     expect(Exit.isFailure(pullExit)).toBe(true);
     Deferred.doneUnsafe(boot, Effect.void);
   });
+
+  it('a second useQuery sharing the same registry refetches a stale entry on mount', async () => {
+    let calls = 0;
+    class Data extends Api.service<Data>()('Data', { staleTime: '0 millis', gcTime: '5 minutes' }) {}
+    const query = Data.query('shared', { fetch: () => Effect.sync(() => `v-${++calls}`) });
+    const runtime = Atom.runtime(Data.layer);
+    const hooks = bind(Data, runtime);
+    const registry = AtomRegistry.make();
+
+    const Screen = ({ testId }: { readonly testId: string }) => {
+      const res = hooks.useQuery(query);
+      return <div data-testid={testId}>{Option.getOrElse(AsyncResult.value(res), () => 'init')}</div>;
+    };
+
+    const view = render(
+      <RegistryContext.Provider value={registry}>
+        <Screen testId="s1" />
+      </RegistryContext.Provider>
+    );
+    await settle();
+    expect(calls).toBe(1);
+    expect(view.getByTestId('s1').textContent).toBe('v-1');
+
+    // Mounting a second consumer while staleTime=0 triggers a shared refetch.
+    await act(async () => {
+      view.rerender(
+        <RegistryContext.Provider value={registry}>
+          <Screen testId="s1" />
+          <Screen testId="s2" />
+        </RegistryContext.Provider>
+      );
+    });
+    await settle();
+    expect(calls).toBe(2);
+    expect(view.getByTestId('s1').textContent).toBe('v-2');
+    expect(view.getByTestId('s2').textContent).toBe('v-2');
+    view.unmount();
+  });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@effect/vitest';
-import { Data, Effect, Exit, HashMap, HashSet, Option, Schema, Scope } from 'effect';
+import { BigDecimal, Data, DateTime, Effect, Exit, HashMap, HashSet, Option, Schema, Scope } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { defineGroup, defineView, guardClose, Place, whenActive } from './index.ts';
 
@@ -229,9 +229,31 @@ describe('defineView and whenActive', () => {
 
     expect(keyOf(HashSet.fromIterable([1]))).not.toBe(keyOf(HashSet.fromIterable([2])));
     expect(keyOf(HashSet.fromIterable([1, 2]))).toBe(keyOf(HashSet.fromIterable([2, 1])));
+    expect(keyOf(HashSet.fromIterable([-0]))).toBe(keyOf(HashSet.fromIterable([0])));
+    expect(keyOf(new Set([-0]))).toBe(keyOf(new Set([0])));
     expect(keyOf(HashMap.fromIterable([['a', 1]]))).not.toBe(
       keyOf(HashMap.fromIterable([['a', 2]]))
     );
+
+    // Symbol descriptions with delimiters do not collide inside collections.
+    expect(keyOf(new Set([Symbol('a,y:b')]))).not.toBe(keyOf(new Set([Symbol('a'), Symbol('b')])));
+    expect(keyOf(Symbol())).not.toBe(keyOf(Symbol('')));
+
+    // Effect DateTime (including named zones) and BigDecimal inside HashSet encode without throwing or overflowing.
+    const berlin = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 'Europe/Berlin' });
+    const tokyo = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 'Asia/Tokyo' });
+    expect(keyOf(berlin)).not.toBe(keyOf(tokyo));
+    expect(keyOf(DateTime.makeUnsafe(1700000000000))).not.toBe(keyOf(berlin));
+    expect(keyOf(HashSet.fromIterable([BigDecimal.fromNumberUnsafe(1.5)]))).toBe(
+      keyOf(HashSet.fromIterable([BigDecimal.fromStringUnsafe('1.50')]))
+    );
+    expect(keyOf(BigDecimal.fromNumberUnsafe(1.5))).not.toBe(
+      keyOf(BigDecimal.fromNumberUnsafe(2.5))
+    );
+
+    // Cross-realm-like empty plain objects (prototype whose own prototype is null) remain valid.
+    const foreignProto = Object.create(null) as object;
+    expect(keyOf(Object.create(foreignProto))).toBe(keyOf({}));
 
     expect(keyOf(/abc/i)).not.toBe(keyOf(/abc/g));
     expect(keyOf(new URL('https://example.com/a'))).not.toBe(
