@@ -4,7 +4,17 @@
  * @stability experimental
  * @since 0.1.0
  */
-import { Array as Arr, Effect, Equal, Option, type Schema, Scope, Struct } from 'effect';
+import {
+  Array as Arr,
+  Effect,
+  Equal,
+  HashMap,
+  HashSet,
+  Option,
+  type Schema,
+  Scope,
+  Struct,
+} from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import { CurrentPlace, type PlaceScope } from './place.ts';
 
@@ -139,9 +149,50 @@ const encodeKeyValue = (value: unknown): string => {
       if (value instanceof Date) {
         return `t:${Number.isNaN(value.getTime()) ? 'NaN' : value.toISOString()}`;
       }
+      if (value instanceof RegExp) {
+        return `r:${JSON.stringify(value.source)}:${value.flags}`;
+      }
+      if (value instanceof URL) {
+        return `url:${JSON.stringify(value.href)}`;
+      }
+      if (value instanceof Set) {
+        return `set:[${Array.from(value, encodeKeyValue).sort().join(',')}]`;
+      }
+      if (value instanceof Map) {
+        const entries = Array.from(
+          value.entries(),
+          ([k, v]) => `[${encodeKeyValue(k)},${encodeKeyValue(v)}]`
+        ).sort();
+        return `map:[${entries.join(',')}]`;
+      }
+      if (ArrayBuffer.isView(value)) {
+        const bytes = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+        return `bin:${value.constructor.name}:[${bytes.join(',')}]`;
+      }
+      if (Option.isOption(value)) {
+        return Option.isSome(value) ? `opt:some(${encodeKeyValue(value.value)})` : 'opt:none';
+      }
+      if (HashSet.isHashSet(value)) {
+        return `hset:[${Array.from(value, encodeKeyValue).sort().join(',')}]`;
+      }
+      if (HashMap.isHashMap(value)) {
+        const entries = Array.from(
+          value,
+          ([k, v]) => `[${encodeKeyValue(k)},${encodeKeyValue(v)}]`
+        ).sort();
+        return `hmap:[${entries.join(',')}]`;
+      }
       if (Array.isArray(value)) return `[${value.map(encodeKeyValue).join(',')}]`;
       const record = value as Record<string, unknown>;
-      const entries = Object.keys(record)
+      const keys = Object.keys(record);
+      const proto = Object.getPrototypeOf(value);
+      if (keys.length === 0 && proto !== Object.prototype && proto !== null) {
+        const name = (proto?.constructor as { readonly name?: string } | undefined)?.name || 'Object';
+        throw new Error(
+          `View key props cannot encode ${name} instances without enumerable properties; provide a custom key function`
+        );
+      }
+      const entries = keys
         .sort()
         .map((k) => `${JSON.stringify(k)}:${encodeKeyValue(record[k])}`);
       return `{${entries.join(',')}}`;
