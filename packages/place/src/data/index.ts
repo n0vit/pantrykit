@@ -23,6 +23,12 @@ export interface PlaceRunMeta {
   readonly origin?: Origin | undefined;
   /** When `true`, closing the opening cancels queued or running executions. */
   readonly cancelOnClose?: boolean | undefined;
+  /**
+   * Optional sub-key scoping replacement inside `syncPlaceRuns`. Runs with the same
+   * `(origin, mutation.id, trackKey)` replace older settled entries; distinct `trackKey` values
+   * (for example row ids in a table) keep their failures independent.
+   */
+  readonly trackKey?: unknown;
 }
 
 /**
@@ -304,26 +310,60 @@ export const syncPlaceRuns = <Meta extends PlaceRunMeta, S>(
       );
     };
 
+    const cancelExpiry = (rec: EntryRecord<Meta>) => {
+      if (rec.expiry !== undefined) {
+        const fiber = rec.expiry;
+        rec.expiry = undefined;
+        fiber.interruptUnsafe();
+      }
+      rec.expiryScheduled = false;
+    };
+
+    const scheduleExpiry = (rec: EntryRecord<Meta>, delay: Duration.Input) => {
+      if (rec.expiryScheduled) return;
+      rec.expiryScheduled = true;
+      rec.expiry = runFork(
+        Effect.delay(
+          Effect.sync(() => {
+            rec.expiry = undefined;
+            rec.expiryScheduled = false;
+            drop(rec, true);
+          }),
+          delay
+        )
+      );
+    };
+
     const syncVisibility = (rec: EntryRecord<Meta>) => {
       const visible = place.isVisible(rec.origin);
-      if (visible && rec.unshow === undefined) {
-        const release = runs.show(rec.run);
-        if (byRunId.get(rec.run.id) !== rec || !place.isVisible(rec.origin)) {
+      if (visible) {
+        if (rec.state._tag === 'Failure') {
+          cancelExpiry(rec);
+        }
+        if (rec.unshow === undefined) {
+          const release = runs.show(rec.run);
+          if (byRunId.get(rec.run.id) !== rec || !place.isVisible(rec.origin)) {
+            release();
+          } else {
+            rec.unshow = release;
+          }
+        }
+      } else {
+        if (rec.unshow !== undefined) {
+          if (
+            rec.run.meta?.cancelOnClose === true &&
+            !isSettled(rec.state) &&
+            !isOpeningPresent(rec.origin)
+          ) {
+            return;
+          }
+          const release = rec.unshow;
+          rec.unshow = undefined;
           release();
-        } else {
-          rec.unshow = release;
         }
-      } else if (!visible && rec.unshow !== undefined) {
-        if (
-          rec.run.meta?.cancelOnClose === true &&
-          !isSettled(rec.state) &&
-          !isOpeningPresent(rec.origin)
-        ) {
-          return;
+        if (rec.state._tag === 'Failure') {
+          scheduleExpiry(rec, keepFailure);
         }
-        const release = rec.unshow;
-        rec.unshow = undefined;
-        release();
       }
     };
 
@@ -331,11 +371,7 @@ export const syncPlaceRuns = <Meta extends PlaceRunMeta, S>(
       if (byRunId.get(rec.run.id) !== rec) return;
       byRunId.delete(rec.run.id);
       rec.stopState();
-      if (rec.expiry !== undefined) {
-        const fiber = rec.expiry;
-        rec.expiry = undefined;
-        fiber.interruptUnsafe();
-      }
+      cancelExpiry(rec);
       if (rec.unshow !== undefined) {
         if (dismissIfVisible && isSettled(rec.state)) {
           runs.dismiss(rec.run);
@@ -347,30 +383,18 @@ export const syncPlaceRuns = <Meta extends PlaceRunMeta, S>(
       publishOrigin(rec.origin);
     };
 
-    const scheduleExpiry = (rec: EntryRecord<Meta>, delay: Duration.Input) => {
-      if (rec.expiryScheduled) return;
-      rec.expiryScheduled = true;
-      rec.expiry = runFork(
-        Effect.delay(
-          Effect.sync(() => {
-            rec.expiry = undefined;
-            drop(rec, true);
-          }),
-          delay
-        )
-      );
-    };
-
     const trackRun = (run: Api.Run<unknown, unknown, unknown, unknown, Meta>) => {
       if (byRunId.has(run.id)) return;
       const origin = originOf(run.meta);
       if (origin === undefined) return;
+      const trackKey = run.meta?.trackKey;
 
-      // A new attempt replaces any older settled entry for the same `(origin, mutation.id)`.
+      // A new attempt replaces any older settled entry for the same `(origin, mutation.id, trackKey)`.
       for (const existing of Array.from(byRunId.values())) {
         if (
           existing.run.mutation.id === run.mutation.id &&
           sameOrigin(existing.origin, origin) &&
+          Equal.equals(existing.run.meta?.trackKey, trackKey) &&
           isSettled(existing.state)
         ) {
           drop(existing, true);
@@ -403,7 +427,7 @@ export const syncPlaceRuns = <Meta extends PlaceRunMeta, S>(
         }
         if (next._tag === 'Success') {
           scheduleExpiry(rec, keepSuccess);
-        } else if (next._tag === 'Failure') {
+        } else if (next._tag === 'Failure' && !place.isVisible(rec.origin)) {
           scheduleExpiry(rec, keepFailure);
         }
       };

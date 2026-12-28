@@ -212,15 +212,42 @@ describe('@pantrykit/place/data', () => {
       yield* ticks;
       expect(emissions).toEqual([]);
 
-      // Visible failure reaching keepFailure expiry emits ZERO toasts.
+      // Visible failure does NOT expire while the window stays open; expiry ticks only while hidden
+      // and cancels if the window becomes visible again before keepFailure elapses.
       failNext = true;
       const f3 = yield* Windows.in('win')(save.start(undefined));
       yield* Effect.exit(f3.join);
       yield* ticks;
+      yield* TestClock.adjust('30 seconds');
+      yield* ticks;
+      expect(Option.map(latest.current(), (item) => item.state._tag)).toEqual(
+        Option.some('Failure')
+      );
+      expect(emissions).toEqual([]);
+
+      // Hiding starts keepFailure; returning before expiry cancels it.
+      yield* Windows.hide('win');
+      yield* ticks;
+      yield* TestClock.adjust('5 seconds');
+      yield* ticks;
+      yield* Windows.show('win');
+      yield* ticks;
+      yield* TestClock.adjust('20 seconds');
+      yield* ticks;
+      expect(Option.map(latest.current(), (item) => item.state._tag)).toEqual(
+        Option.some('Failure')
+      );
+
+      // Staying hidden past keepFailure clears the tracker entry.
+      yield* Windows.hide('win');
+      yield* ticks;
       yield* TestClock.adjust('10 seconds');
       yield* ticks;
       expect(latest.current()).toEqual(Option.none());
-      expect(emissions).toEqual([]);
+      yield* Windows.show('win');
+      yield* ticks;
+      // Clear notice emissions from the hide check above before testing cancelOnClose.
+      emissions.length = 0;
 
       // Closing a visible window with a cancelOnClose run emits ZERO Running toast flashes.
       const running = yield* Windows.in('win')(cancelable.start(undefined, { cancelOnClose: true }));
@@ -318,4 +345,69 @@ it.effect('binds cancelOnClose retry to originating opening and ref-counts dedup
     Deferred.doneUnsafe(sharedGate, Exit.succeed('done'));
   }).pipe(Effect.provide(env));
 });
+
+  it.effect('trackKey via dynamic meta(input) keeps row failures independent within one opening', () => {
+    const Windows = defineGroup('window');
+    class D extends Api.service<D>()('TrackKeyData', {
+      staleTime: '1 minute',
+      gcTime: '5 minutes',
+      meta: {} as PlaceRunMeta,
+      plugins: [placeRunsPlugin<PlaceRunMeta>()],
+    }) {}
+
+    let failRowA = true;
+    const saveRow = D.mutation('saveRow', {
+      run: (row: { readonly id: string; readonly value: string }) =>
+        row.id === 'A' && failRowA ? Effect.fail('bad-A') : Effect.succeed(row.value),
+      invalidates: () => [],
+      meta: (row) => ({ trackKey: row.id }),
+    });
+
+    const env = Layer.mergeAll(Place.layer, D.layer);
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const tracker = yield* syncPlaceRuns(D, {
+          keepSuccess: '2 seconds',
+          keepFailure: '5 minutes',
+        });
+        yield* Windows.open('doc');
+        const origin = Windows.origin('doc');
+        const latestA = tracker.latestFor(
+          origin,
+          (run) => run.mutation.label === 'saveRow' && run.meta.trackKey === 'A'
+        );
+        const latestB = tracker.latestFor(
+          origin,
+          (run) => run.mutation.label === 'saveRow' && run.meta.trackKey === 'B'
+        );
+
+        // Row A fails, then Row B succeeds: Row A's failure must remain tracked.
+        const runA1 = yield* Windows.in('doc')(saveRow.start({ id: 'A', value: 'bad' }));
+        yield* Effect.exit(runA1.join);
+        yield* ticks;
+        const runB = yield* Windows.in('doc')(saveRow.start({ id: 'B', value: 'ok' }));
+        yield* runB.join;
+        yield* ticks;
+
+        expect(Option.map(latestA.current(), (item) => item.state._tag)).toEqual(
+          Option.some('Failure')
+        );
+        expect(Option.map(latestB.current(), (item) => item.state._tag)).toEqual(
+          Option.some('Success')
+        );
+
+        // Re-saving Row A with fixed input replaces Row A's failure.
+        failRowA = false;
+        const runA2 = yield* Windows.in('doc')(saveRow.start({ id: 'A', value: 'fixed' }));
+        yield* runA2.join;
+        yield* ticks;
+        expect(Option.map(latestA.current(), (item) => item.state._tag)).toEqual(
+          Option.some('Success')
+        );
+        yield* TestClock.adjust('2 seconds');
+        yield* ticks;
+        expect(latestA.current()).toEqual(Option.none());
+      })
+    ).pipe(Effect.provide(env));
+  });
 });

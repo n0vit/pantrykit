@@ -207,7 +207,12 @@ export const usePlaceMutation = <Handle extends PlaceMutationHandle>(
 
 /**
  * Optional resolver invoked once per slot opening before `<PlaceHost>` renders its children.
- * Return `Option.none()` to keep the slot empty.
+ *
+ * - Return `Option.some(...)` to render children once resolved.
+ * - Return `Option.none()` to keep the slot empty. This empty outcome is cached for the lifetime of
+ *   the `PlaceScope` until the opening closes.
+ * - If the resolver fails/dies, the failure is cleared when the opening hides or `<PlaceHost>`
+ *   unmounts so showing or remounting retries resolution.
  *
  * @stability experimental
  * @category models
@@ -237,11 +242,19 @@ const createController = (resolve?: Resolver<any>) => {
     }
   };
 
+  const clearFailed = (scope: PlaceScope) => {
+    const existing = resolutions.get(scope);
+    if (existing?.status === 'died') {
+      resolutions.delete(scope);
+    }
+  };
+
   const ensure = (
     address: SlotAddress,
     scope: PlaceScope,
     context: Context.Context<any>,
-    registry: AtomRegistry.AtomRegistry
+    registry: AtomRegistry.AtomRegistry,
+    visible: boolean
   ): SlotResolution => {
     if (scope.isClosed()) {
       return EMPTY_RESOLUTION;
@@ -250,7 +263,16 @@ const createController = (resolve?: Resolver<any>) => {
       return READY_RESOLUTION;
     }
     const existing = resolutions.get(scope);
-    if (existing !== undefined) return existing;
+    if (existing !== undefined) {
+      if (!visible && existing.status === 'died') {
+        resolutions.delete(scope);
+        return EMPTY_RESOLUTION;
+      }
+      return existing;
+    }
+    if (!visible) {
+      return EMPTY_RESOLUTION;
+    }
 
     const slotState: SlotResolution = { status: 'pending', listeners: new Set() };
     resolutions.set(scope, slotState);
@@ -289,7 +311,7 @@ const createController = (resolve?: Resolver<any>) => {
     return slotState;
   };
 
-  return { ensure };
+  return { ensure, clearFailed };
 };
 
 /**
@@ -406,9 +428,18 @@ const ActivePlaceHost = ({
     () => new SlotAddress({ group: group.name, slot }),
     [group.name, slot]
   );
+  const controller = hosts['~controller'](registry);
+  const currentScope = Option.isSome(entry) ? entry.value.scope : undefined;
+  React.useEffect(
+    () => () => {
+      if (currentScope !== undefined) controller.clearFailed(currentScope);
+    },
+    [controller, currentScope]
+  );
+
   const resolution =
     typeof window !== 'undefined' && Option.isSome(entry)
-      ? hosts['~controller'](registry).ensure(address, entry.value.scope, context, registry)
+      ? controller.ensure(address, entry.value.scope, context, registry, entry.value.visible)
       : undefined;
 
   const subscribeResolution = React.useCallback(

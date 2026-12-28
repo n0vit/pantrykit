@@ -12,6 +12,10 @@ import { Atom } from 'effect/reactivity';
  * Subscribes to `source` only while `active` is `true`, keeping the last observed value (or
  * `initial` before any active read) while inactive.
  *
+ * When gating a key-driven `@pantrykit/data` `atomFrom` whose key can change in the same update
+ * that deactivates the section, gate the key atom before passing it to `atomFrom` instead:
+ * `atomFrom(query, Atom.readable((get) => (get(active) ? get(keyAtom) : Option.none())), { onNone: 'keep' })`.
+ *
  * @stability experimental
  * @category helpers
  * @since 0.1.0

@@ -414,4 +414,79 @@ describe('@pantrykit/place/react', () => {
     expect(Exit.isFailure(closedExit)).toBe(true);
     expect(seenMeta).toHaveLength(2);
   });
+
+  it('PlaceHost retries a died resolver after hide/show or remount while keeping empty cached until close', async () => {
+    const Windows = defineGroup('window');
+    const { runtime, registry, runWithPlace } = makeTestEnv();
+    await runWithPlace(Windows.open('flaky'));
+    await runWithPlace(Windows.open('empty'));
+
+    let flakyCalls = 0;
+    let emptyCalls = 0;
+    const hosts = createHosts(runtime, (address) => {
+      if (address.slot === 'empty') {
+        emptyCalls++;
+        return Effect.succeed(Option.none());
+      }
+      flakyCalls++;
+      return flakyCalls === 1
+        ? Effect.die(new Error('transient'))
+        : Effect.succeed(Option.some('recovered'));
+    });
+
+    const { rerender } = render(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="flaky"
+          fallback={<div data-testid="flaky-fb">fb</div>}
+        >
+          <div data-testid="flaky-ok">ok</div>
+        </PlaceHost>
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="empty"
+          fallback={<div data-testid="empty-fb">empty</div>}
+        >
+          <div data-testid="empty-ok">never</div>
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+
+    expect(screen.getByTestId('flaky-fb').textContent).toBe('fb');
+    expect(screen.getByTestId('empty-fb').textContent).toBe('empty');
+    expect(flakyCalls).toBe(1);
+    expect(emptyCalls).toBe(1);
+
+    // Hiding and showing retries the died resolver, while empty remains cached for the scope.
+    await act(async () => {
+      await runWithPlace(Windows.hide('flaky'));
+      await runWithPlace(Windows.hide('empty'));
+    });
+    await act(async () => {
+      await runWithPlace(Windows.show('flaky'));
+      await runWithPlace(Windows.show('empty'));
+    });
+    expect(screen.getByTestId('flaky-ok').textContent).toBe('ok');
+    expect(flakyCalls).toBe(2);
+    expect(emptyCalls).toBe(1);
+
+    // Remounting PlaceHost also does not re-run a cached empty resolution.
+    rerender(<RegistryContext.Provider value={registry}>{null}</RegistryContext.Provider>);
+    rerender(
+      <RegistryContext.Provider value={registry}>
+        <PlaceHost
+          hosts={hosts}
+          group={Windows}
+          slot="empty"
+          fallback={<div data-testid="empty-fb">empty</div>}
+        >
+          <div data-testid="empty-ok">never</div>
+        </PlaceHost>
+      </RegistryContext.Provider>
+    );
+    expect(emptyCalls).toBe(1);
+  });
 });

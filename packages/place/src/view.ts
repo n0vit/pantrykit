@@ -32,6 +32,11 @@ export interface ViewSetupContext<Props, State> {
   readonly state: Atom.Writable<State>;
   readonly scope: PlaceScope;
   readonly registry: AtomRegistry.AtomRegistry;
+  /**
+   * Mounts `atom` in `registry` for the lifetime of this view's `scope` and returns it unchanged,
+   * so view-scoped state survives tab switches or unmounted readers without leaking after close.
+   */
+  readonly mount: <A extends Atom.Atom<any>>(atom: A) => A;
 }
 
 /**
@@ -306,8 +311,13 @@ export const defineView = <
               (unmount) => Effect.sync(unmount)
             );
             const innerScope = yield* Effect.scope;
+            const mount = <A extends Atom.Atom<any>>(atom: A): A => {
+              const unmount = registry.mount(atom);
+              Effect.runSync(Scope.addFinalizer(innerScope, Effect.sync(unmount)));
+              return atom;
+            };
             const value = yield* (options
-              .setup({ props: opened.props, state, scope, registry })
+              .setup({ props: opened.props, state, scope, registry, mount })
               .pipe(
                 Effect.provideService(Scope.Scope, innerScope),
                 Effect.provideService(CurrentPlace, scope),
