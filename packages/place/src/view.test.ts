@@ -239,10 +239,13 @@ describe('defineView and whenActive', () => {
     expect(keyOf(new Set([Symbol('a,y:b')]))).not.toBe(keyOf(new Set([Symbol('a'), Symbol('b')])));
     expect(keyOf(Symbol())).not.toBe(keyOf(Symbol('')));
 
-    // Effect DateTime (including named zones) and BigDecimal inside HashSet encode without throwing or overflowing.
+    // Effect DateTime (including named zones and sub-minute offset zones) and BigDecimal inside HashSet.
     const berlin = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 'Europe/Berlin' });
     const tokyo = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 'Asia/Tokyo' });
+    const off1 = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 1000 });
+    const off2 = DateTime.makeZonedUnsafe(1700000000000, { timeZone: 2000 });
     expect(keyOf(berlin)).not.toBe(keyOf(tokyo));
+    expect(keyOf(off1)).not.toBe(keyOf(off2));
     expect(keyOf(DateTime.makeUnsafe(1700000000000))).not.toBe(keyOf(berlin));
     expect(keyOf(HashSet.fromIterable([BigDecimal.fromNumberUnsafe(1.5)]))).toBe(
       keyOf(HashSet.fromIterable([BigDecimal.fromStringUnsafe('1.50')]))
@@ -251,9 +254,13 @@ describe('defineView and whenActive', () => {
       keyOf(BigDecimal.fromNumberUnsafe(2.5))
     );
 
-    // Cross-realm-like empty plain objects (prototype whose own prototype is null) remain valid.
-    const foreignProto = Object.create(null) as object;
+    // Cross-realm-like empty plain objects remain valid, while null-prototype classes with hidden state throw.
+    const foreignProto = Object.create(null) as { constructor?: unknown };
+    foreignProto.constructor = function Object() {};
     expect(keyOf(Object.create(foreignProto))).toBe(keyOf({}));
+    const nullClassProto = Object.create(null) as { constructor?: unknown };
+    nullClassProto.constructor = function OpaqueNull() {};
+    expect(() => keyOf(Object.create(nullClassProto))).toThrow(/OpaqueNull/);
 
     expect(keyOf(/abc/i)).not.toBe(keyOf(/abc/g));
     expect(keyOf(new URL('https://example.com/a'))).not.toBe(

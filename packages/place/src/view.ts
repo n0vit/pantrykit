@@ -131,7 +131,10 @@ const makeUrlState = <Params, State>(
 
 const isPlainObject = (value: object): boolean => {
   const proto = Object.getPrototypeOf(value);
-  return proto === null || proto === Object.prototype || Object.getPrototypeOf(proto) === null;
+  if (proto === null || proto === Object.prototype) return true;
+  if (Object.getPrototypeOf(proto) !== null) return false;
+  const ctor = (proto as { readonly constructor?: unknown }).constructor;
+  return typeof ctor === 'function' && ctor.name === 'Object';
 };
 
 const encodeKeyValue = (value: unknown, normalizeZero = false): string => {
@@ -158,7 +161,9 @@ const encodeKeyValue = (value: unknown, normalizeZero = false): string => {
       }
       if (DateTime.isDateTime(value)) {
         const zone = DateTime.isZoned(value)
-          ? JSON.stringify(DateTime.zoneToString(value.zone))
+          ? value.zone._tag === 'Offset'
+            ? `offset:${String(value.zone.offset)}`
+            : `named:${JSON.stringify(value.zone.id)}`
           : 'utc';
         return `dt:${String(DateTime.toEpochMillis(value))}:${zone}`;
       }
