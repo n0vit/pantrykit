@@ -146,6 +146,47 @@ export const declarations = () => {
     onFailure: () => 'f',
     onInterrupted: () => 'i',
   });
+
+  // Pipeable combinators: positive & negative type checks
+  const toast = (label: string) => Api.withMeta({ toast: label });
+  const withRetry = Api.withPlugin(Plugins.retry({ times: 1 }));
+  const pipedMutation = rename.pipe(
+    withRetry,
+    toast('Renaming'),
+    Api.withMeta((id) => ({ toast: `Renaming ${id}` })),
+    Api.withInvalidates([getDish]),
+    Api.withInvalidates((id) => [Dish.at(id)]),
+    Api.tap((answer, id) => Effect.sync(() => `${id}:${answer.name}`)),
+    Api.wrap((effect, _id) => effect)
+  );
+  pipedMutation('1');
+  // @ts-expect-error piped mutation preserves input type
+  pipedMutation(1);
+  // @ts-expect-error withMeta rejects unknown meta key (inline)
+  rename.pipe(Api.withMeta({ tost: 'wrong' }));
+  // @ts-expect-error withMeta rejects wrong value type
+  rename.pipe(Api.withMeta({ toast: 123 }));
+  // @ts-expect-error withMeta rejects extra unknown key alongside valid key
+  rename.pipe(Api.withMeta({ toast: 'ok', extra: true }));
+  // @ts-expect-error reusable toast enhancer rejects service without matching meta
+  Other.mutation('m', { run: () => Effect.void, invalidates: () => [] }).pipe(toast('x'));
+  // @ts-expect-error withMeta callback rejects unknown key
+  rename.pipe(Api.withMeta((_id) => ({ tost: 'wrong' })));
+  // @ts-expect-error withInvalidates rejects target of another service (static array)
+  rename.pipe(Api.withInvalidates([getOther]));
+  // @ts-expect-error withInvalidates rejects target of another service (callback)
+  rename.pipe(Api.withInvalidates((id) => [getOther.at(id)]));
+  // @ts-expect-error withPlugin rejects plugin needing a service not in Data's R
+  getDish.pipe(Api.withPlugin(Plugins.persist({ schema: Schema.Struct({ name: Schema.String }), id: () => 'd' })));
+  // @ts-expect-error tap rejects effect needing a service not in Data's R
+  getDish.pipe(Api.tap(() => Mailer.use((m) => m.send)));
+  // @ts-expect-error wrap rejects effect needing a service not in Data's R
+  getDish.pipe(Api.wrap((effect) => Effect.andThen(effect, Mailer.use((m) => m.send))));
+  // @ts-expect-error wrap must preserve the operation's success type
+  getDish.pipe(Api.wrap((effect) => Effect.as(effect, 123)));
+  getDish.pipe(withRetry).read('1');
+  pagedFeed.pipe(withRetry).pull('1');
+  feed.pipe(withRetry).reopen('1');
 };
 
 describe('declarations', () => {
