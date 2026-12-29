@@ -1,0 +1,70 @@
+---
+title: FormSchema DSL
+description: Derive editable Option-wrapped form codecs from Effect Schema structs, unions, records, and keyed lists.
+---
+
+`FormSchema.fromStruct` derives an input codec whose **`Encoded`** side is what the user edits (leaves wrapped in `Option`) and whose **`Type`** side is your validated domain value.
+
+## Why Option-wrapped drafts?
+
+Domain schemas describe *valid finished data* — positive integers (`Schema.Int`), non-empty strings, or required nested records. A half-typed form cannot satisfy those types while the user clears an input or creates a new blank record.
+
+Wrapping leaf values in `Option` separates **what the user currently has in the field** (`Option.none()` when empty, `Option.some(draft)` while editing) from **what the app submits** (strict domain `Type`, decoded only once validation passes).
+
+Similarly, `FormSchema.rows({ id })` assigns a stable internal `RowKey` to every list item instead of using its array index. When you insert, remove, or reorder rows, focus, dirty state, and validation errors stay pinned to the right item instead of shifting onto a neighbor.
+
+## Explicit decision rule
+
+Every nested struct, union, record, or list of structs must be explicitly decided inside `FormSchema.fromStruct((f) => ...)` so the engine knows how to key rows, isolate edits, and validate leaves.
+
+| Combinator | Use when |
+| --- | --- |
+| `FormSchema.whole` | Edit a nested value atomically as one opaque leaf (e.g. a date range or uploaded file). |
+| `FormSchema.values` | List of scalar/primitive values edited directly (e.g. `string[]` tags). |
+| `FormSchema.rows({ id })` | List of structs with stable row identity keys surviving add, remove, and reorder. |
+| `FormSchema.variantRows(...)` | List of tagged union structs where each row keeps its own variant shape and key. |
+| `FormSchema.struct(...)` | Nested struct whose child fields are edited independently. |
+| `FormSchema.optionalStruct(...)` | Optional nested struct edited field by field when present. |
+| `FormSchema.record(...)` | Finite record edited by key. |
+| `FormSchema.variants(...)` | Tagged union narrowed per `_tag` via `Field.variant`. |
+
+## Example
+
+```ts
+import { Option, Schema } from 'effect';
+import { FormSchema } from '@pantrykit/form';
+
+const Ingredient = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String.check(Schema.isMinLength(1)),
+  grams: Schema.Number.check(Schema.isGreaterThan(0)),
+});
+
+const Note = Schema.Union([
+  Schema.TaggedStruct('Manual', { text: Schema.String }),
+  Schema.TaggedStruct('Imported', { url: Schema.String }),
+]);
+
+export const Recipe = Schema.Struct({
+  title: Schema.String.check(Schema.isMinLength(1)),
+  ingredients: Schema.Array(Ingredient),
+  note: Schema.optional(Note),
+});
+
+export const RecipeForm = Recipe.pipe(
+  FormSchema.fromStruct((f) => ({
+    ...f,
+    ingredients: f.ingredients.pipe(
+      FormSchema.rows({ id: (row) => Option.getOrElse(row.id, () => '') })
+    ),
+    note: f.note.pipe(FormSchema.variants()),
+  }))
+);
+```
+
+## Helpers
+
+- `FormSchema.empty(schema)`: builds an empty initial `Encoded` draft matching the derived form schema.
+- `FormSchema.validator(schema)`: builds the memoized node-tree validator used by `FormSpec` and testable directly against codec decode.
+- `FormSchema.nodeOf(schema)`: inspects the internal `FormNode` AST.
+- `FormSchema.lengthBounds(listSchema)`: extracts min/max length bounds from the original Effect Schema list (`Schema.Array(...)`).

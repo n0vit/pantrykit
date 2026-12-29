@@ -98,8 +98,14 @@ export const renameDish = Data.mutation('renameDish', {
       items: feed.items.map((row) => (row.id === id ? { ...row, name } : row)),
     })),
   ],
-  // The answer is a row, so the row needs no refetch to be right.
-  seeds: (row) => [dishRow.entry(row.id, row)],
+  // The answer is a row, so the row and loaded feeds need no refetch to be right.
+  seeds: (row) => [
+    dishRow.entry(row.id, row),
+    dishFeed.patchAll((feed) => ({
+      ...feed,
+      items: feed.items.map((item) => (item.id === row.id ? row : item)),
+    })),
+  ],
   invalidates: ({ id }) => [getDish.at(id), DishList],
   meta: { toast: { doing: 'Renaming…', done: 'Renamed' } },
 });

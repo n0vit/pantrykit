@@ -1,0 +1,90 @@
+---
+title: Incremental Persistence
+description: Persist keyed lists and scalar fields incrementally under none, submit, or live policies with commitAt acknowledgement.
+---
+
+`@pantrykit/form/persist` lets you save changed rows or single fields independently and acknowledge accepted writes via `commitAt`. Remaining unsubmitted edits stay dirty.
+
+## Why incremental persistence?
+
+Full-form submit forces users to finish every row before anything can be saved, and clears the whole form's dirty state together. With incremental persistence, saving one finished ingredient sends only that row's diff and calls `commitAt` on it — unfinished draft rows stay untouched and visibly dirty until ready.
+
+- **`'none'`:** leaves saving entirely to your normal `form.submit(...)` flow.
+- **`'submit'`:** collects row diffs as the user edits and sends them only when you call `listPersist.flush`.
+- **`'live'`:** persists added, updated, and removed rows automatically as changes happen.
+
+## Canonical example
+
+{/* sync:start packages/form/ai-docs/src/04_persist/10_list-and-field-persist.ts */}
+```ts title="10_list-and-field-persist.ts"
+import { Effect, Option, Schema, SchemaTransformation } from 'effect';
+import { Form } from '@pantrykit/form';
+import { Persist } from '@pantrykit/form/persist';
+import { Ingredient, IngredientId, RecipeForm, sampleRecipe } from '../fixtures/recipes.ts';
+
+type RecipeFormRow = (typeof RecipeForm.Encoded)['ingredients'][number];
+
+const IngredientRowCodec: Schema.Codec<Ingredient, RecipeFormRow> = Schema.Struct({
+  id: Schema.Option(Schema.toType(IngredientId)),
+  name: Schema.Option(Schema.String),
+  grams: Schema.Option(Schema.Number),
+}).pipe(
+  Schema.decodeTo(
+    Schema.toType(Ingredient),
+    SchemaTransformation.transform({
+      decode: (row) => ({
+        id: Option.getOrElse(row.id, () => IngredientId.make('new')),
+        name: Option.getOrElse(row.name, () => 'Unnamed'),
+        grams: Option.getOrElse(row.grams, () => 1),
+      }),
+      encode: (row) => ({
+        id: Option.some(row.id),
+        name: Option.some(row.name),
+        grams: Option.some(row.grams),
+      }),
+    })
+  )
+);
+
+export const persistExample = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(RecipeForm);
+    yield* form.source(sampleRecipe);
+
+    const changes = Persist.diff(
+      sampleRecipe.ingredients,
+      sampleRecipe.ingredients.slice(1),
+      (row) => row.id
+    );
+
+    const listPersist = yield* Persist.list(form, form.field('ingredients'), {
+      row: IngredientRowCodec,
+      policy: 'submit',
+      write: {
+        add: () => Effect.void,
+        remove: () => Effect.void,
+        update: () => Effect.void,
+      },
+    });
+
+    const fieldPersist = yield* Persist.field(form, form.field('servings'), {
+      write: () => Effect.void,
+      message: () => 'Could not save servings',
+    });
+
+    const flushResult = yield* listPersist.flush;
+    yield* form.edit(form.field('servings'), Option.some(6));
+    return { changes, flushResult, fieldPersist };
+  })
+);
+```
+{/* sync:end */}
+
+## API summary
+
+| Export | Purpose |
+| --- | --- |
+| `Persist.diff(prev, next, idOf)` | Pure diff returning `{ added, removed, updated }` keyed by domain id. |
+| `Persist.list(form, listField, options)` | Tracks keyed list changes under `'none'` (defers saving to the form's normal submit), `'submit'` (buffers diffs until `flush`), or `'live'` (persists changes automatically as edits occur). Calls `write.add`, `write.update`, and `write.remove`, then commits accepted rows with `commitAt`. |
+| `Persist.field(form, field, options)` | Tracks and writes one scalar field independently, surfacing failures via `message`. |
+| `makeRunner()` | Default `Runner` serializing writes per key and evicting idle locks automatically. Pass a custom `runner?: Runner` to bridge into your own execution manager (such as `@pantrykit/data`). |

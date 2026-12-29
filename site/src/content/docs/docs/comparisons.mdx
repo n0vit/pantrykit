@@ -1,0 +1,79 @@
+---
+title: Comparisons & FAQ
+description: How PantryKit compares with TanStack Query, @effect/atom-react, React Hook Form, and TanStack Form, plus frequently asked questions.
+---
+
+PantryKit is designed for teams building TypeScript and React 19 applications on **Effect 4** who want typed caching, schema-derived forms, and scoped UI lifecycles without bolting together incompatible state layers.
+
+## Pantry Data vs. TanStack Query & `@effect/atom-react`
+
+| Capability | `@pantrykit/data` | TanStack Query | `@effect/atom-react` |
+| --- | --- | --- | --- |
+| Primary execution model | Effect-first (`Api.service`, `Clock`, `Scope`, `Layer`) | Promise-first (`queryFn`, `mutationFn`) | General-purpose reactive atoms (with Effect integration) |
+| Typed API contracts | Direct `Api.http` (`HttpApi`) & `Api.rpc` (`RpcGroup`) with `Api.drift` checks | Manual wrapper functions & query keys | Built manually on top of atoms |
+| Cache invalidation | Typed `Api.tag` (`Todo.at(id)` / bare `Todo`) + `op.where(...)` | String/array `queryKey` matching | Manual invalidation / atom resets |
+| Mutation lifecycle | Detached `Run` journal on `Data.runs`, `serial` FIFO tag lanes, opt-in `dedupe` | `useMutation` state tied to caller or `MutationCache` | Custom per app |
+| Optimistic writes | Stacked `optimistic` patches folding over `base`, per-write rollback | Manual `onMutate` snapshot & rollback | Manual atom updates |
+| Time-travel / deterministic tests | Built-in `Data.layerTest`, `Api.fake`, and `TestClock` for `staleTime`/`gcTime` | Fake timers + mocked fetch | Atom registry overrides |
+| Non-React consumers | First-class Effect `.read()` / `.watch()` sharing the same cache | Possible via `QueryClient` outside React | Possible via `AtomRegistry` |
+
+**When to pick `@pantrykit/data`:** your domain logic already uses Effect services, `HttpApi`/`RpcGroup`, or `TestClock`, and you want queries, mutations, optimistic overlays, and detached background runs to share one cache across React and Effect.
+
+## Pantry Form vs. React Hook Form & TanStack Form
+
+| Capability | `@pantrykit/form` | React Hook Form | TanStack Form |
+| --- | --- | --- | --- |
+| Schema source of truth | Effect `Schema.Struct` via `FormSchema.fromStruct` | Resolvers (Zod, Yup, Valibot, etc.) | Validators (Standard Schema, Zod, etc.) |
+| Incomplete draft representation | Leaves wrapped in `Option` (`Encoded`) vs. validated domain `Type` | Partial JS objects / `undefined` | JS values |
+| Dynamic arrays / lists | Stable `RowKey` identity (`FormSchema.rows({ id })`) independent of array index | `useFieldArray` with generated `id` | Array field helpers |
+| Nested unions | Explicit `FormSchema.variants()` narrowed via `Field.variant` / `useFieldVariant` | Manual discriminated checks | Manual conditional rendering |
+| Server snapshot refreshes | Built-in `source()` with `merge: 'keepLocalEdit' \| 'takeSource'` or custom callback | Manual `reset(..., { keepDirtyValues: true })` | Manual updates |
+| Incremental persistence | Built-in `Persist.list` / `Persist.field` with `commitAt` (`'none' \| 'submit' \| 'live'`) | Custom handlers | Custom handlers |
+| React subscription model | `useForm` + `useSubmit` + `useField(field)` or fine-grained slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldActions`) | `useWatch` / `Controller` / `register` | `form.Subscribe` selectors |
+| Testing & replay | Immutable `FormFact` logs, `FormTest`, `Deferred`-gated async checks | DOM / component tests | Unit & component tests |
+
+**When to pick `@pantrykit/form`:** you use Effect Schema for domain validation, edit complex nested structs/unions/lists, receive background server updates while the user is typing, or need per-row incremental saving without clearing unfinished drafts.
+
+## Why Pantry Place (and React 19 `<Activity>`)?
+
+Standard routers and modal booleans (`const [open, setOpen] = useState(false)`) drop local state when hidden and tie close guards to mounted React components.
+
+| Concern | `@pantrykit/place` | Ad-hoc state / router modal |
+| --- | --- | --- |
+| Lifecycle states | Explicit `open` (visible), `hidden` (`<Activity>` or unmounted), `closed` (disposed `Scope`) | Usually binary mounted / unmounted |
+| Close guards when minimized | `guardClose` lives on `PlaceScope` and stays active even when hidden | Lost once component unmounts |
+| Identity vs. UI state | `defineView` separates immutable `props` (re-key to change) from mutable `state` (e.g. active tab) | Mixed together in component props/state |
+| Background mutation presence | `placeRunsPlugin` + `syncPlaceRuns(Data)` stamp origin, cancel on close, and quiet toasts while visible | Manual tracking per modal |
+
+## FAQ
+
+### Should I install `pantrykit` or individual `@pantrykit/*` packages?
+
+Both export the exact same APIs. Install `pantrykit` if you want all modules at once, and import from subpaths (`pantrykit/data`, `pantrykit/form/react`, `pantrykit/place/react`) so bundlers tree-shake unused code and preserve `'use client'` boundaries for React Server Components. Install scoped packages (`@pantrykit/data`, `@pantrykit/form`, `@pantrykit/place`, `@pantrykit/core`) if you only need one layer.
+
+### What versions of Effect and React are required?
+
+All packages target **Effect 4** (`effect@^4.1.5`) and **Node.js 24+**. React bindings are optional peer dependencies (`@effect/atom-react@^4.1.5`, `react@^19.0.0` for Data and Form; `react@^19.2.0` for `@pantrykit/place/react` to support `<Activity>` / `hide="activity"`).
+
+### Can I use PantryKit without React?
+
+Yes. `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/data/plugins`, `@pantrykit/form`, `@pantrykit/form/persist`, `@pantrykit/form/testing`, `@pantrykit/place`, and `@pantrykit/place/data` have zero React dependency and run in Node, workers, and Effect tests.
+
+### How do `staleTime` and `gcTime` differ in `@pantrykit/data`?
+
+`staleTime` controls **freshness**: within that window, reads return from memory with zero requests; once stale, cached data still renders immediately while revalidating in the background. `gcTime` controls **memory retention** for *idle* entries (no active subscribers, no in-flight request, no running optimistic writes, and no derived readers). Watched entries are never evicted.
+
+### When should I use `useField` vs. slice hooks in `@pantrykit/form/react`?
+
+Use `useField(field)` when a control reads value/loading state (`AsyncResult.match(title.result, ...)`), issues, dirty flags, and actions together in one call. Use individual slice hooks (`useFieldActions`, `useFieldValue`, `useFieldIssues`, `useFieldStatus`) when minimizing re-renders matters — for example, `useFieldActions` never re-renders.
+
+### Are PantryKit APIs stable?
+
+During `0.2.x`, public exports carry `@stability experimental` while ergonomics settle. Every published package includes compiled examples (`ai-docs/src/`), `AGENTS.md`, `CLAUDE.md`, and `LLMS.md`.
+
+### Where can AI coding agents read PantryKit docs?
+
+- Site index: [`/llms.txt`](https://pantrykit.novlabs.cc/llms.txt)
+- Full combined Markdown bundle: [`/llms-full.txt`](https://pantrykit.novlabs.cc/llms-full.txt)
+- Concepts, comparisons & FAQ: [`/llms/concepts-and-faq.md`](https://pantrykit.novlabs.cc/llms/concepts-and-faq.md)
+- Inside installed packages: `node_modules/@pantrykit/<pkg>/AGENTS.md` (or `node_modules/pantrykit/AGENTS.md`)

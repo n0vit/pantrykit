@@ -1,0 +1,56 @@
+---
+title: Data Run Presence
+description: Tie @pantrykit/data mutation runs to Place openings with origin tagging, cancelOnClose, and automatic toast suppression.
+---
+
+`@pantrykit/place/data` is a React-free bridge connecting `Place` visibility and closing with `@pantrykit/data` runs and `Plugins.notices`.
+
+## Canonical example
+
+{/* sync:start packages/place/ai-docs/src/03_data/01_notices-and-cancel-on-close.ts */}
+```ts title="01_notices-and-cancel-on-close.ts"
+import { Api } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
+import { Effect, Layer } from 'effect';
+import { defineGroup, Place } from '@pantrykit/place';
+import { placeRunsPlugin, type PlaceRunMeta, syncPlaceRuns } from '@pantrykit/place/data';
+
+const Windows = defineGroup('window');
+
+class Data extends Api.service<Data>()('DocsData', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+  meta: {} as PlaceRunMeta,
+  plugins: [placeRunsPlugin<PlaceRunMeta>()],
+}) {}
+
+const saveDoc = Data.mutation('saveDoc', {
+  run: (id: string) => Effect.succeed(`saved:${id}`),
+  invalidates: () => [],
+});
+
+export const program = Effect.scoped(
+  Effect.gen(function* () {
+    const tracker = yield* syncPlaceRuns(Data);
+    const notices = yield* Plugins.notices(Data, { when: () => true });
+    yield* Windows.open('doc-1');
+    const run = yield* Windows.in('doc-1')(saveDoc.start('1', { cancelOnClose: true }));
+    yield* run.join;
+    return {
+      tracked: tracker.runsFor(Windows.origin('doc-1')).current(),
+      notices: notices.list.current(),
+    };
+  })
+).pipe(Effect.provide(Layer.mergeAll(Place.layer, Data.layer)));
+```
+{/* sync:end */}
+
+## Key exports
+
+| Export | Purpose |
+| --- | --- |
+| `PlaceRunMeta` | Metadata contract `{ origin?: Origin; cancelOnClose?: boolean; trackKey?: unknown }`. `trackKey` scopes replacement inside `syncPlaceRuns` to `(origin, mutation.id, trackKey)` so per-row or per-item mutations inside one opening keep their failures independent. |
+| `placeRunsPlugin<Meta>()` | Service plugin installed on `Api.service` that stamps `CurrentPlace`'s `origin` onto started runs and cancels queued/active runs on close when `cancelOnClose: true`. It does **not** suppress toasts on its own. |
+| `syncPlaceRuns(Data, options?)` | Scoped bridge returning a `PlaceRunTracker` indexed by `Origin` (`keepSuccess` defaults to `'2 seconds'`; `keepFailure` defaults to `'5 minutes'`, pauses expiry while the opening is visible, starts counting only while hidden, and cancels if shown again before elapsing). Calls `runs.show(run)` while the run's origin is visible so `Plugins.notices` suppresses duplicate toasts, releasing suppression once hidden or closed. |
+| `tracker.runsFor(origin)` | `Subscribable<ReadonlyArray<TrackedRun<Meta>>>`, oldest first. |
+| `tracker.latestFor(origin, matcher?)` | `Subscribable<Option<TrackedRun<Meta>>>`, optionally filtered by a mutation handle, `{ label }`, or predicate (`RunMatcher`). |

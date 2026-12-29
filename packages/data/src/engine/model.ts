@@ -123,12 +123,20 @@ export interface Address {
   readonly kind?: SourceOp['kind'] | undefined;
   readonly where?: ((key: any) => boolean) | undefined;
 }
-/** A value for an entry. */
-export interface SeedWrite {
-  readonly op: SourceOp;
-  readonly key: unknown;
-  readonly value: unknown;
-}
+/** A value or in-place confirmed patch for cache entries, returned from `seeds`. */
+export type SeedWrite =
+  | {
+      readonly _tag: 'Value';
+      readonly op: SourceOp;
+      readonly key: unknown;
+      readonly value: unknown;
+    }
+  | {
+      readonly _tag: 'Patch';
+      readonly op: SourceOp;
+      readonly key: Option.Option<unknown>;
+      readonly change: (value: any) => unknown;
+    };
 /** A change shown before the server confirms it, in one entry or (no key) in every loaded one. */
 export interface Edit {
   readonly op: SourceOp;

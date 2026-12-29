@@ -1,0 +1,102 @@
+---
+title: React 19 Hosts & Hooks
+description: Mount placed UI synchronously with createHosts and PlaceHost, preserve state via React 19 Activity, and bridge mutations with usePlaceMutation.
+---
+
+## Canonical example
+
+{/* sync:start packages/place/ai-docs/src/02_react/01_place-host-and-before-close.tsx */}
+```tsx title="01_place-host-and-before-close.tsx"
+import { Api } from '@pantrykit/data';
+import { bind } from '@pantrykit/data/react';
+import { Effect, Layer, Option, Schema } from 'effect';
+import { Atom } from 'effect/reactivity';
+import { defineGroup, defineView, guardClose, Place } from '@pantrykit/place';
+import { placeRunsPlugin, type PlaceRunMeta } from '@pantrykit/place/data';
+import {
+  createHosts,
+  PlaceHost,
+  usePlaceMutation,
+  usePlaceScope,
+  useView,
+} from '@pantrykit/place/react';
+
+class AppData extends Api.service<AppData>()('DocsPlaceAppData', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+  meta: {} as PlaceRunMeta,
+  plugins: [placeRunsPlugin<PlaceRunMeta>()],
+}) {}
+
+const saveDoc = AppData.mutation('saveDoc', {
+  run: (id: string) => Effect.succeed(`saved:${id}`),
+  invalidates: () => [],
+});
+
+const Windows = defineGroup('window');
+const runtime = Atom.runtime(Layer.mergeAll(Place.layer, AppData.layer));
+const dataHooks = bind(AppData, runtime);
+
+const EditorView = defineView('EditorView', {
+  params: Schema.Struct({ id: Schema.String }),
+  props: ['id'],
+  setup: () =>
+    Effect.gen(function* () {
+      const dirty = { current: false };
+      // Scoped to the opening lifetime — survives hide="unmount" and hide="activity".
+      yield* guardClose(() => !dirty.current);
+      return { dirty };
+    }),
+});
+
+const hosts = createHosts(runtime, (address, scope) =>
+  Effect.map(EditorView.open(scope, { id: address.slot }), Option.some)
+);
+
+function Editor() {
+  const scope = usePlaceScope();
+  const view = useView(EditorView);
+  const save = usePlaceMutation(dataHooks.useMutation(saveDoc), { cancelOnClose: true });
+  return (
+    <button
+      onClick={() => {
+        view.value.dirty.current = false;
+        void save.start(scope.origin.slot);
+      }}
+    >
+      {scope.origin.slot}
+    </button>
+  );
+}
+
+export function WindowFrame() {
+  return (
+    <PlaceHost hosts={hosts} group={Windows} slot="editor" hide="activity">
+      <Editor />
+    </PlaceHost>
+  );
+}
+```
+{/* sync:end */}
+
+## `<PlaceHost>` hide modes
+
+| Mode | Behavior when hidden |
+| --- | --- |
+| `hide="activity"` | Wraps children in React 19 `<Activity mode="hidden">`, preserving DOM, scroll, and local React state while pausing effects. |
+| `hide="unmount"` | Unmounts children while keeping the `PlaceScope` (and its `guardClose` guards and `PlaceStore`) alive. |
+| `hide="keep"` | Keeps children mounted without hiding them. |
+
+If `createHosts`'s resolver fails (`died`), `<PlaceHost>` clears the failed resolution on hide or unmount so transient errors automatically retry on the next show or remount, while an explicit `Option.none()` (`empty`) stays cached until the `PlaceScope` closes.
+
+## Hooks (`@pantrykit/place/react`)
+
+| Hook / helper | Purpose |
+| --- | --- |
+| `createHosts(runtime, openView)` | Creates host manager binding `Place.layer` and view opening effects synchronously. |
+| `usePlaceScope()` / `usePlaceScopeOption()` | Reads the nearest `<PlaceHost>`'s `PlaceScope`. |
+| `useView(viewDef)` | Reads the materialized `ViewInstance` (`props`, `state`, `value`) from the nearest scope. |
+| `useViewState(viewDef, selector)` | Subscribes to a slice of the view's `state` atom. |
+| `useBeforeClose(guard)` | Registers a close guard while the component stays mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`). For drafts that must survive minimizing, use `guardClose` in `defineView` `setup`. |
+| `usePlaceRunner(runner)` | Runs Effects inside `CurrentPlace` for the nearest opening. |
+| `usePlaceMutation(mutation, opts?)` | Wraps `@pantrykit/data/react`'s `useMutation(...)` to stamp `origin: scope.origin` and apply `cancelOnClose` without coupling `@pantrykit/place/react` to `@pantrykit/data`. |

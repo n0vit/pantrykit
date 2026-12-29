@@ -1,10 +1,10 @@
 # `@pantrykit/data` documentation
 
-> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+> **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
 `@pantrykit/data` is an Effect-first data layer built around one synchronous cache engine and tracked mutation runs:
 
-- **`@pantrykit/data`**: `Api` (`service`, `tag`, `http`, `rpc`, `drift`, `fake`, `real`) and `RunResult` (`idle`, `queued`, `running`, `success`, `failure`, `interrupted`, `match`, `matchWithError`, `toAsyncResult`).
+- **`@pantrykit/data`**: `Api` (`service`, `tag`, `http`, `rpc`, `drift`, `fake`, `real`, plus `patch` / `patchAll` seed helpers on `Query` and `Pull`) and `RunResult` (`idle`, `queued`, `running`, `success`, `failure`, `interrupted`, `match`, `matchWithError`, `toAsyncResult`).
 - **`@pantrykit/data/plugins`**: `retry`, `poll`, `persist` (`PersistStore`), `focusRefetch` (`windowFocus`), `log`, `notices`, `guardUnload`, `reactivityBridge`.
 - **`@pantrykit/data/react`**: `bind(Data, runtime)` exposing `useQuery`, `usePull`, `useMutation`, `useRuns`, `useActive`, `useEffectRunner`, `useSubscribable`, `atomOf`, `atomFrom`, `replaceLayer`.
 
@@ -36,6 +36,11 @@ interface Todo {
 const TodoItem = Api.tag<TodoId>('Todo');
 const TodoList = Api.tag('TodoList');
 
+// Minimal in-memory backing store so the standalone program reflects mutations end-to-end.
+const store = new Map<TodoId, Todo>([
+  ['1' as TodoId, { id: '1' as TodoId, title: 'Buy milk', done: false }],
+]);
+
 // 2. One service class owns the cache, default stale/gc policy, and default run metadata.
 export class Data extends Api.service<Data>()('Todos', {
   staleTime: '30 seconds',
@@ -45,20 +50,28 @@ export class Data extends Api.service<Data>()('Todos', {
 // 3. Operations are exported constants tied to `Data`. Object keys are compared by structural equality.
 export const listTodos = Data.query('listTodos', {
   fetch: (filter: { readonly search: string }) =>
-    Effect.succeed<ReadonlyArray<Todo>>([
-      { id: '1' as TodoId, title: `Match: ${filter.search}`, done: false },
-    ]),
+    Effect.sync<ReadonlyArray<Todo>>(() =>
+      Array.from(store.values()).filter((todo) =>
+        todo.title.toLowerCase().includes(filter.search.toLowerCase())
+      )
+    ),
   tags: () => [TodoList],
 });
 
 export const getTodo = Data.query('getTodo', {
-  fetch: (id: TodoId) => Effect.succeed<Todo>({ id, title: 'Buy milk', done: false }),
+  fetch: (id: TodoId) =>
+    Effect.sync<Todo>(() => store.get(id) ?? { id, title: 'Buy milk', done: false }),
   tags: (id) => [TodoItem.at(id)],
 });
 
 export const renameTodo = Data.mutation('renameTodo', {
   run: ({ id, title }: { readonly id: TodoId; readonly title: string }) =>
-    Effect.succeed<Todo>({ id, title, done: false }),
+    Effect.sync<Todo>(() => {
+      const prev = store.get(id);
+      const next: Todo = { id, title, done: prev?.done ?? false };
+      store.set(id, next);
+      return next;
+    }),
   serial: ({ id }) => TodoItem.at(id),
   optimistic: ({ id, title }) => [
     getTodo.edit(id, (todo) => ({ ...todo, title })),
@@ -80,7 +93,7 @@ export const program = Effect.gen(function* () {
 
 - **[Seeded rows, derived queries, and incremental refetch](./ai-docs/src/01_basics/10_seeded-and-derived.ts)**: Populate item entries from list queries via `seeds`, derive computed queries via `.read()`, and fetch deltas in `refetch`.
 - **[HttpApi contracts, RpcGroup streams, and Data.live](./ai-docs/src/01_basics/20_live-and-contracts.ts)**: Pass `Api.http` and `Api.rpc` operations straight into `query`, `live`, or `mutation`, and drive cache invalidation from `Data.live`.
-- **[Pull-driven accumulating streams (`Data.pull`)](./ai-docs/src/01_basics/25_pull-streams.ts)**: Build infinite feeds from `Stream.paginate` or streaming RPCs with `Data.pull`: chunks accumulate in cache as `{ items, done }`, with `tags`, `seeds`, optimistic edits, `retry`, and scope cleanup on invalidation or GC.
+- **[Pull-driven accumulating streams (`Data.pull`)](./ai-docs/src/01_basics/25_pull-streams.ts)**: Build infinite feeds from `Stream.paginate` or streaming RPCs with `Data.pull`: chunks accumulate in cache as `{ items, done }`, with `tags`, `seeds`, optimistic edits, in-place `patch`/`patchAll` commits, `retry`, and scope cleanup on invalidation or GC.
 
 ## Mutations, serial lanes, in-flight deduplication, and `Data.runs`
 

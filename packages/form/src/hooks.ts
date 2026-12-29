@@ -5,9 +5,9 @@
  * @since 0.1.0
  */
 import { useAtomValue } from '@effect/atom-react';
-import { Option } from 'effect';
+import { Cause, Effect, Equal, Exit, Option, Scope, type Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { useMemo } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   atomsOf,
   type FieldMeta,
@@ -20,11 +20,25 @@ import {
   sourceStatusOf,
   submitStateOf,
 } from './atoms.ts';
-import type { FieldApi, FieldRef } from './engine/engine.ts';
-import type { FieldStatus, SubmitState } from './engine/model.ts';
+import type { Draft } from './engine/draft.ts';
+import {
+  type FieldApi,
+  type FieldRef,
+  Form,
+  type FormApi,
+  type SubmitApi,
+} from './engine/engine.ts';
+import type { FieldStatus, FormOptions, SubmitState } from './engine/model.ts';
 import type { RowKey } from './engine/path.ts';
-import type { FieldIssue, FormIssue } from './errors.ts';
+import type {
+  FieldIssue,
+  FormInvalid,
+  FormIssue,
+  FormNotReady,
+  FormSaving,
+} from './errors.ts';
 import { Field } from './field.ts';
+import { FormSchema } from './schema/index.ts';
 
 /** `set` / `update` mark the path `edited` and `touched`: a pick is a finished act. */
 export interface FieldActions<A> {
@@ -75,6 +89,68 @@ export const useFieldActions = <A>(field: FieldApi<A>): FieldActions<A> => {
       reset: atoms.reset,
     }),
     [atoms]
+  );
+};
+
+/**
+ * Combined snapshot and actions for a single field, returned by `useField`.
+ *
+ * Exposes grouped slices (`status`, `meta`, `actions`, `result`) alongside flat convenience
+ * properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`,
+ * `set`, `update`, `blur`, `reset`).
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.1.0
+ */
+export interface UseFieldResult<A> extends FieldActions<A>, FieldStatus, FieldMeta {
+  readonly value: Option.Option<A>;
+  readonly isLoading: boolean;
+  readonly result: AsyncResult.AsyncResult<A, unknown>;
+  readonly issues: ReadonlyArray<FieldIssue>;
+  readonly status: FieldStatus;
+  readonly meta: FieldMeta;
+  readonly actions: FieldActions<A>;
+}
+
+/**
+ * Convenience hook combining `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`,
+ * and `useFieldActions` for a single field.
+ *
+ * Re-renders whenever the field's value, visible issues, or status changes. Prefer the individual
+ * slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldStatus`, `useFieldActions`) when a
+ * component only reads one topic or wants stable action callbacks without re-rendering.
+ *
+ * @stability experimental
+ * @category hooks
+ * @since 0.1.0
+ */
+export const useField = <A>(field: FieldApi<A>): UseFieldResult<A> => {
+  const result = useFieldResult(field);
+  const issues = useFieldIssues(field);
+  const status = useFieldStatus(field);
+  const meta = useFieldMeta(field);
+  const actions = useFieldActions(field);
+
+  return useMemo(
+    () => ({
+      value: AsyncResult.value(result),
+      isLoading: AsyncResult.isInitial(result),
+      result,
+      issues,
+      status,
+      meta,
+      actions,
+      isDirty: status.isDirty,
+      isEdited: status.isEdited,
+      isChecking: status.isChecking,
+      isRequired: meta.isRequired,
+      set: actions.set,
+      update: actions.update,
+      blur: actions.blur,
+      reset: actions.reset,
+    }),
+    [result, issues, status, meta, actions]
   );
 };
 
@@ -185,3 +261,301 @@ export const useFormIssues = (form: FormBound): ReadonlyArray<FormIssue> =>
 /** `Live`, or `Failed` with the error of the last source that broke. */
 export const useSourceStatus = (form: FormBound): SourceStatus =>
   useAtomValue(sourceStatusOf(form));
+
+// ---------------------------------------------------------------------------------------------
+// Creating and submitting a form inside React components
+
+const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+type LastSource =
+  | { readonly _tag: 'none' }
+  | { readonly _tag: 'ok'; readonly value: unknown }
+  | { readonly _tag: 'fail'; readonly error: unknown };
+
+const NONE_SOURCE: LastSource = { _tag: 'none' };
+
+const applySource = <I, O>(
+  form: FormApi<I, O>,
+  src: AsyncResult.AsyncResult<O, unknown> | Option.Option<O> | undefined,
+  last: LastSource
+): LastSource => {
+  if (src === undefined) return last;
+  if (AsyncResult.isAsyncResult(src)) {
+    if (AsyncResult.isSuccess(src)) {
+      if (last._tag !== 'ok' || !Equal.equals(last.value, src.value)) {
+        Effect.runSync(form.source(src.value));
+        return { _tag: 'ok', value: src.value };
+      }
+      return last;
+    }
+    if (AsyncResult.isFailure(src)) {
+      const error = Cause.squash(src.cause);
+      if (last._tag !== 'fail' || !Equal.equals(last.error, error)) {
+        Effect.runSync(form.sourceFailed(error));
+        return { _tag: 'fail', error };
+      }
+      return last;
+    }
+    return last;
+  }
+  if (Option.isOption(src)) {
+    if (Option.isSome(src)) {
+      if (last._tag !== 'ok' || !Equal.equals(last.value, src.value)) {
+        Effect.runSync(form.source(src.value));
+        return { _tag: 'ok', value: src.value };
+      }
+    }
+    return last;
+  }
+  return last;
+};
+
+/**
+ * Options passed to `useForm`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.2.0
+ */
+export interface UseFormOptions<I, O> extends FormOptions<I, O> {
+  /** Initial encoded draft to seed immediately, or `'unseeded'` to start in the loading state. */
+  readonly initial?: I | 'unseeded' | undefined;
+  /** Optional server source snapshot synced into `form.source` / `form.sourceFailed`. */
+  readonly source?: AsyncResult.AsyncResult<O, unknown> | Option.Option<O> | undefined;
+}
+
+interface FormEntry<I, O> {
+  readonly schema: Schema.Codec<unknown, unknown>;
+  readonly scope: Scope.Closeable;
+  readonly form: FormApi<I, O>;
+  lastSource: LastSource;
+  mounted: boolean;
+  closed: boolean;
+  closeTimer: ReturnType<typeof setTimeout> | undefined;
+}
+
+const createFormEntry = <S extends Schema.Codec<unknown, unknown>>(
+  schema: S,
+  options: UseFormOptions<S['Encoded'], S['Type']> | undefined,
+  prevDraft?: Option.Option<Draft<S['Encoded']>>
+): FormEntry<S['Encoded'], S['Type']> => {
+  type I = S['Encoded'];
+  type O = S['Type'];
+  const formOptions: FormOptions<I, O> =
+    options === undefined
+      ? {}
+      : {
+          ...(options.merge !== undefined ? { merge: options.merge } : {}),
+          ...(options.revealIssues !== undefined ? { revealIssues: options.revealIssues } : {}),
+          ...(options.checks !== undefined ? { checks: options.checks } : {}),
+          ...(options.rowChecks !== undefined ? { rowChecks: options.rowChecks } : {}),
+          ...(options.plugins !== undefined ? { plugins: options.plugins } : {}),
+        };
+  const scope = Effect.runSync(Scope.make());
+  const form = Effect.runSync(Form.make(schema, formOptions).pipe(Scope.provide(scope)));
+  if (prevDraft !== undefined && Option.isSome(prevDraft)) {
+    Effect.runSync(form.seed(prevDraft.value.tree.value));
+  } else if (options?.initial !== undefined && options.initial !== 'unseeded') {
+    Effect.runSync(form.seed(options.initial));
+  } else if (options?.initial === undefined && !(options !== undefined && 'source' in options)) {
+    Effect.runSync(form.seed(FormSchema.empty(schema)));
+  }
+  const lastSource = applySource(form, options?.source, NONE_SOURCE);
+  return {
+    schema,
+    scope,
+    form,
+    lastSource,
+    mounted: false,
+    closed: false,
+    closeTimer: undefined,
+  };
+};
+
+/**
+ * Creates and manages a scoped `FormApi` directly inside a React component, safe under React 19
+ * `StrictMode` and `<Activity>` hide/reveal cycles.
+ *
+ * When neither `initial` nor `source` is provided, the form seeds itself with
+ * `FormSchema.empty(schema)`. Passing `source` (even `undefined`) leaves the form unseeded until
+ * `source` resolves, or pass `initial` alongside `source` to render immediately.
+ *
+ * @stability experimental
+ * @category hooks
+ * @since 0.2.0
+ */
+export const useForm = <S extends Schema.Codec<unknown, unknown>>(
+  schema: S,
+  options?: UseFormOptions<S['Encoded'], S['Type']>
+): FormApi<S['Encoded'], S['Type']> => {
+  type I = S['Encoded'];
+  type O = S['Type'];
+  const entryRef = useRef<FormEntry<I, O> | undefined>(undefined);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const [, setGen] = useState(0);
+
+  if (entryRef.current === undefined || entryRef.current.schema !== schema) {
+    entryRef.current = createFormEntry(schema, options);
+  }
+  const entry = entryRef.current;
+  const source = options?.source;
+
+  useEffect(() => {
+    if (entry.closeTimer !== undefined) {
+      clearTimeout(entry.closeTimer);
+      entry.closeTimer = undefined;
+    }
+    if (entry.closed) {
+      const rebuilt = createFormEntry(
+        schema,
+        optionsRef.current,
+        entry.form.model.current().draft
+      );
+      entryRef.current = rebuilt;
+      setGen((n) => n + 1);
+      return;
+    }
+    entry.mounted = true;
+    return () => {
+      entry.mounted = false;
+      entry.closeTimer = setTimeout(() => {
+        entry.closeTimer = undefined;
+        if (!entry.mounted && !entry.closed) {
+          entry.closed = true;
+          void Effect.runPromise(Scope.close(entry.scope, Exit.void));
+        }
+      }, 0);
+    };
+  }, [entry, schema]);
+
+  useEffect(() => {
+    if (entry.closed) return;
+    entry.lastSource = applySource(entry.form, source, entry.lastSource);
+  }, [entry, source]);
+
+  return entry.form;
+};
+
+/**
+ * Function executing an Effect from a React event handler and returning its `Exit` without rejecting.
+ *
+ * Compatible with `useEffectRunner()` from `@pantrykit/data/react` and `usePlaceRunner()` from
+ * `@pantrykit/place/react`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.2.0
+ */
+export type FormEffectRunner<R = never, RE = never> = <A, E>(
+  effect: Effect.Effect<A, E, R>
+) => Promise<Exit.Exit<A, E | RE>>;
+
+/**
+ * Options passed to `useSubmit`.
+ *
+ * @stability experimental
+ * @category options
+ * @since 0.2.0
+ */
+export interface UseSubmitOptions<A, E, R = never, RE = never> {
+  /** Optional Effect runner (e.g. `useEffectRunner()`) providing services `R`. */
+  readonly run?: FormEffectRunner<R, RE>;
+  readonly onSuccess?: (value: A) => void;
+  readonly onFailure?: (
+    cause: Cause.Cause<E | RE | FormNotReady | FormInvalid | FormSaving>
+  ) => void;
+}
+
+/**
+ * Return value of `useSubmit`.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.2.0
+ */
+export interface UseSubmitResult<A, E> {
+  readonly state: SubmitState;
+  readonly isSaving: boolean;
+  readonly canSubmit: boolean;
+  readonly submit: () => Promise<Exit.Exit<A, E | FormNotReady | FormInvalid | FormSaving>>;
+  readonly onSubmit: (event: { readonly preventDefault: () => void }) => void;
+}
+
+/**
+ * Binds `form.submit(save)` and `useSubmitState(form)` into a single React hook for `<form onSubmit={...}>`
+ * and button handlers. Always resolves with an `Exit` and never rejects.
+ *
+ * @stability experimental
+ * @category hooks
+ * @since 0.2.0
+ */
+export function useSubmit<O, A, E>(
+  form: FormBound & SubmitApi<O>,
+  save: (value: O) => Effect.Effect<A, E, never>,
+  options?: Omit<UseSubmitOptions<A, E, never, never>, 'run'>
+): UseSubmitResult<A, E>;
+export function useSubmit<O, A, E, R, RE = never>(
+  form: FormBound & SubmitApi<O>,
+  save: (value: O) => Effect.Effect<A, E, R>,
+  options: UseSubmitOptions<A, E, R, RE> & { readonly run: FormEffectRunner<R, RE> }
+): UseSubmitResult<A, E | RE>;
+export function useSubmit<O, A, E, R, RE = never>(
+  form: FormBound & SubmitApi<O>,
+  save: (value: O) => Effect.Effect<A, E, R>,
+  options?: UseSubmitOptions<A, E, R, RE>
+): UseSubmitResult<A, E | RE> {
+  const state = useSubmitState(form);
+  const latest = useRef({
+    save,
+    run: options?.run,
+    onSuccess: options?.onSuccess,
+    onFailure: options?.onFailure,
+  });
+  useIsomorphicLayoutEffect(() => {
+    latest.current = {
+      save,
+      run: options?.run,
+      onSuccess: options?.onSuccess,
+      onFailure: options?.onFailure,
+    };
+  });
+
+  const submit = useCallback((): Promise<
+    Exit.Exit<A, E | RE | FormNotReady | FormInvalid | FormSaving>
+  > => {
+    const eff = form.submit((value) => latest.current.save(value));
+    const runner = latest.current.run;
+    const promise =
+      runner !== undefined
+        ? runner(eff)
+        : Effect.runPromiseExit(eff as Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving>);
+    return promise.then((exit) => {
+      if (Exit.isSuccess(exit)) {
+        latest.current.onSuccess?.(exit.value);
+      } else {
+        latest.current.onFailure?.(exit.cause);
+      }
+      return exit;
+    });
+  }, [form]);
+
+  const onSubmit = useCallback(
+    (event: { readonly preventDefault: () => void }) => {
+      event.preventDefault();
+      void submit();
+    },
+    [submit]
+  );
+
+  return useMemo(
+    () => ({
+      state,
+      isSaving: state._tag === 'Saving',
+      canSubmit: state._tag === 'Ready',
+      submit,
+      onSubmit,
+    }),
+    [state, submit, onSubmit]
+  );
+}

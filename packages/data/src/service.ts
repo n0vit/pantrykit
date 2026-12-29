@@ -191,6 +191,20 @@ export interface Query<S, K, V, E> extends Source<S, K, V, E>, Target<S> {
   readonly where: (accepts: (key: K) => boolean) => Target<S>;
   /** The entry with a value, for `seeds`. */
   readonly entry: (key: K, value: V) => Seed<S>;
+  /**
+   * Patches one loaded entry's confirmed `base` value in place, for `seeds`.
+   * Marks the entry updated without refetching; skipped if the entry has no loaded `base`.
+   *
+   * @since 0.2.0
+   */
+  readonly patch: (key: K, change: (value: V) => V) => Seed<S>;
+  /**
+   * Patches every loaded entry's confirmed `base` value in place, for `seeds`.
+   * Marks updated entries confirmed without refetching.
+   *
+   * @since 0.2.0
+   */
+  readonly patchAll: (change: (value: V) => V) => Seed<S>;
   /** A change of the entry, for `optimistic`. Does nothing while the entry holds no value. */
   readonly edit: (key: K, change: (value: V) => V) => OptimisticEdit<S>;
   /** The same change of every entry that holds a value. */
@@ -264,6 +278,22 @@ export interface Pull<S, K, A, E> extends Source<S, K, PullData<A>, E>, Target<S
   readonly at: (key: K) => Target<S>;
   /** The entries whose key `accepts` takes, as a target. */
   readonly where: (accepts: (key: K) => boolean) => Target<S>;
+  /**
+   * Patches one loaded pull entry's confirmed `base` value in place, for `seeds`.
+   * Keeps the open stream session alive (unless `done` becomes `true`) and avoids re-pulling
+   * loaded chunks.
+   *
+   * @since 0.2.0
+   */
+  readonly patch: (key: K, change: (value: PullData<A>) => PullData<A>) => Seed<S>;
+  /**
+   * Patches every loaded pull entry's confirmed `base` value in place, for `seeds`.
+   * Keeps open stream sessions alive (unless `done` becomes `true`) and avoids re-pulling
+   * loaded chunks.
+   *
+   * @since 0.2.0
+   */
+  readonly patchAll: (change: (value: PullData<A>) => PullData<A>) => Seed<S>;
   /** An optimistic overlay edit on one entry, for `optimistic`. */
   readonly edit: (key: K, change: (value: PullData<A>) => PullData<A>) => OptimisticEdit<S>;
   /** An optimistic overlay edit on every loaded entry, for `optimistic`. */
@@ -730,7 +760,15 @@ export const service =
           useEngine((engine) => engine.update(op, key, f)),
         at: (key: unknown) => address(Option.some(key)),
         where: (accepts: (key: any) => boolean) => address(Option.none(), accepts),
-        entry: (key: unknown, value: unknown) => ({ '~seed': { op, key, value } }),
+        entry: (key: unknown, value: unknown) => ({
+          '~seed': { _tag: 'Value' as const, op, key, value },
+        }),
+        patch: (key: unknown, change: any) => ({
+          '~seed': { _tag: 'Patch' as const, op, key: Option.some(key), change },
+        }),
+        patchAll: (change: any) => ({
+          '~seed': { _tag: 'Patch' as const, op, key: Option.none(), change },
+        }),
         edit: (key: unknown, change: any) => ({ '~edit': { op, key: Option.some(key), change } }),
         editAll: (change: any) => ({ '~edit': { op, key: Option.none(), change } }),
       };

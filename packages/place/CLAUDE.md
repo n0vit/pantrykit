@@ -1,6 +1,6 @@
 # `@pantrykit/place` documentation
 
-> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+> **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
 `@pantrykit/place` manages UI openings (windows, drawers, exclusive router pages), visibility, `beforeClose` guards, scoped views, and `@pantrykit/data` run presence:
 

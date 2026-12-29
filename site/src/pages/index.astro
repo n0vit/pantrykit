@@ -1,158 +1,104 @@
 ---
-import { freshness, tangle, write } from '../components/home/code.ts';
-import { FreshnessScene, TangleScene, WriteScene } from '../components/home/Scenes.tsx';
-import BothSides from '../components/compare/BothSides.astro';
-import MatchWrite from '../components/compare/MatchWrite.astro';
+import { Code } from 'astro:components';
+import HeroFlipCard from '../components/HeroFlipCard.tsx';
 import Install from '../components/Install.astro';
-import Notes from '../components/Notes.astro';
 import Shelf from '../components/Shelf.astro';
-import Snippet from '../components/Snippet.astro';
+import HomeFlowStage from '../components/stage/HomeFlowStage.tsx';
 import Marketing from '../layouts/Marketing.astro';
-import { service } from '../samples/data.ts';
+import { umbrellaHero } from '../samples/home.ts';
+
+const packages = [
+  {
+    name: 'Pantry Data',
+    pkg: '@pantrykit/data',
+    surface: 'sage',
+    mark: '/brand/pantry-data-mark.svg',
+    summary: 'Cached reads and optimistic writes that outlive components.',
+    href: '/data/',
+    cta: 'Explore Data',
+  },
+  {
+    name: 'Pantry Form',
+    pkg: '@pantrykit/form',
+    surface: 'peach',
+    mark: '/brand/pantry-forms-mark.svg',
+    summary: 'Typed forms from your schema that update only changed fields.',
+    href: '/form/',
+    cta: 'Explore Form',
+  },
+  {
+    name: 'Pantry Place',
+    pkg: '@pantrykit/place',
+    surface: 'mist',
+    mark: '/brand/pantry-place-mark.svg',
+    summary: 'Scoped views, safe close guards, and preserved UI state.',
+    href: '/place/',
+    cta: 'Explore Place',
+  },
+] as const;
 ---
 <Marketing
-  title="PantryKit — Effect services for the whole component lifecycle"
-  description="Reads, writes, cache, invalidation, plugins and tests for React apps whose logic lives in Effect services."
+  title="PantryKit — Effect-TS Data Fetching, Forms & UI Lifecycle for React 19"
+  description="Effect-first building blocks for React 19: cached reads and optimistic writes (@pantrykit/data), Effect Schema forms (@pantrykit/form), and Activity-backed UI lifecycles (@pantrykit/place)."
 >
   <section class="hero">
     <div class="wrap hero-grid">
       <div>
-        <span class="eyebrow">Effect · React · Schema</span>
-        <h1>Keep the model in <em>Effect services</em>. Let React render it.</h1>
+        <span class="eyebrow">Effect · Schema · React 19</span>
+        <h1>Effect-first building blocks for <em>React apps</em>.</h1>
         <p class="lede">
-          PantryKit is for apps with real business logic. Reads, writes, cache, invalidation,
-          plugins and tests sit in typed services, so a component only shows what its model says.
+          Three focused modules — Data, Form, and Place — on one synchronous core. Install{' '}
+          <code>pantrykit</code> or pick only the packages you need.
         </p>
         <div class="actions">
-          <a class="button" href="/data/">Explore Pantry Data</a>
-          <Install />
+          <a class="button" href="/docs/">Read the docs</a>
+          <a class="button ghost" href="#packages">Explore packages</a>
+          <Install pkg="pantrykit effect" />
         </div>
       </div>
-      <Snippet code={service} label="notes.ts — one service owns the reads and writes" />
+      <HeroFlipCard client:load codeLabel="edit-todo.ts">
+        <Code code={umbrellaHero.trim()} lang="ts" theme="github-dark-dimmed" />
+      </HeroFlipCard>
     </div>
   </section>
 
   <div class="wrap"><Shelf /></div>
 
-  <section class="section" id="why">
-    <div class="wrap wide">
+  <section class="section" id="packages">
+    <div class="wrap">
       <div class="section-head">
-        <span class="eyebrow">Built on Effect Atom</span>
-        <h2>Atoms for the screen. Services for the logic.</h2>
-        <p>
-          PantryKit does not replace Effect Atom. It renders through atoms and keeps them for what
-          they do best: fine-grained state that a component reads and writes. What atoms were not
-          built to own moves into an Effect service: freshness across screens, typed tags across
-          queries, writes that outlive their component, and data that Effect code needs too. Four
-          moments show where the seam is.
-        </p>
+        <span class="eyebrow">The kit</span>
+        <h2>Three focused packages. One foundation.</h2>
       </div>
-
-      <article class="story">
-        <header class="story-head">
-          <span class="story-num">01</span>
-          <div>
-            <h3>A screen closes, the data changes, the screen opens again.</h3>
-            <p>Atoms handle the screen that is open: <code>setIdleTTL</code> keeps the value and <code>Atom.swr</code> refreshes it. The gap is an invalidation while nobody watches: depending on where <code>withReactivity</code> sits, the atom asks again for nobody, or misses it and shows old data on return. PantryKit closes it: the entry behind the atom is marked stale and asks on the next read.</p>
-          </div>
-        </header>
-        <FreshnessScene client:visible />
-        <div class="grid two story-code">
-          <div class="story-col">
-            <Snippet code={freshness.atom} label="Atoms alone" />
-            <Notes items={freshness.atomNotes} />
-          </div>
-          <div class="story-col">
-            <Snippet code={freshness.pk} label="Atoms + PantryKit" />
-            <Notes items={freshness.pkNotes} tone="ok" />
-          </div>
-        </div>
-      </article>
-
-      <article class="story">
-        <header class="story-head">
-          <span class="story-num">02</span>
-          <div>
-            <h3>One write, four readers.</h3>
-            <p>Atoms hear invalidations by string keys, and each write repeats them, in other files. It works while the strings match. PantryKit keeps the atoms and moves targets into the service: tags and queries are typed values declared once, <code>invalidates</code> is required on every mutation, and derived queries follow sources automatically.</p>
-          </div>
-        </header>
-        <TangleScene client:visible />
-        <div class="grid two story-code">
-          <Snippet code={tangle.atom} label="Atoms alone" />
-          <Snippet code={tangle.pk} label="Atoms + PantryKit" />
-        </div>
-      </article>
-
-      <article class="story">
-        <header class="story-head">
-          <span class="story-num">03</span>
-          <div>
-            <h3>A save that outlives its component.</h3>
-            <p>A <code>runtime.fn</code> atom is the right home for a quick action while its component is mounted. A write that must finish is another matter. It lives as long as the atom: a second call interrupts the first, and once nothing reads it the registry sweeps it. So teams keep a runner per key with a grace TTL, and the answer still reaches no one once the component unmounts. PantryKit tracks runs in <code>Data.runs</code>, and <code>Plugins.notices</code> turns an unmounted save into a toast.</p>
-          </div>
-        </header>
-        <WriteScene client:visible />
-        <div class="grid two story-code">
-          <Snippet code={write.atom} lang="tsx" label="Atoms alone" />
-          <Snippet code={write.pk} lang="tsx" label="Atoms + PantryKit" />
-        </div>
-        <MatchWrite />
-      </article>
-
-      <article class="story">
-        <header class="story-head">
-          <span class="story-num">04</span>
-          <div>
-            <h3>Same data, from Effect and from React.</h3>
-            <p>Business logic rarely lives only in components: a job, a workflow or a web component needs the same todo the screen shows. Atoms keep serving React through <code>bind</code>. Effect code gets the same data directly from the exported operations, not through the registry.</p>
-          </div>
-        </header>
-        <BothSides />
-      </article>
-
-      <div class="grid two lives">
-        <article class="card">
-          <h3>What atoms keep</h3>
-          <p>State that belongs to the screen: a toggle, a draft, a selection, and the rendering of everything else. Fine-grained, fast, and close to the component.</p>
-        </article>
-        <article class="card sage">
-          <h3>What PantryKit adds</h3>
-          <p>One Effect service per domain behind those atoms: its queries, mutations, tags, runs and plugins together, provided as a layer and swapped for <code>layerTest</code> in tests.</p>
-        </article>
+      <div class="pkg-grid">
+        {packages.map((p) => (
+          <a class:list={['card', 'pkg-card', p.surface]} href={p.href}>
+            <img class="mark" src={p.mark} alt="" width="48" height="48" />
+            <span class="pkg-kicker">{p.pkg}</span>
+            <h3>{p.name}</h3>
+            <p>{p.summary}</p>
+            <span class="pkg-cta">{p.cta}</span>
+          </a>
+        ))}
+      </div>
+      <div class="core-strip">
+        <p>
+          Powered by <strong>@pantrykit/core</strong> (<code>Observable</code>, <code>Batcher</code>, <code>KeyMap</code>)
+          and re-exported via tree-shakeable subpaths in <strong>pantrykit</strong>.
+        </p>
+        <a href="/docs/core/">Core primitives</a>
       </div>
     </div>
   </section>
 
-  <section class="section" style="padding-top:0" id="kit">
+  <section class="section" style="padding-top:0">
     <div class="wrap">
       <div class="section-head">
-        <span class="eyebrow">The kit</span>
-        <h2>One pantry, separate shelves.</h2>
-        <p>Each part solves one job and works alone. They share Effect Schema, the same services and the same test kit.</p>
+        <span class="eyebrow">In motion</span>
+        <h2>How the pieces work together.</h2>
+        <p>Instant cache updates, isolated field validation, and editors that keep working in the background.</p>
       </div>
-      <div class="grid three">
-        <article class="card sage">
-          <img class="mark" src="/brand/pantry-data-mark.svg" alt="" />
-          <h3>Pantry Data</h3>
-          <p>Cached reads, stacked optimistic writes, tracked runs and composable plugins.</p>
-          <a class="more" href="/data/">Read about Data →</a>
-        </article>
-        <article class="card peach" id="forms">
-          <img class="mark" src="/brand/pantry-forms-mark.svg" alt="" />
-          <h3>Pantry Forms <span class="tag">soon</span></h3>
-          <p>Forms on Effect Schema, with validation and submit runs that use the same services as Data.</p>
-        </article>
-        <article class="card">
-          <img class="mark" src="/brand/pantrykit-mark.svg" alt="" />
-          <h3>Test kit</h3>
-          <p><code>Data.layerTest</code> with typed <code>Api.fake</code> replacements, <code>TestClock</code> support and <code>Api.drift</code> declaration checks.</p>
-        </article>
-      </div>
-      <a class="compare-pointer" href="/data/#compare">
-        <span>Weighing it against TanStack Query or Effect Atom?</span>
-        <b>See the comparison →</b>
-      </a>
+      <HomeFlowStage client:visible />
     </div>
   </section>
 </Marketing>

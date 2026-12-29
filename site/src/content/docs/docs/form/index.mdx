@@ -1,0 +1,58 @@
+---
+title: Pantry Form
+description: Schema-driven form engine with memoized validation, keyed row trees, fine-grained atoms, React hooks, and incremental persistence.
+---
+
+`@pantrykit/form` turns your domain `Schema.Struct` into an editable, `Option`-wrapped form codec with memoized node validation, keyed row trees, fine-grained path subscriptions, incremental persistence, and deterministic fact replay.
+
+## Install
+
+```bash
+npm i @pantrykit/form effect
+```
+
+Add `react` and `@effect/atom-react` when using `@pantrykit/form/react`. (Or import from `pantrykit/form*` when using the umbrella package.)
+
+## Entry points
+
+| Import | Exports | Peers |
+| --- | --- | --- |
+| `@pantrykit/form` | `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Segment`, `Field`, `FormPlugin`, `PickOrNew`, path-indexed atoms, error classes | `effect` |
+| `@pantrykit/form/persist` | `Persist` (`diff`, `list`, `field`), `Runner`, `makeRunner` | `effect` |
+| `@pantrykit/form/react` | `useField`, fine-grained slice hooks, row/variant hooks, and text codecs (`NumberText`, `IntegerText`, `BigDecimalText`, `stringText`) | `react`, `@effect/atom-react` |
+| `@pantrykit/form/testing` | `FormTest` (`make`, `gateCheck`, `gateRowCheck`, `replay`), `NotificationTracker` | `effect` |
+
+## Quick start
+
+{/* sync:start packages/form/ai-docs/src/01_basics/01_schema-and-form.ts */}
+```ts title="01_schema-and-form.ts"
+import { Effect, Option } from 'effect';
+import { Form, FormSchema } from '@pantrykit/form';
+import { RecipeForm, RecipeTitle } from '../fixtures/recipes.ts';
+
+export const createRecipeProgram = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(RecipeForm);
+    yield* form.seed(FormSchema.empty(RecipeForm));
+
+    yield* form.edit(form.field('title'), Option.some(RecipeTitle.make('Sourdough')));
+    yield* form.edit(form.field('servings'), Option.some(4));
+    yield* form.edit(form.field('tags'), ['bread', 'weekend']);
+
+    // `submit` waits for running checks, decodes against the domain schema, and marks the form Saving.
+    return yield* form.submit((recipe) =>
+      Effect.succeed({ savedTitle: recipe.title, servings: recipe.servings })
+    );
+  })
+);
+```
+{/* sync:end */}
+
+## Guide sections
+
+- [FormSchema DSL](/docs/form/schema/) — `FormSchema.fromStruct`, all node combinators, explicit decision rules, and `FormSchema.empty`.
+- [Fields, Sync & Checks](/docs/form/fields-and-lifecycle/) — `Form.make`, `seed`, `source`, `edit`, `submit`, `commit`, `commitAt`, `Field` navigation, async checks, plugins, and errors.
+- [React Hooks & Codecs](/docs/form/react/) — slice hooks, row actions, variants, `useTextField`, numeric codecs, and atom builders.
+- [Incremental Persistence](/docs/form/persist/) — `Persist.diff`, `Persist.list`, `Persist.field`, policies, and custom runners.
+- [Testing & Fact Replay](/docs/form/testing/) — pure `FormModel` tests, `FormTest` harness, gated checks, and `FormFact` replay.
+- [Compiled Examples](/docs/form/examples/) — full type-checked examples synced from `packages/form/ai-docs/src/`.

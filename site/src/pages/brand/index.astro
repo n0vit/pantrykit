@@ -2,45 +2,47 @@
 import Marketing from '../../layouts/Marketing.astro';
 
 const colors = [
-  ['Forest', '--pk-forest', '#245B4A', 'Primary. The mark, links, buttons.'],
+  ['Forest', '--pk-forest', '#245B4A', 'Primary. Marks, links, active controls.'],
   ['Forest deep', '--pk-forest-deep', '#173F34', 'Shelf edges, shadows, text on apricot.'],
-  ['Apricot', '--pk-apricot', '#F0B477', 'The one accent: the moving shelf, focus rings, bullets.'],
+  ['Apricot', '--pk-apricot', '#F0B477', 'The moving accent: active state, focus rings, highlights.'],
   ['Apricot deep', '--pk-apricot-deep', '#B7773D', 'Apricot edges and small labels. Not for body text.'],
   ['Cream', '--pk-cream', '#F9F3E8', 'Page background in light mode.'],
   ['Sage', '--pk-sage', '#E9F1E9', 'Supporting surface: Data sections.'],
-  ['Peach', '--pk-peach', '#FAEADB', 'Supporting surface: Forms sections.'],
+  ['Peach', '--pk-peach', '#FAEADB', 'Supporting surface: Form sections.'],
+  ['Mist', '--pk-mist', '#E7EFEF', 'Supporting surface: Place sections.'],
 ];
 const marks = [
-  ['PantryKit', 'pantrykit', 'The kit and the site. Favicon of every page.'],
-  ['Pantry Data', 'pantry-data', 'The apricot shelf slides out: data moving in and out.'],
-  ['Pantry Forms', 'pantry-forms', 'A card with two fields and a line; the apricot field is the one being filled.'],
+  ['PantryKit', '/brand/pantrykit-mark.svg', 'The kit and the site. Favicon of every page.', 'https://github.com/n0vit/pantrykit/tree/main/assets/brand/pantrykit'],
+  ['Pantry Data', '/brand/pantry-data-mark.svg', 'The apricot shelf slides out: data moving in and out.', 'https://github.com/n0vit/pantrykit/tree/main/assets/brand/pantry-data'],
+  ['Pantry Form', '/brand/pantry-forms-mark.svg', 'A card with two fields and a line; the apricot field is the active one.', 'https://github.com/n0vit/pantrykit/tree/main/assets/brand/pantry-forms'],
+  ['Pantry Place', '/brand/pantry-place-mark.svg', 'Two stacked frames with the apricot panel stepping forward.', 'https://github.com/n0vit/pantrykit/tree/main/assets/brand/pantry-place'],
 ];
 ---
-<Marketing section="brand" title="PantryKit brand" description="Colors, type, marks and rules for PantryKit and its parts.">
+<Marketing section="brand" title="PantryKit brand" description="Colors, type, marks and rules for PantryKit and its packages.">
   <section class="hero" style="padding-bottom:24px">
     <div class="wrap">
       <span class="eyebrow">Brand guidelines</span>
       <h1>Warm, plain, well stocked.</h1>
-      <p class="lede">PantryKit should feel like a tidy pantry: everything has a shelf, labels are short, nothing shouts. Forest carries the brand; apricot marks the one thing that moves.</p>
+      <p class="lede">PantryKit feels like a tidy pantry: everything has a shelf, labels are short, nothing shouts. Forest carries the brand; apricot marks the one thing that moves.</p>
     </div>
   </section>
 
   <section class="section" style="padding-top:24px">
     <div class="wrap">
-      <div class="section-head"><span class="eyebrow">Marks</span><h2>One family of shelves.</h2></div>
-      <div class="grid three">
-        {marks.map(([name, slug, text]) => (
+      <div class="section-head"><span class="eyebrow">Marks</span><h2>One family of shelves and frames.</h2></div>
+      <div class="grid two">
+        {marks.map(([name, src, text, repoUrl]) => (
           <article class="card">
-            <img class="mark" src={`/brand/${slug}-mark.svg`} alt="" style="width:96px;height:96px" />
+            <img class="mark" src={src} alt="" style="width:84px;height:84px" />
             <h3>{name}</h3>
             <p>{text}</p>
-            <a class="more" href={`https://github.com/n0vit/pantrykit/tree/main/assets/brand/${slug}`}>SVG, PNG, ICO →</a>
+            <a class="more" href={repoUrl}>Assets →</a>
           </article>
         ))}
       </div>
       <ul class="points" style="margin-top:24px">
         <li><strong>Clear space</strong> around a mark equals a quarter of its height.</li>
-        <li><strong>Minimum size</strong> 24&nbsp;px for a mark; below that use the favicon, which has thicker posts.</li>
+        <li><strong>Minimum size</strong> 24&nbsp;px for a mark; below that use the favicon.</li>
         <li><strong>Don't</strong> recolor the shelves, add gradients or shadows, or set the mark on apricot.</li>
         <li>On dark backgrounds, place the mark on its <strong>cream tile</strong>.</li>
       </ul>
@@ -49,11 +51,11 @@ const marks = [
 
   <section class="section" style="padding-top:0">
     <div class="wrap">
-      <div class="section-head"><span class="eyebrow">Color</span><h2>Forest carries, apricot moves.</h2><p>One apricot element per view. Sage and peach tell the parts apart without new hues.</p></div>
-      <div class="grid three">
+      <div class="section-head"><span class="eyebrow">Color</span><h2>Forest carries, apricot moves.</h2><p>Sage, peach, and mist distinguish Data, Form, and Place without introducing loud hues.</p></div>
+      <div class="grid two">
         {colors.map(([name, token, hex, use]) => (
           <article class="card" style="padding:0;overflow:hidden">
-            <div style={`height:88px;background:var(${token})`}></div>
+            <div style={`height:72px;background:var(${token})`}></div>
             <div style="padding:16px 20px 20px">
               <h3 style="font-size:1.1rem">{name}</h3>
               <p style="margin-top:4px"><code>{hex}</code> · <code>{token}</code></p>
@@ -69,22 +71,10 @@ const marks = [
     <div class="wrap">
       <div class="section-head"><span class="eyebrow">Type</span><h2>Three faces, each with one job.</h2></div>
       <div class="grid three">
-        <article class="card"><p style="margin:0;font:700 2.4rem/1 var(--pk-font-display);letter-spacing:-0.03em;color:var(--pk-text)">Aa Shelf</p><h3 style="margin-top:16px;font-size:1.1rem">Bricolage Grotesque</h3><p>Headings and the wordmark. Bold, tight tracking (−3%).</p></article>
-        <article class="card"><p style="margin:0;font:400 1.6rem/1.2 var(--pk-font-body);color:var(--pk-text)">Cached reads, tracked writes.</p><h3 style="margin-top:16px;font-size:1.1rem">Inter</h3><p>Body text and UI. 16&nbsp;px base, 1.6 line height.</p></article>
-        <article class="card"><p style="margin:0;font:500 1.3rem/1.3 var(--pk-font-mono);color:var(--pk-text)">read(id)</p><h3 style="margin-top:16px;font-size:1.1rem">JetBrains Mono</h3><p>Code, API names and eyebrow labels.</p></article>
+        <article class="card"><p style="margin:0;font:700 2.2rem/1 var(--pk-font-display);letter-spacing:-0.03em;color:var(--pk-text)">Aa Shelf</p><h3 style="margin-top:16px;font-size:1.1rem">Bricolage Grotesque</h3><p>Headings and the wordmark. Bold, tight tracking (−3%).</p></article>
+        <article class="card"><p style="margin:0;font:400 1.45rem/1.2 var(--pk-font-body);color:var(--pk-text)">Cached reads, tracked writes.</p><h3 style="margin-top:16px;font-size:1.1rem">Inter</h3><p>Body text and UI. 16&nbsp;px base, 1.6 line height.</p></article>
+        <article class="card"><p style="margin:0;font:500 1.25rem/1.3 var(--pk-font-mono);color:var(--pk-text)">read(id)</p><h3 style="margin-top:16px;font-size:1.1rem">JetBrains Mono</h3><p>Code, API names and eyebrow labels.</p></article>
       </div>
-    </div>
-  </section>
-
-  <section class="section" style="padding-top:0">
-    <div class="wrap grid two">
-      <div class="section-head" style="margin:0"><span class="eyebrow">Voice</span><h2>Say what it does.</h2></div>
-      <ul class="points">
-        <li><strong>Lead with the job</strong>, not the technology: “Cached reads and tracked writes”, not “A revolutionary Effect-powered data layer”.</li>
-        <li><strong>Be honest about fit.</strong> Say when another tool is the better choice.</li>
-        <li><strong>Name things as the code does</strong>: query, seeded, live, mutation, run, plugin.</li>
-        <li><strong>Pantry wording stays light.</strong> One shelf joke per page, at most.</li>
-      </ul>
     </div>
   </section>
 </Marketing>

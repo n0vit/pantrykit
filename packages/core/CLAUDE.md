@@ -1,6 +1,6 @@
 # `@pantrykit/core` documentation
 
-> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+> **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
 `@pantrykit/core` provides the shared synchronous primitives used across PantryKit packages (`effect` only):
 

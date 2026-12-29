@@ -632,9 +632,8 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       link(entry, outcome.kind === 'more' ? mergeReads(entry.reads, flight.reads) : flight.reads);
       for (const source of flight.reads.keys()) if (source.freshUntil < entry.freshUntil) entry.freshUntil = source.freshUntil;
       capReaders(entry);
-      for (const { op, key, value } of seeds) {
-        const target = entryAt(op, key);
-        if (!target.writing && flight.asked > target.asOf) fill(target, value, flight.asked);
+      for (const seed of seeds) {
+        applyQuerySeed(seed, flight.asked);
       }
       const nextExit = Exit.succeed(nextData);
       arrived(flights, flight);
@@ -697,9 +696,8 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         link(entry, flight.reads);
         for (const source of flight.reads.keys()) if (source.freshUntil < entry.freshUntil) entry.freshUntil = source.freshUntil;
         capReaders(entry);
-        for (const { op, key, value } of seeds) {
-          const target = entryAt(op, key);
-          if (!target.writing && flight.asked > target.asOf) fill(target, value, flight.asked);
+        for (const seed of seeds) {
+          applyQuerySeed(seed, flight.asked);
         }
       } else {
         for (const source of flight.reads.keys()) unlink(source, entry);
@@ -719,6 +717,36 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       write(entry, value, asOf);
       link(entry, EMPTY_MAP);
       emit({ _tag: 'Written', entry });
+    };
+    const patchEntry = (entry: Entry, change: (value: any) => unknown, asOf: number): boolean => {
+      if (Option.isNone(entry.base)) return false;
+      let next: unknown;
+      try {
+        next = change(entry.base.value);
+      } catch (error) {
+        onEditError(error, entry);
+        return false;
+      }
+      const beforeFresh = entry.freshUntil;
+      if (entry.flight !== undefined && entry.flight.asked < asOf) supersede(entry);
+      if (entry.op.kind === 'pull' && (next as PullDataValue).done) closePull(entry);
+      write(entry, next, asOf);
+      if (beforeFresh < entry.freshUntil) entry.freshUntil = beforeFresh;
+      emit({ _tag: 'Written', entry });
+      sweeper.track(entry);
+      return true;
+    };
+    const applyQuerySeed = (seed: SeedWrite, asked: number) => {
+      if (seed._tag === 'Value') {
+        const target = entryAt(seed.op, seed.key);
+        if (!target.writing && asked > target.asOf) fill(target, seed.value, asked);
+        return;
+      }
+      index.forEachReached({ id: seed.op.id, label: seed.op.label, key: seed.key }, (target) => {
+        if (Option.isSome(target.base) && !target.writing && asked > target.asOf) {
+          patchEntry(target, seed.change, asked);
+        }
+      });
     };
     const abandon = (entry: Entry) => {
       const flight = entry.flight;
@@ -1040,16 +1068,39 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
             let filled: Set<Entry> | undefined;
             if (landed && seeds.length > 0) {
               for (const seed of seeds) {
-                const entry = entryAt(seed.op, seed.key);
-                const overlapped =
-                  entry.learned > (write_.sent ?? 0) ||
-                  entry.edits.some(({ write }) => write !== write_ && write.sent !== undefined);
-                if (entry.op.kind === 'seeded' && entry.expired > (write_.sent ?? 0)) continue;
-                if (overlapped && entry.op.kind !== 'seeded') expire(entry);
-                else if (!overlapped || write_.entries === undefined || !write_.entries.has(entry)) {
-                  fill(entry, seed.value, at);
-                  if (entry.op.kind === 'seeded') (filled ??= new Set()).add(entry);
+                if (seed._tag === 'Value') {
+                  const entry = entryAt(seed.op, seed.key);
+                  const overlapped =
+                    entry.learned > (write_.sent ?? 0) ||
+                    entry.edits.some(({ write }) => write !== write_ && write.sent !== undefined);
+                  if (entry.op.kind === 'seeded' && entry.expired > (write_.sent ?? 0)) continue;
+                  if (overlapped && entry.op.kind !== 'seeded') expire(entry);
+                  else if (!overlapped || write_.entries === undefined || !write_.entries.has(entry)) {
+                    fill(entry, seed.value, at);
+                    if (entry.op.kind === 'seeded') (filled ??= new Set()).add(entry);
+                  }
+                  continue;
                 }
+                index.forEachReached(
+                  { id: seed.op.id, label: seed.op.label, key: seed.key },
+                  (entry) => {
+                    if (Option.isNone(entry.base)) return;
+                    const overlapped =
+                      entry.learned > (write_.sent ?? 0) ||
+                      entry.edits.some(({ write }) => write !== write_ && write.sent !== undefined);
+                    if (entry.op.kind === 'seeded' && entry.expired > (write_.sent ?? 0)) return;
+                    if (overlapped && entry.op.kind !== 'seeded') expire(entry);
+                    else if (
+                      !overlapped ||
+                      write_.entries === undefined ||
+                      !write_.entries.has(entry)
+                    ) {
+                      const ok = patchEntry(entry, seed.change, at);
+                      if (!ok && entry.op.kind !== 'seeded') expire(entry);
+                      else if (ok && entry.op.kind === 'seeded') (filled ??= new Set()).add(entry);
+                    }
+                  }
+                );
               }
             }
             if (write_.entries !== undefined) {

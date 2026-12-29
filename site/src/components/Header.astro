@@ -1,25 +1,66 @@
 ---
-interface Props { section: 'kit' | 'data' | 'brand' }
+interface Props {
+  section: 'kit' | 'data' | 'form' | 'place' | 'brand';
+}
 const { section } = Astro.props;
 const links = [
   { href: '/data/', label: 'Data', current: section === 'data' },
-  { href: '/#forms', label: 'Forms', soon: true },
-  { href: '/data/docs/', label: 'Docs' },
+  { href: '/form/', label: 'Form', current: section === 'form' },
+  { href: '/place/', label: 'Place', current: section === 'place' },
+  { href: '/docs/', label: 'Docs', current: false },
 ];
 ---
 <header class="site-header">
   <div class="wrap bar">
-    <a class="brand" href="/">
-      <img src="/brand/pantrykit-mark.svg" alt="" width="30" height="30" />
+    <a class="brand" href="/" aria-label="PantryKit home">
+      <img src="/brand/pantrykit-mark.svg" alt="" width="28" height="28" />
       <span>pantry<b>kit</b></span>
     </a>
     <nav aria-label="Main">
       {links.map((l) => (
         <a href={l.href} aria-current={l.current ? 'page' : undefined}>
-          {l.label}{l.soon && <small>soon</small>}
+          {l.label}
         </a>
       ))}
-      <a class="gh" href="https://github.com/n0vit/pantrykit">GitHub</a>
+      <button
+        type="button"
+        class="theme-toggle"
+        data-theme-toggle
+        aria-label="Toggle color theme"
+        title="Toggle light/dark theme"
+      >
+        <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+        </svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+        </svg>
+      </button>
+      <a class="gh" href="https://github.com/n0vit/pantrykit" aria-label="GitHub repository">GitHub</a>
     </nav>
   </div>
 </header>
+
+<script>
+  const btn = document.querySelector<HTMLButtonElement>('[data-theme-toggle]');
+  const currentTheme = (): 'light' | 'dark' => {
+    const attr = document.documentElement.dataset.theme;
+    if (attr === 'light' || attr === 'dark') return attr;
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  };
+  const syncLabel = () => {
+    if (!btn) return;
+    const next = currentTheme() === 'dark' ? 'light' : 'dark';
+    btn.setAttribute('aria-label', `Switch to ${next} theme`);
+  };
+  syncLabel();
+  btn?.addEventListener('click', () => {
+    const next = currentTheme() === 'dark' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try {
+      localStorage.setItem('starlight-theme', next);
+    } catch {}
+    syncLabel();
+  });
+</script>

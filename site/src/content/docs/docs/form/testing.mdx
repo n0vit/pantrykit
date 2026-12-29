@@ -1,0 +1,74 @@
+---
+title: Testing & Fact Replay
+description: Test pure FormModel transitions, gate async checks deterministically with TestClock, track path notifications, and replay FormFact logs.
+---
+
+`@pantrykit/form/testing` provides `FormTest` for deterministic tests using `TestClock`, `Deferred`-gated async checks, path notification counters, and full `FormFact` replay.
+
+## Canonical example
+
+{/* sync:start packages/form/ai-docs/src/05_testing/10_testing-forms.ts */}
+```ts title="10_testing-forms.ts"
+import { Effect, Option } from 'effect';
+import { TestClock } from 'effect/testing';
+import { FormModel, FormPath, FormSpec, Segment } from '@pantrykit/form';
+import { FormTest } from '@pantrykit/form/testing';
+import { RecipeForm, RecipeTitle, sampleRecipe } from '../fixtures/recipes.ts';
+
+export const pureTransitionCheck = () => {
+  const spec = FormSpec.make(RecipeForm);
+  const seeded = FormModel.adoptSource(spec, sampleRecipe)(FormModel.unseeded());
+  const edited = FormModel.edit(
+    spec,
+    FormPath.of(Segment.Key({ key: 'title' })),
+    Option.some(RecipeTitle.make('Updated')),
+    { touch: true }
+  )(seeded);
+  return {
+    revision: FormModel.revision(edited),
+    isDirty: FormModel.isDirty(spec, edited),
+    state: FormModel.submitState(spec, edited)._tag,
+  };
+};
+
+export const harnessAndReplayCheck = Effect.scoped(
+  Effect.gen(function* () {
+    const titleGate = yield* FormTest.gateCheck<
+      typeof RecipeForm.Encoded,
+      Option.Option<typeof RecipeTitle.Type>
+    >({
+      id: 'title-unique',
+      path: FormPath.of(Segment.Key({ key: 'title' })),
+      select: (input) => input.title,
+    });
+    const t = yield* FormTest.make(RecipeForm, { checks: [titleGate.check] });
+    const title = t.field('title');
+    const tracker = t.track(title, 'value');
+
+    yield* t.seed();
+    yield* t.type(title, Option.some(RecipeTitle.make('Soup')));
+    yield* t.advance('300 millis');
+    const call = yield* titleGate.nextCall;
+    yield* call.pass;
+    yield* t.settle;
+
+    const replayed = FormTest.replay(RecipeForm, t.facts());
+    return {
+      notified: tracker.count(),
+      revision: t.revision(),
+      replayedRevision: FormModel.revision(replayed),
+    };
+  })
+).pipe(Effect.provide(TestClock.layer()));
+```
+{/* sync:end */}
+
+## `FormTest` helpers
+
+| Helper | Purpose |
+| --- | --- |
+| `FormTest.make(schema, options?)` | Scoped `FormHarness` with `form`, `spec`, `registry`, `seed`, `source`, `set`, `type`, `edit`, `blur`, `addRow`, `removeRow`, `moveRow`, `submit`, `advance`, `settle`, `facts`, and `track`. |
+| `FormTest.gateCheck(config)` | Returns a `Deferred`-gated `AsyncCheck` whose invocations pause at `nextCall` with `pass`, `reject`, `fail`, and `isInterrupted`. |
+| `FormTest.gateRowCheck(config)` | Same deterministic gate controller for concurrent per-row checks. |
+| `harness.track(field, topic?)` | Counts `PathNotifier` emissions for `'value'`, `'initial'`, `'rejected'`, `'rowKeys'`, `'status'`, `'issues'`, or `'all'`. |
+| `FormTest.replay(specOrSchema, facts, ...)` | Replays recorded `FormFact` logs into a `FormModel` to verify identical revision and state. |

@@ -799,4 +799,163 @@ describe('Data.pull', () => {
     }
     expect(bad).toEqual([]);
   }, 60000);
+
+  it.effect('commits optimistic pull edits in place via seeds patchAll without closing stream or re-pulling', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const write = gates<{ readonly id: string; readonly title: string }, string>();
+    let opens = 0;
+    let closes = 0;
+    const feed = D.pull('feed', {
+      open: (_key: string) =>
+        Stream.unwrap(
+          Effect.acquireRelease(
+            Effect.sync(() => ++opens),
+            () => Effect.sync(() => void closes++)
+          ).pipe(
+            Effect.as(
+              Stream.paginate(0, (page) =>
+                Effect.succeed(
+                  page === 0
+                    ? [[{ id: '1', title: 'First' }], Option.some(1)]
+                    : [[{ id: '2', title: 'Second' }], Option.none()]
+                )
+              )
+            )
+          )
+        ),
+    });
+    const add = D.mutation('add', {
+      run: (_input: { readonly tempId: string; readonly title: string }) => write.ask,
+      serial: () => 'add-lane',
+      optimistic: (input) => [
+        feed.editAll((d) => ({
+          ...d,
+          items: [{ id: input.tempId, title: input.title }, ...d.items],
+        })),
+      ],
+      seeds: (saved) => [
+        feed.patchAll((d) => ({
+          ...d,
+          items: [saved, ...d.items],
+        })),
+      ],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const view = yield* screen(feed.watch('all'));
+      expect(valueOf(view.last())).toEqual({
+        items: [{ id: '1', title: 'First' }],
+        done: false,
+      });
+      expect([opens, closes]).toEqual([1, 0]);
+
+      // Two serial optimistic mutations both commit via patchAll with zero stream close / re-pull.
+      const r1 = yield* add.start({ tempId: 'tmp-1', title: 'Alpha' });
+      const r2 = yield* add.start({ tempId: 'tmp-2', title: 'Beta' });
+      yield* ticks;
+      expect(valueOf(view.last())?.items.map((x) => x.id)).toEqual(['tmp-2', 'tmp-1', '1']);
+
+      yield* write.answer(0, { id: 'srv-1', title: 'Alpha' });
+      yield* r1.join;
+      yield* ticks;
+      expect([opens, closes]).toEqual([1, 0]);
+      expect(valueOf(view.last())?.items.map((x) => x.id)).toEqual(['tmp-2', 'srv-1', '1']);
+
+      yield* write.answer(1, { id: 'srv-2', title: 'Beta' });
+      yield* r2.join;
+      yield* ticks;
+      expect([opens, closes]).toEqual([1, 0]);
+      expect(valueOf(view.last())?.items.map((x) => x.id)).toEqual(['srv-2', 'srv-1', '1']);
+
+      // Subsequent pull continues on the same open stream session.
+      const nextPage = yield* feed.pull('all');
+      expect([opens, closes]).toEqual([1, 0]);
+      expect(nextPage.items.map((x) => x.id)).toEqual(['srv-2', 'srv-1', '1', '2']);
+      yield* view.leave;
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('rolls back failed patchAll mutation, expires on overlap, closes on done true, and expires on throwing patch', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const write = gates<string, string>();
+    let opens = 0;
+    let closes = 0;
+    const feed = D.pull('feed', {
+      open: (_key: string) =>
+        Stream.unwrap(
+          Effect.acquireRelease(
+            Effect.sync(() => ++opens),
+            () => Effect.sync(() => void closes++)
+          ).pipe(
+            Effect.as(
+              Stream.paginate(0, (page) =>
+                Effect.succeed(page === 0 ? [['a'], Option.some(1)] : [['b'], Option.none()])
+              )
+            )
+          )
+        ),
+    });
+    const concurrent = D.mutation('concurrent', {
+      run: (_tag: string) => write.ask,
+      optimistic: (tag: string) => [
+        feed.editAll((d) => ({ ...d, items: [tag, ...d.items] })),
+      ],
+      seeds: (saved) => [feed.patchAll((d) => ({ ...d, items: [saved, ...d.items] }))],
+      invalidates: () => [],
+    });
+    const markDone = D.mutation('markDone', {
+      run: () => Effect.succeed('end'),
+      seeds: (item) => [feed.patch('k', (d) => ({ items: [...d.items, item], done: true }))],
+      invalidates: () => [],
+    });
+    const brokenPatch = D.mutation('brokenPatch', {
+      run: () => Effect.succeed('ok'),
+      optimistic: () => [feed.edit('k', (d) => ({ ...d, items: ['tmp', ...d.items] }))],
+      seeds: () => [
+        feed.patch('k', () => {
+          throw new Error('bad patch');
+        }),
+      ],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const view = yield* screen(feed.watch('k'));
+      expect(valueOf(view.last())).toEqual({ items: ['a'], done: false });
+
+      // Failure rolls back the optimistic item and reconciles via re-pull (failed writes may have landed server-side).
+      const failRun = yield* concurrent.start('tmp-fail');
+      yield* ticks;
+      expect(valueOf(view.last())).toEqual({ items: ['tmp-fail', 'a'], done: false });
+      yield* write.fail(0, 'boom');
+      expect(Exit.isFailure(yield* Effect.exit(failRun.join))).toBe(true);
+      yield* ticks;
+      expect(valueOf(view.last())).toEqual({ items: ['a'], done: false });
+
+      // Overlapping non-serial writes fall back safely to expire (re-pull) instead of dropping data.
+      const opensBeforeOverlap = opens;
+      const r1 = yield* concurrent.start('t1');
+      const r2 = yield* concurrent.start('t2');
+      yield* ticks;
+      yield* write.answer(1, 's1');
+      yield* r1.join;
+      yield* write.answer(2, 's2');
+      yield* r2.join;
+      yield* ticks;
+      expect(opens).toBeGreaterThan(opensBeforeOverlap);
+
+      // patch setting done: true closes the open pull session.
+      const opensBeforeDone = opens;
+      const closesBeforeDone = closes;
+      yield* markDone();
+      yield* ticks;
+      expect(closes).toBe(closesBeforeDone + 1);
+      expect(valueOf(view.last())?.done).toBe(true);
+
+      // Throwing patch falls back to expire without wedging the entry.
+      yield* brokenPatch();
+      yield* ticks;
+      expect(opens).toBeGreaterThan(opensBeforeDone);
+      yield* view.leave;
+    }).pipe(Effect.provide(D.layer));
+  });
 });

@@ -12,20 +12,36 @@
   /* Supporting */
   --pk-sage: #e9f1e9;
   --pk-peach: #faeadb;
+  --pk-mist: #e7efef;
 
   /* Roles, light */
   --pk-bg: var(--pk-cream);
   --pk-surface: #fffdf8;
   --pk-surface-sage: var(--pk-sage);
   --pk-surface-peach: var(--pk-peach);
+  --pk-surface-mist: var(--pk-mist);
   --pk-text: #1f322b;
   --pk-text-muted: #52625a;
+  --pk-kicker: #8a5524;
   --pk-line: #ddd8cb;
   --pk-accent: var(--pk-forest);
   --pk-accent-text: var(--pk-cream);
   --pk-highlight: var(--pk-apricot);
   --pk-code-bg: #17241f;
   --pk-code-text: #e9efe9;
+
+  /* Stage semantic tokens, light */
+  --pk-stage-bg: #f3ede0;
+  --pk-stage-grid: rgba(36, 91, 74, 0.08);
+  --pk-stage-card: #fffdf8;
+  --pk-stage-active: #245b4a;
+  --pk-stage-active-text: #f9f3e8;
+  --pk-toast-bg: #17241f;
+  --pk-toast-text: #eef2ec;
+  --pk-danger: #c4553b;
+  --pk-danger-text: #ffffff;
+  --pk-danger-soft: #faeae5;
+  --pk-chip-text: #2a1a08;
 
   /* Type */
   --pk-font-display: 'Bricolage Grotesque Variable', 'Bricolage Grotesque Fallback', system-ui, sans-serif;
@@ -35,15 +51,15 @@
   --pk-step-0: 1rem;
   --pk-step-1: 1.25rem;
   --pk-step-2: 1.625rem;
-  --pk-step-3: clamp(2rem, 1.4rem + 2.4vw, 3rem);
-  --pk-step-4: clamp(2.5rem, 1.6rem + 4vw, 4.25rem);
+  --pk-step-3: clamp(1.7rem, 1.3rem + 1.4vw, 2.25rem);
+  --pk-step-4: clamp(2.15rem, 1.45rem + 2.8vw, 3.45rem);
 
   /* Shape and space */
   --pk-radius-s: 8px;
   --pk-radius: 14px;
-  --pk-radius-l: 24px;
+  --pk-radius-l: 22px;
   --pk-space: 8px;
-  --pk-page: 1360px;
+  --pk-page: 1200px;
   --pk-gutter: clamp(16px, 4vw, 40px);
 }
 
@@ -53,12 +69,26 @@
     --pk-surface: #18241f;
     --pk-surface-sage: #1c2c25;
     --pk-surface-peach: #2a221a;
+    --pk-surface-mist: #182529;
     --pk-text: #eef2ec;
     --pk-text-muted: #a9b8b0;
+    --pk-kicker: #f0b477;
     --pk-line: #2c3b34;
     --pk-accent: var(--pk-apricot);
     --pk-accent-text: #1b1307;
     --pk-code-bg: #0d1411;
+
+    --pk-stage-bg: #141e1a;
+    --pk-stage-grid: rgba(240, 180, 119, 0.08);
+    --pk-stage-card: #213029;
+    --pk-stage-active: #8fcdb0;
+    --pk-stage-active-text: #102018;
+    --pk-toast-bg: #eef2ec;
+    --pk-toast-text: #17241f;
+    --pk-danger: #f08a6f;
+    --pk-danger-text: #2a0f08;
+    --pk-danger-soft: #311d18;
+    --pk-chip-text: #f6d3ab;
   }
 }
 :root[data-theme='dark'] {
@@ -66,10 +96,24 @@
   --pk-surface: #18241f;
   --pk-surface-sage: #1c2c25;
   --pk-surface-peach: #2a221a;
+  --pk-surface-mist: #182529;
   --pk-text: #eef2ec;
   --pk-text-muted: #a9b8b0;
+  --pk-kicker: #f0b477;
   --pk-line: #2c3b34;
   --pk-accent: var(--pk-apricot);
   --pk-accent-text: #1b1307;
   --pk-code-bg: #0d1411;
+
+  --pk-stage-bg: #141e1a;
+  --pk-stage-grid: rgba(240, 180, 119, 0.08);
+  --pk-stage-card: #213029;
+  --pk-stage-active: #8fcdb0;
+  --pk-stage-active-text: #102018;
+  --pk-toast-bg: #eef2ec;
+  --pk-toast-text: #17241f;
+  --pk-danger: #f08a6f;
+  --pk-danger-text: #2a0f08;
+  --pk-danger-soft: #311d18;
+  --pk-chip-text: #f6d3ab;
 }

@@ -1,0 +1,120 @@
+---
+title: PantryKit Documentation
+description: Getting started with PantryKit — install the umbrella package or individual @pantrykit/* modules.
+---
+
+PantryKit is a suite of Effect-first building blocks for application state, data fetching, forms, and UI lifecycles. Every module is built on `effect` 4, uses `@stability experimental` during `0.2.x`, and ships compiled examples plus AI agent documentation (`LLMS.md`, `AGENTS.md`, `CLAUDE.md`).
+
+## Install
+
+Install the full umbrella package:
+
+```bash
+npm i pantrykit effect
+```
+
+Or install only the packages you need:
+
+```bash
+npm i @pantrykit/core effect
+npm i @pantrykit/data effect
+npm i @pantrykit/form effect
+npm i @pantrykit/place @pantrykit/core effect
+```
+
+Optional peer dependencies for React bindings (`react@^19.2.0` is required for `<Activity>` / `hide="activity"` in `@pantrykit/place/react`):
+
+```bash
+npm i react@^19.2.0 @effect/atom-react
+```
+
+## Entry points
+
+Prefer subpath imports so bundlers tree-shake unused modules and preserve `'use client'` boundaries for React Server Components.
+
+| Umbrella import | Scoped package | Client-only | Purpose |
+| --- | --- | --- | --- |
+| `pantrykit` | — | No | Namespace re-exports (`Core`, `Data`, `Form`, `Place`) without React |
+| `pantrykit/core` | `@pantrykit/core` | No | `Subscribable`, `Observable`, `notify`, `Batcher`, `KeyMap` |
+| `pantrykit/data` | `@pantrykit/data` | No | `Api`, `RunResult` |
+| `pantrykit/data/plugins` | `@pantrykit/data/plugins` | No | `retry`, `poll`, `persist`, `focusRefetch`, `log`, `notices`, `guardUnload`, `reactivityBridge` |
+| `pantrykit/data/react` | `@pantrykit/data/react` | Yes (`'use client'`) | `bind(Data, runtime)` and React hooks / atom helpers |
+| `pantrykit/form` | `@pantrykit/form` | No | `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Field`, `FormPlugin`, atoms, errors |
+| `pantrykit/form/persist` | `@pantrykit/form/persist` | No | `Persist` (`diff`, `list`, `field`), `Runner`, `makeRunner` |
+| `pantrykit/form/react` | `@pantrykit/form/react` | Yes (`'use client'`) | Field/row/form hooks and text codecs |
+| `pantrykit/form/testing` | `@pantrykit/form/testing` | No | `FormTest`, gated checks, notification tracker, fact replay |
+| `pantrykit/place` | `@pantrykit/place` | No | `Place`, `CurrentPlace`, `defineGroup`, `defineView`, `guardClose`, `whenActive` |
+| `pantrykit/place/data` | `@pantrykit/place/data` | No | `placeRunsPlugin`, `syncPlaceRuns`, `PlaceRunMeta`, `PlaceRunTracker` |
+| `pantrykit/place/react` | `@pantrykit/place/react` | Yes (`'use client'`) | `createHosts`, `PlaceHost`, `usePlaceScope`, `useView`, `useBeforeClose`, `usePlaceMutation` |
+
+## Full-stack quick start
+
+Open a scoped place, seed a form from a cached query, and submit a mutation tagged with the place origin.
+
+{/* sync:start packages/pantrykit/ai-docs/src/01_data-form-place.ts */}
+```ts title="01_data-form-place.ts"
+import { Effect, Layer, Option, Schema } from 'effect';
+import { Observable } from 'pantrykit/core';
+import { Api } from 'pantrykit/data';
+import * as Plugins from 'pantrykit/data/plugins';
+import { Form, FormSchema } from 'pantrykit/form';
+import { Place } from 'pantrykit/place';
+import { placeRunsPlugin, type PlaceRunMeta } from 'pantrykit/place/data';
+
+const Todo = Api.tag<string>('Todo');
+const Windows = Place.group('window');
+const draftNote = new Observable('Buy milk');
+
+export class Data extends Api.service<Data>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  meta: {} as PlaceRunMeta,
+  plugins: [Plugins.retry({ times: 1 }), placeRunsPlugin<PlaceRunMeta>()],
+}) {}
+
+const getTodo = Data.query('getTodo', {
+  fetch: (id: string) => Effect.succeed({ id, title: draftNote.current() }),
+  tags: (id) => [Todo.at(id)],
+});
+
+const saveTodo = Data.mutation('saveTodo', {
+  run: (todo: { readonly id: string; readonly title: string }) => Effect.succeed(todo),
+  invalidates: (todo) => [Todo.at(todo.id)],
+});
+
+const TodoForm = Schema.Struct({
+  title: Schema.String.check(Schema.isMinLength(1)),
+}).pipe(FormSchema.fromStruct((f) => f));
+
+export const editAndSaveTodo = (id: string, nextTitle: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* Windows.open(id);
+      const current = yield* getTodo.read(id);
+      const form = yield* Form.make(TodoForm);
+      yield* form.seed({ title: Option.some(current.title) });
+      yield* form.edit(form.field('title'), Option.some(nextTitle));
+      return yield* Windows.in(id)(
+        form.submit((values) => saveTodo({ id, title: values.title }))
+      );
+    })
+  ).pipe(Effect.provide(Layer.mergeAll(Place.layer, Data.layer)));
+```
+{/* sync:end */}
+
+## AI agent docs & source synchronization
+
+Each published package ships `LLMS.md`, `AGENTS.md`, `CLAUDE.md`, and type-checked examples under `ai-docs/src/`. Point your coding agent at `node_modules/@pantrykit/<pkg>/AGENTS.md` (or `node_modules/pantrykit/AGENTS.md`).
+
+For web-based AI agents, this site publishes synced Markdown docs at [`/llms.txt`](https://pantrykit.novlabs.cc/llms.txt) (index), [`/llms-full.txt`](https://pantrykit.novlabs.cc/llms-full.txt) (combined reference), [`/llms/concepts-and-faq.md`](https://pantrykit.novlabs.cc/llms/concepts-and-faq.md) (mental models, comparisons, and FAQ), and `/llms/<pkg>.md` for `pantrykit`, `core`, `data`, `form`, and `place`.
+
+On this site, the **Compiled Examples** pages and every fenced block wrapped with `sync:start` markers are automatically synced from `packages/*/ai-docs/src/` via `npm run site:docs` and verified in CI via `npm run site:docs:check`.
+
+## Where to go next
+
+- [Comparisons & FAQ](/docs/comparisons/) — side-by-side comparisons with TanStack Query, `@effect/atom-react`, React Hook Form, and TanStack Form.
+
+- [Pantry Data](/docs/data/) — cached reads, contracts, runs, serial lanes, and plugins.
+- [Pantry Form](/docs/form/) — schema-derived forms, keyed rows, React slice hooks, and persistence.
+- [Pantry Place](/docs/place/) — UI openings, close guards, React 19 `<Activity>` hosts, and run presence.
+- [Pantry Core](/docs/core/) — shared synchronous reactive primitives.

@@ -1,0 +1,135 @@
+---
+import CodeTabs, { type CodeTab } from '../../components/CodeTabs.astro';
+import HighlightVisual, { type HighlightVisualKind } from '../../components/HighlightVisual.astro';
+import Install from '../../components/Install.astro';
+import Snippet from '../../components/Snippet.astro';
+import FormStage from '../../components/stage/FormStage.tsx';
+import Marketing from '../../layouts/Marketing.astro';
+import {
+  formHero,
+  formPersistTab,
+  formReactTab,
+  formSchemaTab,
+  formUseFieldTab,
+} from '../../samples/form.ts';
+
+const features: ReadonlyArray<{
+  readonly kicker: string;
+  readonly title: string;
+  readonly text: string;
+  readonly visual: HighlightVisualKind;
+}> = [
+  {
+    kicker: 'Schema DSL',
+    title: 'Derived directly from Effect Schema',
+    text: 'Your domain struct becomes an Option-wrapped editable codec, with explicit rules for nested structs, unions, and lists.',
+    visual: 'form-schema',
+  },
+  {
+    kicker: 'Reactivity',
+    title: 'One useField hook or fine-grained slices',
+    text: 'Grab everything in one useField call or subscribe to a single topic so siblings never re-render.',
+    visual: 'form-reactivity',
+  },
+  {
+    kicker: 'Lifecycle',
+    title: 'Sync, async checks & keyed trees',
+    text: 'Merge fresh server snapshots without clobbering dirty edits, run debounced checks, and key rows stably.',
+    visual: 'form-lifecycle',
+  },
+  {
+    kicker: 'Persistence & Tests',
+    title: 'Incremental writes & fact replay',
+    text: 'Commit individual accepted edits via commitAt and replay recorded FormFact logs in tests.',
+    visual: 'form-persist',
+  },
+];
+
+const tabs: ReadonlyArray<CodeTab> = [
+  { id: 'react-use-field', label: 'React (useField)', file: 'RecipeEditor.tsx', lang: 'tsx', code: formUseFieldTab },
+  { id: 'react-slices', label: 'Slice Hooks & Codecs', file: 'ServingsInput.tsx', lang: 'tsx', code: formReactTab },
+  { id: 'schema', label: 'Schema & Rows', file: 'recipe-form.ts', code: formSchemaTab },
+  { id: 'persist', label: 'Incremental Persist', file: 'persist.ts', code: formPersistTab },
+];
+---
+<Marketing
+  section="form"
+  title="Pantry Form — Effect Schema Forms & Fine-Grained React Hooks"
+  description="Effect-TS schema-driven form engine for React 19: Option-wrapped drafts, keyed dynamic lists, useField and slice hooks, server snapshot merges, and incremental commitAt persistence."
+>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <span class="eyebrow">
+          <img src="/brand/pantry-forms-mark.svg" alt="" width="24" height="24" />
+          @pantrykit/form
+        </span>
+        <h1>Forms that follow <em>your schema</em>.</h1>
+        <p class="lede">
+          Describe your domain once with Effect Schema. Pantry Form handles editable Option drafts,
+          memoized node validation, keyed rows, tagged unions, server merges, and per-row persistence.
+        </p>
+        <div class="actions">
+          <a class="button" href="/docs/form/">Read Form docs</a>
+          <Install pkg="@pantrykit/form effect" />
+        </div>
+      </div>
+      <Snippet code={formHero} lang="tsx" label="RecipeTitle.tsx" />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Interactive flow</span>
+        <h2>Edit one field. Leave the rest untouched.</h2>
+        <p>Isolated field renders, stable dynamic lists, safe server merges, and per-row saves.</p>
+      </div>
+      <FormStage client:visible />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Highlights</span>
+        <h2>Everything a complex form manages</h2>
+      </div>
+      <div class="feature-grid">
+        {features.map((f) => (
+          <article class="card peach feature-card">
+            <HighlightVisual kind={f.visual} />
+            <span class="kicker">{f.kicker}</span>
+            <h3>{f.title}</h3>
+            <p>{f.text}</p>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Code glimpses</span>
+        <h2>React-first hooks, backed by Effect Schema.</h2>
+      </div>
+      <CodeTabs id="form-tabs" tabs={tabs} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="cta-banner peach">
+        <div>
+          <h2>Explore every hook, codec, and test harness.</h2>
+          <p>Complete FormSchema DSL reference, lifecycle options, Persist policies, and FormTest replay guides.</p>
+        </div>
+        <div class="cta-links">
+          <a class="button" href="/docs/form/">Form docs →</a>
+          <a class="button ghost" href="/docs/form/examples/">Compiled examples</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</Marketing>

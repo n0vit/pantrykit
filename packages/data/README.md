@@ -1,6 +1,6 @@
 # @pantrykit/data
 
-> **Stability (`@stability experimental`)**: `@pantrykit/data` is in `0.1.x` and marked `@stability experimental` while the API settles. Expect refinements across `0.1.x` releases.
+> **Stability (`@stability experimental`)**: `@pantrykit/data` is in `0.2.x` and marked `@stability experimental` while the API settles. Expect refinements across `0.2.x` releases.
 
 Effect-first data core with a single synchronous cache engine, tracked mutations (`Run` / `RunResult`), FIFO `serial` lanes, opt-in in-flight `dedupe`, composable plugins, and React bindings.
 

@@ -1,6 +1,6 @@
 # @pantrykit/core
 
-> **Stability (`@stability experimental`)**: `@pantrykit/core` is in `0.1.x` and marked `@stability experimental` while the API settles. Expect refinements across `0.1.x` releases.
+> **Stability (`@stability experimental`)**: `@pantrykit/core` is in `0.2.x` and marked `@stability experimental` while the API settles. Expect refinements across `0.2.x` releases.
 
 Shared synchronous reactive primitives for PantryKit packages — zero React or sibling dependencies, built solely on `effect`.
 

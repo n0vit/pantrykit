@@ -33,3 +33,17 @@ h1, h2, h3, .site-title {
   font-family: var(--pk-font-display);
   letter-spacing: -0.02em;
 }
+.site-title img {
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--pk-cream);
+}
+.sl-markdown-content table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+.sl-markdown-content th,
+.sl-markdown-content td {
+  vertical-align: top;
+}

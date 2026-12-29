@@ -7,7 +7,7 @@
   "engines": {
     "node": ">=24"
   },
-  "homepage": "https://pantrykit-357.pages.dev/data/",
+  "homepage": "https://pantrykit.novlabs.cc/data/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/n0vit/pantrykit.git",
@@ -19,12 +19,18 @@
   "keywords": [
     "effect",
     "effect-ts",
+    "pantrykit",
     "data",
+    "data-fetching",
     "cache",
     "queries",
     "mutations",
     "optimistic-updates",
-    "react"
+    "tanstack-query-alternative",
+    "http-api",
+    "rpc",
+    "react",
+    "react-19"
   ],
   "sideEffects": false,
   "exports": {

@@ -1,0 +1,153 @@
+---
+title: React Hooks & Codecs
+description: Fine-grained React hooks, text input codecs, and path-indexed atom builders in @pantrykit/form/react.
+---
+
+React bindings subscribe to individual path topics (`value`, `initial`, `rejected`, `rowKeys`, `status`, `issues`), so typing in one field never re-renders unrelated siblings or the whole form.
+
+## Canonical example
+
+{/* sync:start packages/form/ai-docs/src/03_react/10_hooks-and-text-field.tsx */}
+```tsx title="10_hooks-and-text-field.tsx"
+import { Effect, Option } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
+import { Field, type FieldApi } from '@pantrykit/form';
+import {
+  IntegerText,
+  useField,
+  useFieldIssues,
+  useFieldRows,
+  useForm,
+  useFormIssues,
+  useSubmit,
+  useTextField,
+} from '@pantrykit/form/react';
+import { RecipeForm, type RecipeInput } from '../fixtures/recipes.ts';
+
+const ServingsInput = ({ field }: { readonly field: FieldApi<Option.Option<number>> }) => {
+  const box = useTextField(field, IntegerText);
+  const issues = useFieldIssues(field);
+  return (
+    <label>
+      Servings
+      <input
+        value={box.text}
+        onChange={(e) => box.onChange(e.target.value)}
+        onBlur={box.onBlur}
+      />
+      {issues.map((issue, i) => (
+        <span key={i}>{issue.message}</span>
+      ))}
+    </label>
+  );
+};
+
+export const RecipeEditor = () => {
+  const form = useForm(RecipeForm);
+  const title = useField(form.field('title'));
+  const rows = useFieldRows(form.field('ingredients'));
+  const formIssues = useFormIssues(form);
+  const submit = useSubmit(form, (recipe) => Effect.succeed(recipe));
+
+  return (
+    <form onSubmit={submit.onSubmit} data-submit={submit.state._tag} data-dirty={title.isDirty}>
+      {AsyncResult.match(title.result, {
+        onInitial: () => <input disabled placeholder="Loading…" />,
+        onFailure: () => <input disabled placeholder="Failed to load" />,
+        onSuccess: ({ value }) => (
+          <input
+            value={Option.getOrElse(value, () => '')}
+            onChange={(e) =>
+              title.set(
+                e.target.value
+                  ? Option.some(
+                      e.target.value as RecipeInput['title'] extends Option.Option<infer T> ? T : never
+                    )
+                  : Option.none()
+              )
+            }
+            onBlur={title.blur}
+          />
+        ),
+      })}
+      {title.issues.map((issue, i) => (
+        <span key={i}>{issue.message}</span>
+      ))}
+      <ServingsInput field={form.field('servings')} />
+      <ul>
+        {rows.map((row) => {
+          const nameField = Field.at(row.field, 'name');
+          return <li key={row.key}>{nameField.path.segments.length}</li>;
+        })}
+      </ul>
+      {formIssues.map((issue, i) => (
+        <p key={i}>{issue.message}</p>
+      ))}
+      <button type="submit" disabled={!submit.canSubmit || submit.isSaving}>
+        {submit.isSaving ? 'Saving…' : 'Save'}
+      </button>
+    </form>
+  );
+};
+```
+{/* sync:end */}
+
+## Hooks (`@pantrykit/form/react`)
+
+| Hook | Purpose |
+| --- | --- |
+| `useForm(schema, options?)` | Creates and manages a scoped `FormApi` inside a React component, safe under React 19 `StrictMode` and `<Activity>` hide/reveal cycles. Auto-seeds `FormSchema.empty(schema)` unless `initial` (`I \| 'unseeded'`) or `source` (`AsyncResult<O, unknown> \| Option<O>`) is passed. |
+| `useSubmit(form, save, options?)` | Binds `form.submit(save)` and `useSubmitState(form)` into `{ state, isSaving, canSubmit, submit, onSubmit }`. Accepts optional `{ run, onSuccess, onFailure }` (`run` matches `useEffectRunner()` / `usePlaceRunner()`). Always resolves with `Exit` and never rejects. |
+| `useField(field)` | Combined convenience hook returning `UseFieldResult<A>`: grouped slices (`result`, `status`, `meta`, `actions`) plus flat properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`, `set`, `update`, `blur`, `reset`). Re-renders whenever value, visible issues, or status changes. |
+| `useFieldValue(field)` | Returns `[value: Option<A>, isLoading: boolean]`. |
+| `useFieldResult(field)` | Returns `AsyncResult<A, unknown>` for the field. |
+| `useFieldIssues(field)` | Visible `FieldIssue` list obeying `revealIssues`. |
+| `useFieldStatus(field)` | Returns `{ isDirty, isEdited, isChecking }`. |
+| `useFieldMeta(field)` | Static schema metadata (`{ isRequired }`). |
+| `useFieldActions(field)` | Stable `{ set, update, blur, reset }` actions. |
+| `useFieldRows(listField)` | Keyed list of `{ key, field }` handles. |
+| `useRowActions(listField)` | Stable `{ add, remove, removeWhere, move }` row mutators. |
+| `useFieldVariant(Field.some(union))` | Returns `Option<{ _tag, field }>` for the active member; switch variants using `useFieldActions(unionField).set(...)`. |
+| `useSubmitState(form)` | Current `SubmitState` tag: `NotReady \| Saving \| Invalid \| Checking \| Clean \| Ready`. |
+| `useFormIssues(form)` | Form-level validation issues. |
+| `useSourceStatus(form)` | Server `source()` sync state. |
+| `useTextField(field, codec)` | Buffers raw keystrokes for parseable text inputs until valid or blurred. |
+
+## `useField` vs. slice hooks
+
+Reach for `useField(field)` when a control reads value, validation issues, status flags, and actions together and you want one call instead of four imports:
+
+```tsx
+const title = useField(form.field('title'));
+
+return AsyncResult.match(title.result, {
+  onInitial: () => <input disabled placeholder="Loading…" />,
+  onFailure: () => <input disabled placeholder="Failed to load" />,
+  onSuccess: ({ value }) => (
+    <input
+      data-dirty={title.isDirty}
+      value={Option.getOrElse(value, () => '')}
+      onChange={(e) => {
+        const next = e.target.value;
+        title.set(next ? Option.some(next) : Option.none());
+      }}
+      onBlur={title.blur}
+      aria-invalid={title.issues.length > 0}
+    />
+  ),
+});
+```
+
+Reach for individual slice hooks when minimizing subscriptions matters: `useFieldActions` never re-renders, `useFieldValue` ignores issue/status churn, and `useFieldIssues` ignores value changes until visible issues change.
+
+## Text codecs
+
+- `NumberText`: floating-point number text codec.
+- `IntegerText`: integer text codec.
+- `BigDecimalText`: high-precision `BigDecimal` text codec.
+- `stringText`: string codec helper.
+- Pure state helpers: `converterOf`, `textInitial`, `textOnChange`, `textOnExternalValue`, `writeText`.
+
+## Path-indexed atom builders (`@pantrykit/form`)
+
+Outside React (or for custom derived atoms), use `atomsOf`, `issuesOf`, `rowKeysOf`, `rowEditsOf`, `initialOf`, `submitStateOf`, `formIssuesOf`, `sourceStatusOf`, `derived`, and `byValue`.

@@ -1,0 +1,167 @@
+---
+title: Fields, Sync & Checks
+description: Form lifecycle, server merges, Field path navigation, debounced async and row checks, plugins, and errors.
+---
+
+## Creating and configuring a form
+
+`Form.make(schema, options?)` returns a scoped `FormApi` holding the reactive `FormModel` (with monotonic `revision`), path-indexed notifiers, async check fibers, and submit orchestration.
+
+### Core concepts
+
+- **`initial` vs. `input` (`isDirty` / `isEdited`):** `initial` is the last confirmed baseline; `input` is the live draft the user edits. `isDirty` compares `input` against `initial`, while `isEdited` tracks whether the user has actively modified the path.
+- **`seed` vs. `source` vs. `commit` / `commitAt`:**
+  - `seed(input)` loads an initial form-encoded draft once.
+  - `source(domain)` merges a fresh server snapshot later — keeping touched local edits under `merge: 'keepLocalEdit'` or replacing them under `'takeSource'`.
+  - `commit(saved)` advances `initial` for the whole form after a save so dirty flags clear; `commitAt(field, next)` advances only the field or row you just saved so unfinished drafts elsewhere stay dirty.
+- **`revealIssues` (`'blur' | 'change' | 'always'`):** controls when validation errors become visible instead of shouting at the user on the first keystroke. Calling `actions.set` (or `useField().set`) marks a field both `edited` and `touched` (a finished pick, so `'blur'` reveals issues immediately); `useTextField` buffers raw typing until valid or blurred.
+
+| Option | Values / notes |
+| --- | --- |
+| `merge` | `'keepLocalEdit'` (preserves touched local edits during `source()` refreshes), `'takeSource'` (overwrites with incoming server data), or a custom merge callback. |
+| `revealIssues` | Controls when validation issues become visible: `'blur'`, `'change'`, or `'always'`. |
+| `checks` | Array of debounced form-wide `AsyncCheck` definitions awaited before `submit` decodes. |
+| `rowChecks` | Array of debounced per-row `RowCheck` definitions scoped to keyed list rows. |
+| `plugins` | Array of `FormPlugin` observers (supporting `onFact`, `onSubmit`, etc.). |
+
+## Lifecycle methods
+
+- `form.seed(input)`: initializes both `input` and `initial` from a form-encoded value (fails with `FormAlreadySeeded` if already seeded).
+- `form.source(value)`: adopts a domain snapshot from the server, preserving local edits under `merge: 'keepLocalEdit'`.
+- `form.edit(field, value)` / `form.editMany(writes)`: updates one or many fields in one revision.
+- `form.serverIssues(issues)`: attaches backend validation objections without blocking retries.
+- `form.submit(save)`: waits for running async checks, decodes against the domain schema, marks submit state `Saving`, and runs `save(domainValue)`.
+- `form.commit(saved)` / `form.commitAt(field, next)`: updates `initial` after accepted writes so saved edits read clean while unsubmitted edits stay dirty.
+- `form.decide`: resolves checks and validates without executing a save handler.
+- `form.reset`: reverts edits back to `initial` (fails with `FormSaving` while saving).
+
+### Syncing server values & server issues
+
+{/* sync:start packages/form/ai-docs/src/01_basics/10_sync-and-submit.ts */}
+```ts title="10_sync-and-submit.ts"
+import { Effect, Option } from 'effect';
+import { Form } from '@pantrykit/form';
+import { RecipeForm, RecipeTitle, sampleRecipe } from '../fixtures/recipes.ts';
+
+export const syncAndCommitProgram = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(RecipeForm, {
+      merge: 'keepLocalEdit',
+      revealIssues: 'blur',
+    });
+
+    // First `source` seeds both `input` and `initial` from the domain value.
+    yield* form.source(sampleRecipe);
+
+    // Local edit stays dirty while a refreshed server value updates untouched fields.
+    yield* form.edit(form.field('title'), Option.some(RecipeTitle.make('Spicy Pasta')));
+    yield* form.source({ ...sampleRecipe, servings: 4 });
+
+    // Server issues are displayed without blocking retries.
+    yield* form.serverIssues([{ path: ['title'], message: 'Title already taken' }]);
+
+    return yield* form.submit((recipe) =>
+      Effect.tap(Effect.succeed(recipe), (saved) => form.commit(saved))
+    );
+  })
+);
+```
+{/* sync:end */}
+
+## Navigating fields, rows & variants
+
+| Helper | Purpose |
+| --- | --- |
+| `form.field('title')` | Opens a root field handle. |
+| `Field.at(field, 'name')` | Descends into a struct property. |
+| `Field.some(optField)` | Unwraps an optional field (`Option<T>`) safely. |
+| `Field.row(listField, rowKey)` | Targets a row by stable `RowKey`, independent of array index. |
+| `Field.variant(unionField, 'Manual')` | Narrows a tagged union member with stale-variant guards. |
+| `Field.external(atoms, { at })` | Adapts external/legacy `FieldAtoms` without leaking them into core form logic. |
+
+{/* sync:start packages/form/ai-docs/src/02_fields_and_rows/01_fields-rows-and-variants.ts */}
+```ts title="01_fields-rows-and-variants.ts"
+import { Effect, Option } from 'effect';
+import { Field, Form, rowEditsOf } from '@pantrykit/form';
+import { IngredientId, RecipeForm, sampleRecipe } from '../fixtures/recipes.ts';
+
+export const editRowsAndVariants = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(RecipeForm);
+    yield* form.source(sampleRecipe);
+
+    // Keyed row handles survive reordering and sibling removal.
+    const ingredients = form.field('ingredients');
+    const rowEdits = rowEditsOf(ingredients);
+    const addedKey = rowEdits.add(
+      {
+        id: Option.some(IngredientId.make('ing-3')),
+        name: Option.some('Basil'),
+        grams: Option.some(10),
+      },
+      {}
+    );
+    const basilName = Field.at(Field.row(ingredients, addedKey), 'name');
+    yield* form.edit(basilName, Option.some('Fresh Basil'));
+
+    // Open an optional union via `Field.some` and narrow with `Field.variant`.
+    const note = form.field('note');
+    yield* form.edit(note, Option.some({ _tag: 'Manual', text: Option.some('Simmer slowly') }));
+    const manualText = Field.at(Field.variant(Field.some(note), 'Manual'), 'text');
+    yield* form.edit(manualText, Option.some('Simmer for 20 minutes'));
+  })
+);
+```
+{/* sync:end */}
+
+## Async & per-row checks
+
+{/* sync:start packages/form/ai-docs/src/02_fields_and_rows/10_async-checks.ts */}
+```ts title="10_async-checks.ts"
+import { Duration, Effect, Option } from 'effect';
+import { Form, FormPath, Segment } from '@pantrykit/form';
+import { type RecipeInput, RecipeForm, RecipeTitle, sampleRecipe } from '../fixtures/recipes.ts';
+
+export const withChecksProgram = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make<typeof RecipeForm>(RecipeForm, {
+      checks: [
+        {
+          id: 'unique-title',
+          path: FormPath.of(Segment.Key({ key: 'title' })),
+          debounce: Duration.millis(150),
+          select: (input: RecipeInput) => input.title,
+          run: (title) =>
+            Option.exists(title as Option.Option<string>, (t) => t === 'Taken')
+              ? Effect.succeed(Option.some({ path: [], message: 'Title already exists' }))
+              : Effect.succeed(Option.none()),
+        },
+      ],
+      rowChecks: [
+        {
+          id: 'ingredient-name',
+          list: FormPath.of(Segment.Key({ key: 'ingredients' })),
+          at: ['name'],
+          debounce: Duration.millis(100),
+          select: (row) => (row as RecipeInput['ingredients'][number]).name,
+          run: (name) =>
+            Option.exists(name as Option.Option<string>, (n) => n === 'Banned')
+              ? Effect.succeed(Option.some({ path: [], message: 'Ingredient not allowed' }))
+              : Effect.succeed(Option.none()),
+        },
+      ],
+    });
+
+    yield* form.source(sampleRecipe);
+    yield* form.edit(form.field('title'), Option.some(RecipeTitle.make('Soup')));
+    return yield* form.decide;
+  })
+);
+```
+{/* sync:end */}
+
+## Facts, plugins & errors
+
+- Every accepted command produces an immutable `FormFact`. Observe facts via `FormPlugin.onFact`, or apply/replay them with `applyFact` and `replayFacts`.
+- `PickOrNew` models select-or-create-new field workflows cleanly.
+- Tagged error classes: `FormNotReady`, `FormAlreadySeeded`, `FormInvalid`, `FormSaving`, and `FieldAbsent`.
