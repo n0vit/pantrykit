@@ -1132,4 +1132,62 @@ describe('Data.pull', () => {
       yield* view.leave;
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('preserves prefix dependency links across a merged pullMore retry', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const retryGate = gates<readonly [ReadonlyArray<number>, Option.Option<number>]>();
+    let depValue = 0;
+    let opens = 0;
+    let failedOnce = false;
+    const dep = D.query('dep', { fetch: () => Effect.sync(() => depValue) });
+    const feed = D.pull('feed', {
+      open: (_key: string) =>
+        Stream.unwrap(
+          Effect.sync(() => ++opens).pipe(
+            Effect.map((attempt) =>
+              Stream.paginate(0, (page) => {
+                if (attempt === 1 && page === 0) {
+                  return Effect.map(dep.read(), (v) => [[v], Option.some(1)] as const);
+                }
+                if (attempt === 1 && page === 1 && !failedOnce) {
+                  failedOnce = true;
+                  return Effect.fail('transient');
+                }
+                if (attempt === 2) {
+                  return retryGate.ask;
+                }
+                return Effect.succeed([[10, 20], Option.none()] as const);
+              })
+            )
+          )
+        ),
+      use: [Plugins.retry({ times: 1 })],
+    });
+    const prepend99 = D.mutation('prepend99', {
+      run: () => Effect.succeed(99),
+      seeds: (n) => [feed.patchAll((d) => ({ ...d, items: [n, ...d.items] }))],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      expect(yield* feed.read('all')).toEqual({ items: [0], done: false });
+      expect(opens).toBe(1);
+
+      const pulling = yield* Effect.forkChild(feed.pull('all'));
+      yield* ticks;
+      expect(opens).toBe(2);
+      yield* prepend99();
+      yield* ticks;
+      yield* retryGate.answer(0, [[10], Option.some(1)]);
+      yield* ticks;
+      yield* retryGate.answer(1, [[20], Option.none()]);
+      expect(yield* Fiber.join(pulling)).toEqual({ items: [99, 0, 20], done: false });
+      expect(opens).toBe(2);
+
+      // Invalidating `dep` (read only by stream 1's retained prefix) must invalidate the feed.
+      depValue = 5;
+      yield* D.invalidate([dep]);
+      expect(yield* feed.read('all')).toEqual({ items: [10, 20], done: true });
+      expect(opens).toBe(3);
+    }).pipe(Effect.provide(D.layer));
+  });
 });

@@ -261,7 +261,6 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
   let pendingPluginCalls: Array<(plugin: FormPlugin<I, O>) => void> | undefined;
   let activeFibers: FiberMap.FiberMap<CheckId> | undefined;
   const checkSeen = new Map<CheckId, Seen<I>>();
-  const rowCheckSeen = new Map<RowCheck<I, unknown, unknown>, Map<CheckId, Seen<I>>>();
 
   const emitPlugins = (call: (plugin: FormPlugin<I, O>) => void): void => {
     if (plugins.length === 0) return;
@@ -447,15 +446,27 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
   const run = (event: FormEvent): Effect.Effect<void> =>
     apply(event).pipe(Effect.asVoid, Effect.orDie);
 
-  const runCheck = (check: AsyncCheck<I, unknown>, value: unknown) =>
+  const runCheck = (check: AsyncCheck<I, unknown>, value: unknown, input: I) =>
     run(FormEvent.CheckStarted({ id: check.id, value })).pipe(
       Effect.andThen(Effect.suspend(() => check.run(value)).pipe(Effect.exit)),
       Effect.flatMap(
         Exit.match({
-          onSuccess: (issue) => run(FormEvent.CheckSettled({ id: check.id, value, issue })),
+          onSuccess: (issue) =>
+            run(FormEvent.CheckSettled({ id: check.id, value, issue })).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  checkSeen.set(check.id, { value, input });
+                })
+              )
+            ),
           onFailure: (cause) =>
             Effect.logWarning(`Form check ${check.id} could not verify`, cause).pipe(
-              Effect.andThen(run(FormEvent.CheckFailed({ id: check.id, value })))
+              Effect.andThen(run(FormEvent.CheckFailed({ id: check.id, value }))),
+              Effect.andThen(
+                Effect.sync(() => {
+                  checkSeen.set(check.id, { value, input });
+                })
+              )
             ),
         })
       )
@@ -492,10 +503,9 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
         () => Option.fromUndefinedOr(checkSeen.get(check.id)),
         (seen, { m, input, value }) => {
           const next: Seen<I> = { value, input };
-          checkSeen.set(check.id, next);
           return [
             Option.some(next),
-            shouldRun(FormModel.checkState(m, check.id), seen, value, input) ? [value] : [],
+            shouldRun(FormModel.checkState(m, check.id), seen, value, input) ? [next] : [],
           ] as const;
         }
       )
@@ -505,20 +515,15 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
   const watch = (check: AsyncCheck<I, unknown>, fibers: FiberMap.FiberMap<CheckId>) =>
     triggers(check).pipe(
       Stream.debounce(check.debounce ?? DEFAULT_DEBOUNCE),
-      Stream.runForEach((value) =>
-        FiberMap.run(fibers, check.id, runCheck(check, value)).pipe(Effect.asVoid)
+      Stream.runForEach(({ value, input }) =>
+        FiberMap.run(fibers, check.id, runCheck(check, value, input)).pipe(Effect.asVoid)
       ),
       Effect.forkScoped
     );
 
   const watchRows = (check: RowCheck<I, unknown, unknown>, fibers: FiberMap.FiberMap<CheckId>) =>
     Effect.gen(function* () {
-      let seen = rowCheckSeen.get(check);
-      if (seen === undefined) {
-        seen = new Map<CheckId, Seen<I>>();
-        rowCheckSeen.set(check, seen);
-      }
-      const seenMap = seen;
+      const seen = new Map<CheckId, Seen<I>>();
       const delay = check.debounce ?? DEFAULT_DEBOUNCE;
       let lastTree: Tree | undefined;
 
@@ -529,18 +534,14 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
         }).pipe(
           Effect.flatMap((value) => {
             const state = FormModel.checkState(m, instance.id);
-            const should = shouldRun(
-              state,
-              Option.fromUndefinedOr(seenMap.get(instance.id)),
-              value,
-              input
-            );
-            seenMap.set(instance.id, { value, input });
+            const prev = seen.get(instance.id) ?? checkSeen.get(instance.id);
+            const should = shouldRun(state, Option.fromUndefinedOr(prev), value, input);
+            seen.set(instance.id, { value, input });
             return should
               ? FiberMap.run(
                   fibers,
                   instance.id,
-                  Effect.sleep(delay).pipe(Effect.andThen(runCheck(instance, value)))
+                  Effect.sleep(delay).pipe(Effect.andThen(runCheck(instance, value, input)))
                 ).pipe(Effect.asVoid)
               : Effect.void;
           }),
@@ -559,10 +560,13 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
           const live = new Set<CheckId>();
           for (let i = 0; i < instances.length; i++) live.add(instances[i]!.id);
           const gone: Array<CheckId> = [];
-          for (const id of seenMap.keys()) {
+          for (const id of seen.keys()) {
             if (!live.has(id)) gone.push(id);
           }
-          for (let i = 0; i < gone.length; i++) seenMap.delete(gone[i]!);
+          for (let i = 0; i < gone.length; i++) {
+            seen.delete(gone[i]!);
+            checkSeen.delete(gone[i]!);
+          }
           return Effect.forEach(gone, (id) => FiberMap.remove(fibers, id), {
             discard: true,
           }).pipe(
@@ -593,7 +597,6 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
       const next = FormModel.resumeChecks(prev);
       if (next !== prev) publish(next, Option.none());
       pruneSeen(next, checkSeen);
-      for (const map of rowCheckSeen.values()) pruneSeen(next, map);
     });
     const fibers = yield* FiberMap.make<CheckId>();
     activeFibers = fibers;
@@ -689,21 +692,24 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
         return Result.fail(new FormSaving());
       }
       if (fibers === undefined || m.checks.stopped || Option.isNone(m.draft)) {
-        return Result.succeed<ReadonlyArray<readonly [AsyncCheck<I, unknown>, unknown]>>([]);
+        return Result.succeed<{
+          readonly failed: ReadonlyArray<readonly [AsyncCheck<I, unknown>, unknown]>;
+          readonly input: I | undefined;
+        }>({ failed: [], input: undefined });
       }
       const failed = Checks.failedChecks(spec, m.checks, m.draft.value);
       for (let i = 0; i < failed.length; i++) {
         const [check, value] = failed[i]!;
         applyEventInner(FormEvent.CheckStarted({ id: check.id, value }));
       }
-      return Result.succeed(failed);
+      return Result.succeed({ failed, input: m.draft.value.tree.value });
     }).pipe(
-      Effect.flatMap((failed) =>
-        failed.length === 0 || fibers === undefined
+      Effect.flatMap(({ failed, input }) =>
+        failed.length === 0 || fibers === undefined || input === undefined
           ? Effect.void
           : Effect.forEach(
               failed,
-              ([check, value]) => FiberMap.run(fibers, check.id, runCheck(check, value)),
+              ([check, value]) => FiberMap.run(fibers, check.id, runCheck(check, value, input)),
               { discard: true }
             )
       )

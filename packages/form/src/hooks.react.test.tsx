@@ -984,7 +984,9 @@ describe('useForm & useSubmit (StrictMode)', () => {
         if (fireOnMount && label === 'B') {
           void submit();
         }
-      }, [fireOnMount, label, submit]);
+        // Trigger once on switch to B, not on Saving/Ready re-renders with inline options.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [fireOnMount, label]);
       return <span data-testid="child">{label}</span>;
     }
 
@@ -1268,5 +1270,315 @@ describe('useForm & useSubmit (StrictMode)', () => {
         <TypeProbe />
       </RegistryProvider>
     );
+  });
+
+  it('never commits initial values or plugins from an abandoned schema-switch render', async () => {
+    const never = new Promise<never>(() => {});
+    const abandonedEvents: Array<string> = [];
+    const realEvents: Array<string> = [];
+    const abandonedPlugin = {
+      name: 'abandoned',
+      onEvent: (event: { readonly _tag: string }) => {
+        abandonedEvents.push(event._tag);
+      },
+    };
+    const realPlugin = {
+      name: 'real',
+      onEvent: (event: { readonly _tag: string }) => {
+        realEvents.push(event._tag);
+      },
+    };
+
+    function Switcher({
+      mode,
+    }: {
+      readonly mode: 'A' | 'B-suspend' | 'B-real';
+    }) {
+      if (mode === 'A') {
+        const form = useForm(Profile, {
+          initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+        });
+        return <span data-testid="val">{form.model.current().draft._tag}</span>;
+      }
+      const form = useForm(AltProfile, {
+        initial: { handle: Option.some(mode === 'B-suspend' ? 'abandoned B' : 'real B') },
+        plugins: [mode === 'B-suspend' ? abandonedPlugin : realPlugin],
+      });
+      if (mode === 'B-suspend') {
+        throw never;
+      }
+      return (
+        <span data-testid="val">
+          {Option.getOrElse(
+            Option.flatten(
+              Option.map(form.model.current().draft, (d) => d.tree.value.handle)
+            ),
+            () => ''
+          )}
+        </span>
+      );
+    }
+
+    const view = render(
+      <RegistryProvider>
+        <React.Suspense fallback={<span data-testid="fb">suspended</span>}>
+          <Switcher mode="A" />
+        </React.Suspense>
+      </RegistryProvider>
+    );
+    expect(screen.getByTestId('val').textContent).toBe('Some');
+
+    view.rerender(
+      <RegistryProvider>
+        <React.Suspense fallback={<span data-testid="fb">suspended</span>}>
+          <Switcher mode="B-suspend" />
+        </React.Suspense>
+      </RegistryProvider>
+    );
+    expect(screen.getByTestId('fb').textContent).toBe('suspended');
+
+    view.rerender(
+      <RegistryProvider>
+        <React.Suspense fallback={<span data-testid="fb">suspended</span>}>
+          <Switcher mode="B-real" />
+        </React.Suspense>
+      </RegistryProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('val').textContent).toBe('real B');
+      expect(realEvents).toContain('Seed');
+    });
+    expect(abandonedEvents).toEqual([]);
+  });
+
+  it('delivers descendant layout-effect submit callbacks on StrictMode replay and Activity reveal and uses updated same-form options', async () => {
+    const form = Effect.runSync(Form.make(Profile).pipe(Effect.scoped));
+    Effect.runSync(form.seed({ name: Option.some('Ada'), nickname: Option.some('Lovelace') }));
+
+    const log: Array<string> = [];
+    function AutoSubmit({
+      submit,
+      fire,
+    }: {
+      readonly submit: () => Promise<Exit.Exit<unknown, unknown>>;
+      readonly fire: boolean;
+    }) {
+      React.useLayoutEffect(() => {
+        if (fire) {
+          void submit();
+        }
+        // Intentionally fire only when `fire` transitions (and on StrictMode/Activity replay),
+        // not on Saving/Ready re-renders caused by the inline options in `Editor`.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [fire]);
+      return null;
+    }
+
+    function Editor({
+      label,
+      fire,
+    }: {
+      readonly label: string;
+      readonly fire: boolean;
+    }) {
+      const runner: FormEffectRunner = (eff) => {
+        log.push(`run:${label}`);
+        return Effect.runPromiseExit(eff);
+      };
+      const submit = useSubmit(
+        form,
+        (v) =>
+          Effect.sync(() => {
+            log.push(`save:${label}`);
+            return `${label}:${v.name}`;
+          }),
+        {
+          run: runner,
+          onSuccess: () => {
+            log.push(`success:${label}`);
+          },
+        }
+      );
+      return <AutoSubmit submit={submit.submit} fire={fire} />;
+    }
+
+    // StrictMode mount + replay: at least the replayed submission delivers its callback.
+    const strictView = render(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Editor label="strict" fire={true} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await waitFor(() => {
+      expect(log.filter((x) => x === 'success:strict').length).toBe(1);
+    });
+    strictView.unmount();
+
+    // Activity hide/reveal: descendant layout submission on reveal delivers its callback.
+    log.length = 0;
+    function ActivityHost({ visible, fire }: { readonly visible: boolean; readonly fire: boolean }) {
+      return (
+        <React.Activity mode={visible ? 'visible' : 'hidden'}>
+          <Editor label="act" fire={fire} />
+        </React.Activity>
+      );
+    }
+    const actView = render(
+      <RegistryProvider>
+        <ActivityHost visible={true} fire={false} />
+      </RegistryProvider>
+    );
+    actView.rerender(
+      <RegistryProvider>
+        <ActivityHost visible={false} fire={false} />
+      </RegistryProvider>
+    );
+    actView.rerender(
+      <RegistryProvider>
+        <ActivityHost visible={true} fire={true} />
+      </RegistryProvider>
+    );
+    await waitFor(() => {
+      expect(log).toEqual(['run:act', 'save:act', 'success:act']);
+    });
+    actView.unmount();
+
+    // Same-form update: descendant layout submit during update uses new run/save/onSuccess.
+    log.length = 0;
+    const updView = render(
+      <RegistryProvider>
+        <Editor label="old" fire={false} />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      updView.rerender(
+        <RegistryProvider>
+          <Editor label="new" fire={true} />
+        </RegistryProvider>
+      );
+    });
+    await waitFor(() => {
+      expect(log).toEqual(['run:new', 'save:new', 'success:new']);
+    });
+    updView.unmount();
+  });
+
+  it('retries regular and row failed checks after Activity hides during the debounce window', async () => {
+    const RowDoc = Schema.Struct({
+      name: Schema.String,
+      nickname: Schema.String,
+      items: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          label: Schema.String,
+        })
+      ),
+    }).pipe(
+      FormSchema.fromStruct((f) => ({
+        ...f,
+        items: f.items.pipe(FormSchema.rows({ id: (r) => Option.getOrElse(r.id, () => '') })),
+      }))
+    );
+
+    const namePath = Effect.runSync(
+      Form.make(RowDoc).pipe(
+        Effect.map((f) => f.field('name').path),
+        Effect.scoped
+      )
+    );
+    const itemsPath = Effect.runSync(
+      Form.make(RowDoc).pipe(
+        Effect.map((f) => f.field('items').path),
+        Effect.scoped
+      )
+    );
+
+    let regularRuns = 0;
+    let rowRuns = 0;
+    const checks = [
+      {
+        id: 'reg-check',
+        path: namePath,
+        debounce: '60 millis' as const,
+        select: (input: typeof RowDoc.Encoded) => Option.getOrElse(input.name, () => ''),
+        run: () =>
+          Effect.suspend(() => {
+            regularRuns++;
+            return Effect.fail(new Error('fail reg'));
+          }),
+      },
+    ];
+    const rowChecks = [
+      {
+        id: 'row-check',
+        list: itemsPath,
+        at: ['label'] as const,
+        debounce: '60 millis' as const,
+        select: (row: { readonly id: Option.Option<string>; readonly label: Option.Option<string> }) =>
+          Option.getOrElse(row.label, () => ''),
+        run: () =>
+          Effect.suspend(() => {
+            rowRuns++;
+            return Effect.fail(new Error('fail row'));
+          }),
+      },
+    ];
+
+    let formRef: FormApi<typeof RowDoc.Encoded, typeof RowDoc.Type> | undefined;
+    function Probe() {
+      const form = useForm(RowDoc, {
+        initial: {
+          name: Option.some('Ada'),
+          nickname: Option.some('Lovelace'),
+          items: [{ id: Option.some('r1'), label: Option.some('One') }],
+        },
+        checks,
+        rowChecks,
+      });
+      formRef = form;
+      return null;
+    }
+
+    function Host({ visible }: { readonly visible: boolean }) {
+      return (
+        <React.Activity mode={visible ? 'visible' : 'hidden'}>
+          <Probe />
+        </React.Activity>
+      );
+    }
+
+    const view = render(
+      <RegistryProvider>
+        <Host visible={true} />
+      </RegistryProvider>
+    );
+    await waitFor(() => {
+      expect(regularRuns).toBe(1);
+      expect(rowRuns).toBe(1);
+    });
+
+    // Edit another field while visible to queue debounced retries, then hide before 60ms elapses.
+    Effect.runSync(formRef!.edit(formRef!.field('nickname'), Option.some('Byron')));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    view.rerender(
+      <RegistryProvider>
+        <Host visible={false} />
+      </RegistryProvider>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(regularRuns).toBe(1);
+    expect(rowRuns).toBe(1);
+
+    // Reveal Activity: both regular and row failed checks must retry!
+    view.rerender(
+      <RegistryProvider>
+        <Host visible={true} />
+      </RegistryProvider>
+    );
+    await waitFor(() => {
+      expect(regularRuns).toBe(2);
+      expect(rowRuns).toBe(2);
+    });
   });
 });

@@ -658,7 +658,12 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       if ((resolvedOutcome.kind === 'more' || mergedRetry) && before < entry.freshUntil) {
         entry.freshUntil = before;
       }
-      link(entry, resolvedOutcome.kind === 'more' ? mergeReads(entry.reads, flight.reads) : flight.reads);
+      link(
+        entry,
+        resolvedOutcome.kind === 'more' || mergedRetry
+          ? mergeReads(entry.reads, flight.reads)
+          : flight.reads
+      );
       for (const source of flight.reads.keys()) if (source.freshUntil < entry.freshUntil) entry.freshUntil = source.freshUntil;
       capReaders(entry);
       applyQuerySeeds(seeds, flight.asked);
