@@ -1072,4 +1072,64 @@ describe('Data.pull', () => {
       expect(afterEofRefresh).toEqual({ items: [0, 1, 2], done: false });
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('merges a retried pullMore reset onto an append-compatible patchAll without reopening again', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const retryGate = gates<readonly [ReadonlyArray<number>, Option.Option<number>]>();
+    let opens = 0;
+    let failedOnce = false;
+    const feed = D.pull('feed', {
+      open: (_key: string) =>
+        Stream.unwrap(
+          Effect.sync(() => ++opens).pipe(
+            Effect.map((attempt) =>
+              Stream.paginate(0, (page) => {
+                if (attempt === 1 && page === 1 && !failedOnce) {
+                  failedOnce = true;
+                  return Effect.fail('transient');
+                }
+                if (attempt === 2) {
+                  return retryGate.ask;
+                }
+                return Effect.succeed([[page], Option.some(page + 1)] as const);
+              })
+            )
+          )
+        ),
+      use: [Plugins.retry({ times: 1 })],
+    });
+    const prepend99 = D.mutation('prepend99', {
+      run: () => Effect.succeed(99),
+      seeds: (n) => [feed.patchAll((d) => ({ ...d, items: [n, ...d.items] }))],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const view = yield* screen(feed.watch('all'));
+      expect(valueOf(view.last())).toEqual({ items: [0], done: false });
+      expect(opens).toBe(1);
+
+      // Chunk 1 fails on stream 1 and retry opens stream 2; patch 99 while stream 2 is blocked.
+      const pulling = yield* Effect.forkChild(feed.pull('all'));
+      yield* ticks;
+      expect(opens).toBe(2);
+      yield* prepend99();
+      yield* ticks;
+      expect(valueOf(view.last())).toEqual({ items: [99, 0], done: false });
+
+      yield* retryGate.answer(0, [[0], Option.some(1)]);
+      yield* ticks;
+      yield* retryGate.answer(1, [[1], Option.some(2)]);
+      const merged = yield* Fiber.join(pulling);
+      expect(merged).toEqual({ items: [99, 0, 1], done: false });
+      expect(opens).toBe(2);
+
+      // Next pull continues on stream 2 without opening a third stream.
+      const nextPull = yield* Effect.forkChild(feed.pull('all'));
+      yield* ticks;
+      yield* retryGate.answer(2, [[2], Option.some(3)]);
+      expect(yield* Fiber.join(nextPull)).toEqual({ items: [99, 0, 1, 2], done: false });
+      expect(opens).toBe(2);
+      yield* view.leave;
+    }).pipe(Effect.provide(D.layer));
+  });
 });

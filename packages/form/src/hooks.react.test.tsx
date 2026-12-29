@@ -14,6 +14,7 @@ import {
   useFieldRows,
   useForm,
   useSubmit,
+  type UseSubmitOptions,
 } from './hooks.ts';
 import { FormSchema } from './schema/index.ts';
 
@@ -958,5 +959,314 @@ describe('useForm & useSubmit (StrictMode)', () => {
     expect(Exit.isFailure(results[1]!)).toBe(true);
     expect(results[2]).toEqual(Exit.succeed('Ada'));
     expect(Exit.isFailure(results[3]!)).toBe(true);
+  });
+
+  it('keeps retained submit bound to original form and binds new descendant layout-effect submit to new form', async () => {
+    const formA = Effect.runSync(Form.make(Profile).pipe(Effect.scoped));
+    const formB = Effect.runSync(Form.make(Profile).pipe(Effect.scoped));
+    Effect.runSync(formA.seed({ name: Option.some('Alice'), nickname: Option.some('AA') }));
+    Effect.runSync(formB.seed({ name: Option.some('Bob'), nickname: Option.some('BB') }));
+
+    const saved: Array<string> = [];
+    const callbacks: Array<string> = [];
+    let retainedA: (() => Promise<Exit.Exit<unknown, unknown>>) | undefined;
+
+    function Child({
+      label,
+      submit,
+      fireOnMount,
+    }: {
+      readonly label: string;
+      readonly submit: () => Promise<Exit.Exit<unknown, unknown>>;
+      readonly fireOnMount: boolean;
+    }) {
+      React.useLayoutEffect(() => {
+        if (fireOnMount && label === 'B') {
+          void submit();
+        }
+      }, [fireOnMount, label, submit]);
+      return <span data-testid="child">{label}</span>;
+    }
+
+    function Editor({
+      form,
+      label,
+      fireOnSwitch = false,
+    }: {
+      readonly form: FormApi<typeof Profile.Encoded, typeof Profile.Type>;
+      readonly label: string;
+      readonly fireOnSwitch?: boolean;
+    }) {
+      const submit = useSubmit(
+        form,
+        (values) =>
+          Effect.sync(() => {
+            saved.push(`${label}:${values.name}`);
+            return `${label}:${values.name}`;
+          }),
+        {
+          onSuccess: (v) => callbacks.push(`${label}:ok:${v}`),
+          onFailure: () => callbacks.push(`${label}:fail`),
+        }
+      );
+      if (label === 'A') retainedA = submit.submit;
+      return <Child label={label} submit={submit.submit} fireOnMount={fireOnSwitch} />;
+    }
+
+    // Case 1: calling retained submitA after switching to B uses A's handler and suppresses callbacks.
+    const view1 = render(
+      <RegistryProvider>
+        <Editor form={formA} label="A" />
+      </RegistryProvider>
+    );
+    view1.rerender(
+      <RegistryProvider>
+        <Editor form={formB} label="B" />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      await retainedA!();
+    });
+    expect(saved).toEqual(['A:Alice']);
+    expect(callbacks).toEqual([]);
+    view1.unmount();
+
+    // Case 2: descendant layout effect calling submitB during switch uses B's handler and fires B's callback.
+    saved.length = 0;
+    callbacks.length = 0;
+    const view2 = render(
+      <RegistryProvider>
+        <Editor form={formA} label="A" fireOnSwitch={true} />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      view2.rerender(
+        <RegistryProvider>
+          <Editor form={formB} label="B" fireOnSwitch={true} />
+        </RegistryProvider>
+      );
+    });
+    await waitFor(() => {
+      expect(saved).toEqual(['B:Bob']);
+      expect(callbacks).toEqual(['B:ok:B:Bob']);
+    });
+    view2.unmount();
+  });
+
+  it('returns the same form instance across StrictMode initial render replay', async () => {
+    let checkCalls = 0;
+    const namePath = Effect.runSync(
+      Form.make(Profile).pipe(
+        Effect.map((f) => f.field('name').path),
+        Effect.scoped
+      )
+    );
+    const checks = [
+      {
+        id: 'strict-check',
+        path: namePath,
+        debounce: '5 millis' as const,
+        select: (input: typeof Profile.Encoded) => Option.getOrElse(input.name, () => ''),
+        run: () =>
+          Effect.sync(() => {
+            checkCalls++;
+            return Option.none();
+          }),
+      },
+    ];
+
+    let capturedRef: FormApi<typeof Profile.Encoded, typeof Profile.Type> | undefined;
+    let currentRef: FormApi<typeof Profile.Encoded, typeof Profile.Type> | undefined;
+
+    function StrictEditor({
+      source,
+    }: {
+      readonly source: Option.Option<typeof Profile.Type>;
+    }) {
+      const form = useForm(Profile, { source, checks });
+      const [captured] = React.useState(() => form);
+      capturedRef = captured;
+      currentRef = form;
+      return null;
+    }
+
+    const view = render(
+      <React.StrictMode>
+        <RegistryProvider>
+          <StrictEditor source={Option.some({ name: 'Ada', nickname: 'Lovelace' })} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    expect(capturedRef).toBe(currentRef);
+    await waitFor(() => {
+      expect(checkCalls).toBeGreaterThanOrEqual(1);
+    });
+
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <StrictEditor source={Option.some({ name: 'Grace', nickname: 'Hopper' })} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    expect(
+      Option.flatMap(capturedRef!.model.current().draft, (d) => d.tree.value.name)
+    ).toEqual(Option.some('Grace'));
+  });
+
+  it('retries a failed check on Activity reveal only if another input field changed while hidden', async () => {
+    let checkRuns = 0;
+    const namePath = Effect.runSync(
+      Form.make(Profile).pipe(
+        Effect.map((f) => f.field('name').path),
+        Effect.scoped
+      )
+    );
+    const checks = [
+      {
+        id: 'flaky-name',
+        path: namePath,
+        debounce: '5 millis' as const,
+        select: (input: typeof Profile.Encoded) => Option.getOrElse(input.name, () => ''),
+        run: () =>
+          Effect.suspend(() => {
+            checkRuns++;
+            return Effect.fail(new Error('transient check failure'));
+          }),
+      },
+    ];
+
+    let formRef: FormApi<typeof Profile.Encoded, typeof Profile.Type> | undefined;
+    function Probe() {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+        checks,
+      });
+      formRef = form;
+      return null;
+    }
+
+    function Host({ visible }: { readonly visible: boolean }) {
+      return (
+        <React.Activity mode={visible ? 'visible' : 'hidden'}>
+          <Probe />
+        </React.Activity>
+      );
+    }
+
+    const view = render(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={true} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await waitFor(() => {
+      expect(checkRuns).toBe(1);
+    });
+
+    // Hide/reveal with no change: failed check stays at 1 run.
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={false} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={true} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(checkRuns).toBe(1);
+
+    // Hide, mutate another field via form.edit, reveal: failed check retries (2 runs).
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={false} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    Effect.runSync(formRef!.edit(formRef!.field('nickname'), Option.some('Byron')));
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={true} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await waitFor(() => {
+      expect(checkRuns).toBe(2);
+    });
+  });
+
+  it('drains deferred plugin notifications strictly FIFO when plugins trigger follow-up events', async () => {
+    const transitions: Array<string> = [];
+    let formRef: FormApi<typeof Profile.Encoded, typeof Profile.Type> | undefined;
+    let edited = false;
+
+    const plugin = {
+      name: 'fifo',
+      onEvent: (event: { readonly _tag: string }) => {
+        if (event._tag === 'Source' && !edited && formRef !== undefined) {
+          edited = true;
+          Effect.runSync(formRef.edit(formRef.field('nickname'), Option.some('Edited')));
+        }
+      },
+      onTransition: (
+        _prev: unknown,
+        _next: unknown,
+        event: { readonly _tag: string }
+      ) => {
+        transitions.push(event._tag);
+      },
+    };
+
+    function Probe() {
+      const form = useForm(Profile, {
+        source: Option.some({ name: 'Ada', nickname: 'Lovelace' }),
+        plugins: [plugin],
+      });
+      formRef = form;
+      return null;
+    }
+
+    render(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Probe />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+
+    await waitFor(() => {
+      expect(transitions).toEqual(['Source', 'Edit']);
+    });
+  });
+
+  it('accepts optional UseSubmitOptions with runner error type for service-free saves', () => {
+    function makeOptions(): UseSubmitOptions<string, never, never, 'RunnerError'> {
+      return {};
+    }
+    function TypeProbe() {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+      });
+      const submit = useSubmit(form, (v) => Effect.succeed(v.name), makeOptions());
+      type ErrOf<T> = T extends Promise<Exit.Exit<unknown, infer E>> ? E : never;
+      expectTypeOf<Extract<ErrOf<ReturnType<typeof submit.submit>>, 'RunnerError'>>().toEqualTypeOf<'RunnerError'>();
+      return null;
+    }
+    render(
+      <RegistryProvider>
+        <TypeProbe />
+      </RegistryProvider>
+    );
   });
 });

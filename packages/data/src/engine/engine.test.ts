@@ -1013,4 +1013,14 @@ describe('closing', () => {
       expect(yield* count.read()).toBe(2);
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('settles queries that resolve to null or undefined', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const nil = D.query('nil', { fetch: () => Effect.succeed<string | null>(null) });
+    const undef = D.query('undef', { fetch: () => Effect.succeed<string | undefined>(undefined) });
+    return Effect.gen(function* () {
+      expect(yield* nil.read()).toBeNull();
+      expect(yield* undef.read()).toBeUndefined();
+    }).pipe(Effect.provide(D.layer));
+  });
 });

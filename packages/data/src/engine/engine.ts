@@ -45,6 +45,7 @@ interface PullOutcome {
   readonly kind: 'reset' | 'more';
   readonly data?: PullDataValue;
   readonly chunk?: ReadonlyArray<unknown>;
+  readonly tailItems?: ReadonlyArray<unknown>;
   readonly done: boolean;
   readonly seededItems: ReadonlyArray<unknown>;
   readonly session: PullSession | undefined;
@@ -325,7 +326,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         );
       };
 
-      const runReset = (target: number): Effect.Effect<PullOutcome, unknown, any> =>
+      const runReset = (target: number, tailAfter?: number): Effect.Effect<PullOutcome, unknown, any> =>
         Effect.gen(function* () {
           const scope = yield* Scope.make();
           const reading: ReadingSlot = { flight, entry, session: undefined };
@@ -345,6 +346,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
             const session: PullSession = { scope, nextChunk: rawStep, reading };
             reading.session = session;
             const items: Array<unknown> = [];
+            const tailItems: Array<unknown> | undefined = tailAfter !== undefined ? [] : undefined;
             let pulled = 0;
             let done = false;
             while (pulled < target) {
@@ -353,7 +355,10 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
                 done = true;
                 break;
               }
-              for (const item of next.value) items.push(item);
+              for (const item of next.value) {
+                items.push(item);
+                if (tailItems !== undefined && pulled >= tailAfter!) tailItems.push(item);
+              }
               pulled++;
             }
             if (done) {
@@ -363,6 +368,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
               return {
                 kind: 'reset',
                 data: { items, done: true },
+                ...(tailItems !== undefined ? { tailItems } : {}),
                 done: true,
                 seededItems: items,
                 session: undefined,
@@ -372,6 +378,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
             return {
               kind: 'reset',
               data: { items, done: false },
+              ...(tailItems !== undefined ? { tailItems } : {}),
               done: false,
               seededItems: items,
               session,
@@ -425,7 +432,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
                   ),
               }).pipe(Effect.provideService(Reading, activeSession.reading));
             }
-            return awaitClosing(runReset(startChunks + 1));
+            return awaitClosing(runReset(startChunks + 1, startChunks));
           });
           work = wrapQueryHooks(attempt);
         }
@@ -492,8 +499,15 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         }
       }
       const outcome = Exit.isSuccess(exit) ? (exit.value as PullOutcome) : undefined;
+      const mergedRetry =
+        outcome !== undefined &&
+        outcome.kind === 'reset' &&
+        flight.pullMore === true &&
+        flight.pullMergedAsOf !== undefined;
       const freshEnough =
-        outcome !== undefined && outcome.kind === 'more' && flight.pullMergedAsOf !== undefined
+        outcome !== undefined &&
+        flight.pullMergedAsOf !== undefined &&
+        (outcome.kind === 'more' || mergedRetry)
           ? entry.asOf === flight.pullMergedAsOf
           : flight.asked > entry.asOf;
       const accepted = Exit.isSuccess(exit) && !outdated && !entry.writing && freshEnough;
@@ -556,14 +570,19 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       const prev = Option.isSome(entry.base) ? (entry.base.value as PullDataValue).items : EMPTY_ARRAY;
       const nextData: PullDataValue =
         resolvedOutcome.kind === 'reset'
-          ? resolvedOutcome.data!
+          ? mergedRetry
+            ? { items: [...prev, ...(resolvedOutcome.tailItems ?? EMPTY_ARRAY)], done: resolvedOutcome.done }
+            : resolvedOutcome.data!
           : resolvedOutcome.done
             ? { items: prev, done: true }
             : { items: [...prev, ...resolvedOutcome.chunk!], done: false };
+      const seededItems = mergedRetry
+        ? (resolvedOutcome.tailItems ?? EMPTY_ARRAY)
+        : resolvedOutcome.seededItems;
       let seeds: ReadonlyArray<SeedWrite> = EMPTY_ARRAY;
-      if (entry.op.seeds !== undefined && resolvedOutcome.seededItems.length > 0) {
+      if (entry.op.seeds !== undefined && seededItems.length > 0) {
         try {
-          seeds = entry.op.seeds(resolvedOutcome.seededItems, entry.key);
+          seeds = entry.op.seeds(seededItems, entry.key);
         } catch (error) {
           const dieExit = Exit.die(error);
           exit = dieExit;
@@ -632,11 +651,13 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       batcher.markChanged(entry);
       const before = entry.freshUntil;
       const writeAsOf =
-        resolvedOutcome.kind === 'more' && flight.pullMergedAsOf !== undefined
+        flight.pullMergedAsOf !== undefined && (resolvedOutcome.kind === 'more' || mergedRetry)
           ? flight.pullMergedAsOf
           : flight.asked;
       write(entry, nextData, writeAsOf);
-      if (resolvedOutcome.kind === 'more' && before < entry.freshUntil) entry.freshUntil = before;
+      if ((resolvedOutcome.kind === 'more' || mergedRetry) && before < entry.freshUntil) {
+        entry.freshUntil = before;
+      }
       link(entry, resolvedOutcome.kind === 'more' ? mergeReads(entry.reads, flight.reads) : flight.reads);
       for (const source of flight.reads.keys()) if (source.freshUntil < entry.freshUntil) entry.freshUntil = source.freshUntil;
       capReaders(entry);
@@ -676,12 +697,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
           break;
         }
       }
-      const outcome = Exit.isSuccess(exit) ? (exit.value as PullOutcome) : undefined;
-      const freshEnough =
-        outcome !== undefined && outcome.kind === 'more' && flight.pullMergedAsOf !== undefined
-          ? entry.asOf === flight.pullMergedAsOf
-          : flight.asked > entry.asOf;
-      const accepted = Exit.isSuccess(exit) && !outdated && !entry.writing && freshEnough;
+      const accepted = Exit.isSuccess(exit) && !outdated && !entry.writing && flight.asked > entry.asOf;
       let seeds: ReadonlyArray<SeedWrite> = EMPTY_ARRAY;
       if (accepted && entry.op.seeds !== undefined && entry.op.kind !== 'live') {
         try {

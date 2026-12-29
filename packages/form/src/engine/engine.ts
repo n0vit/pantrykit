@@ -211,19 +211,10 @@ const shouldRun = <I>(
   last: Option.Option<Seen<I>>,
   value: unknown,
   input: I
-): boolean => {
-  if (Option.isNone(last)) {
-    return !Option.exists(
-      state,
-      (s) => (s._tag === 'Settled' || s._tag === 'Failed') && Equal.equals(s.for, value)
-    );
-  }
-  return (
-    !Equal.equals(last.value.value, value) ||
-    (Option.exists(state, (s) => s._tag === 'Failed' && Equal.equals(s.for, value)) &&
-      !Equal.equals(last.value.input, input))
-  );
-};
+): boolean =>
+  !Option.exists(last, (seen) => Equal.equals(seen.value, value)) ||
+  (Option.exists(state, (s) => s._tag === 'Failed' && Equal.equals(s.for, value)) &&
+    !Option.exists(last, (seen) => Equal.equals(seen.input, input)));
 
 const EMPTY_SET: ReadonlySet<number> = new Set();
 
@@ -269,6 +260,8 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
   let pluginsDeferred = internal?.deferPlugins === true;
   let pendingPluginCalls: Array<(plugin: FormPlugin<I, O>) => void> | undefined;
   let activeFibers: FiberMap.FiberMap<CheckId> | undefined;
+  const checkSeen = new Map<CheckId, Seen<I>>();
+  const rowCheckSeen = new Map<RowCheck<I, unknown, unknown>, Map<CheckId, Seen<I>>>();
 
   const emitPlugins = (call: (plugin: FormPlugin<I, O>) => void): void => {
     if (plugins.length === 0) return;
@@ -281,12 +274,19 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
 
   const flushPlugins = (): void => {
     if (!pluginsDeferred) return;
-    pluginsDeferred = false;
-    const queued = pendingPluginCalls;
-    pendingPluginCalls = undefined;
-    if (queued === undefined || plugins.length === 0) return;
-    for (let i = 0; i < queued.length; i++) {
-      notifyPlugins(plugins, batcher.guard, queued[i]!);
+    try {
+      while (pendingPluginCalls !== undefined && pendingPluginCalls.length > 0) {
+        const queued = pendingPluginCalls;
+        pendingPluginCalls = undefined;
+        if (plugins.length > 0) {
+          for (let i = 0; i < queued.length; i++) {
+            notifyPlugins(plugins, batcher.guard, queued[i]!);
+          }
+        }
+      }
+    } finally {
+      pendingPluginCalls = undefined;
+      pluginsDeferred = false;
     }
   };
 
@@ -489,12 +489,15 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
         Option.isSome(selected) ? Result.succeed(selected.value) : Result.failVoid
       ),
       Stream.mapAccum(
-        () => Option.none<Seen<I>>(),
-        (seen, { m, input, value }) =>
-          [
-            Option.some({ value, input }),
+        () => Option.fromUndefinedOr(checkSeen.get(check.id)),
+        (seen, { m, input, value }) => {
+          const next: Seen<I> = { value, input };
+          checkSeen.set(check.id, next);
+          return [
+            Option.some(next),
             shouldRun(FormModel.checkState(m, check.id), seen, value, input) ? [value] : [],
-          ] as const
+          ] as const;
+        }
       )
     );
   };
@@ -510,7 +513,12 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
 
   const watchRows = (check: RowCheck<I, unknown, unknown>, fibers: FiberMap.FiberMap<CheckId>) =>
     Effect.gen(function* () {
-      const seen = new Map<CheckId, Seen<I>>();
+      let seen = rowCheckSeen.get(check);
+      if (seen === undefined) {
+        seen = new Map<CheckId, Seen<I>>();
+        rowCheckSeen.set(check, seen);
+      }
+      const seenMap = seen;
       const delay = check.debounce ?? DEFAULT_DEBOUNCE;
       let lastTree: Tree | undefined;
 
@@ -523,11 +531,11 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
             const state = FormModel.checkState(m, instance.id);
             const should = shouldRun(
               state,
-              Option.fromUndefinedOr(seen.get(instance.id)),
+              Option.fromUndefinedOr(seenMap.get(instance.id)),
               value,
               input
             );
-            seen.set(instance.id, { value, input });
+            seenMap.set(instance.id, { value, input });
             return should
               ? FiberMap.run(
                   fibers,
@@ -551,10 +559,10 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
           const live = new Set<CheckId>();
           for (let i = 0; i < instances.length; i++) live.add(instances[i]!.id);
           const gone: Array<CheckId> = [];
-          for (const id of seen.keys()) {
+          for (const id of seenMap.keys()) {
             if (!live.has(id)) gone.push(id);
           }
-          for (let i = 0; i < gone.length; i++) seen.delete(gone[i]!);
+          for (let i = 0; i < gone.length; i++) seenMap.delete(gone[i]!);
           return Effect.forEach(gone, (id) => FiberMap.remove(fibers, id), {
             discard: true,
           }).pipe(
@@ -569,11 +577,23 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
       );
     });
 
+  const pruneSeen = (m: FormModel<I>, map: Map<CheckId, Seen<I>>): void => {
+    for (const [id, seen] of map) {
+      const keep = Option.exists(
+        FormModel.checkState(m, id),
+        (s) => (s._tag === 'Settled' || s._tag === 'Failed') && Equal.equals(s.for, seen.value)
+      );
+      if (!keep) map.delete(id);
+    }
+  };
+
   const attachChecks: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     batcher.run(() => {
       const prev = model.current();
       const next = FormModel.resumeChecks(prev);
       if (next !== prev) publish(next, Option.none());
+      pruneSeen(next, checkSeen);
+      for (const map of rowCheckSeen.values()) pruneSeen(next, map);
     });
     const fibers = yield* FiberMap.make<CheckId>();
     activeFibers = fibers;

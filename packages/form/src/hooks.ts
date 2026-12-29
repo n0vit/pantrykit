@@ -388,14 +388,25 @@ export const useForm = <S extends Schema.Codec<unknown, unknown>>(
   type I = S['Encoded'];
   type O = S['Type'];
   const entryRef = useRef<FormEntry<I, O> | undefined>(undefined);
-  const entry =
-    entryRef.current !== undefined && entryRef.current.schema === schema
-      ? entryRef.current
-      : createFormEntry(schema, options);
+  if (entryRef.current === undefined) {
+    entryRef.current = createFormEntry(schema, options);
+  }
+  const pendingRef = useRef<FormEntry<I, O> | undefined>(undefined);
+  let entry: FormEntry<I, O>;
+  if (entryRef.current.schema === schema) {
+    pendingRef.current = undefined;
+    entry = entryRef.current;
+  } else if (pendingRef.current !== undefined && pendingRef.current.schema === schema) {
+    entry = pendingRef.current;
+  } else {
+    entry = createFormEntry(schema, options);
+    pendingRef.current = entry;
+  }
   const source = options?.source;
 
   useIsomorphicLayoutEffect(() => {
     entryRef.current = entry;
+    if (pendingRef.current === entry) pendingRef.current = undefined;
   }, [entry]);
 
   useEffect(() => {
@@ -493,51 +504,58 @@ export function useSubmit<O, A, E>(
   save: (value: O) => Effect.Effect<A, E, never>,
   options?: Omit<UseSubmitOptions<A, E, never, never>, 'run'> & { readonly run?: never }
 ): UseSubmitResult<A, E>;
+export function useSubmit<O, A, E, RE = never>(
+  form: FormBound & SubmitApi<O>,
+  save: (value: O) => Effect.Effect<A, E, never>,
+  options: UseSubmitOptions<A, E, never, RE>
+): UseSubmitResult<A, E | RE>;
 export function useSubmit<O, A, E, R, RE = never>(
   form: FormBound & SubmitApi<O>,
   save: (value: O) => Effect.Effect<A, E, R>,
   options: UseSubmitOptions<A, E, R, RE> & { readonly run: FormEffectRunner<R, RE> }
 ): UseSubmitResult<A, E | RE>;
-export function useSubmit<O, A, E, R, RE = never>(
+export function useSubmit<O, A, E, R = never, RE = never>(
   form: FormBound & SubmitApi<O>,
   save: (value: O) => Effect.Effect<A, E, R>,
-  options?: UseSubmitOptions<A, E, R, RE>
+  options?: UseSubmitOptions<A, E, never, RE> | UseSubmitOptions<A, E, R, RE>
 ): UseSubmitResult<A, E | RE> {
   const state = useSubmitState(form);
-  const lifetimeRef = useRef({ active: false });
-  const latest = useRef({
-    save,
-    run: options?.run,
-    onSuccess: options?.onSuccess,
-    onFailure: options?.onFailure,
-  });
-  useIsomorphicLayoutEffect(() => {
-    latest.current = {
+  const slot = useMemo(
+    () => ({
+      form,
+      lifetime: { active: true },
       save,
       run: options?.run,
       onSuccess: options?.onSuccess,
       onFailure: options?.onFailure,
-    };
+    }),
+    [form]
+  );
+  useIsomorphicLayoutEffect(() => {
+    slot.save = save;
+    slot.run = options?.run;
+    slot.onSuccess = options?.onSuccess;
+    slot.onFailure = options?.onFailure;
   });
   useIsomorphicLayoutEffect(() => {
-    const lifetime = { active: true };
-    lifetimeRef.current = lifetime;
+    const lifetime = slot.lifetime.active ? slot.lifetime : { active: true };
+    slot.lifetime = lifetime;
     return () => {
       lifetime.active = false;
     };
-  }, [form]);
+  }, [slot]);
 
   const submit = useCallback((): Promise<
     Exit.Exit<A, E | RE | FormNotReady | FormInvalid | FormSaving>
   > => {
-    const capturedForm = form;
     const {
+      form: capturedForm,
       save: capturedSave,
       run: capturedRun,
       onSuccess: capturedOnSuccess,
       onFailure: capturedOnFailure,
-    } = latest.current;
-    const capturedLifetime = lifetimeRef.current;
+      lifetime: capturedLifetime,
+    } = slot;
 
     type SubmitExit = Exit.Exit<A, E | RE | FormNotReady | FormInvalid | FormSaving>;
     let promise: Promise<SubmitExit>;
@@ -545,7 +563,7 @@ export function useSubmit<O, A, E, R, RE = never>(
       const eff = capturedForm.submit((value) => capturedSave(value));
       const raw =
         capturedRun !== undefined
-          ? capturedRun(eff)
+          ? (capturedRun as FormEffectRunner<R, RE>)(eff)
           : Effect.runPromiseExit(
               eff as Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving>
             );
@@ -571,7 +589,7 @@ export function useSubmit<O, A, E, R, RE = never>(
       }
       return exit;
     });
-  }, [form]);
+  }, [slot]);
 
   const onSubmit = useCallback(
     (event: { readonly preventDefault: () => void }) => {
