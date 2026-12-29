@@ -7,7 +7,7 @@
 import { useAtomValue } from '@effect/atom-react';
 import { Cause, Effect, Equal, Exit, Option, Scope, type Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   atomsOf,
   type FieldMeta,
@@ -20,12 +20,12 @@ import {
   sourceStatusOf,
   submitStateOf,
 } from './atoms.ts';
-import type { Draft } from './engine/draft.ts';
 import {
   type FieldApi,
   type FieldRef,
-  Form,
   type FormApi,
+  makeDetached,
+  type ManagedForm,
   type SubmitApi,
 } from './engine/engine.ts';
 import type { FieldStatus, FormOptions, SubmitState } from './engine/model.ts';
@@ -326,18 +326,17 @@ export interface UseFormOptions<I, O> extends FormOptions<I, O> {
 
 interface FormEntry<I, O> {
   readonly schema: Schema.Codec<unknown, unknown>;
-  readonly scope: Scope.Closeable;
+  readonly managed: ManagedForm<I, O>;
   readonly form: FormApi<I, O>;
   lastSource: LastSource;
+  scope: Scope.Closeable | undefined;
   mounted: boolean;
-  closed: boolean;
   closeTimer: ReturnType<typeof setTimeout> | undefined;
 }
 
 const createFormEntry = <S extends Schema.Codec<unknown, unknown>>(
   schema: S,
-  options: UseFormOptions<S['Encoded'], S['Type']> | undefined,
-  prevDraft?: Option.Option<Draft<S['Encoded']>>
+  options: UseFormOptions<S['Encoded'], S['Type']> | undefined
 ): FormEntry<S['Encoded'], S['Type']> => {
   type I = S['Encoded'];
   type O = S['Type'];
@@ -351,11 +350,9 @@ const createFormEntry = <S extends Schema.Codec<unknown, unknown>>(
           ...(options.rowChecks !== undefined ? { rowChecks: options.rowChecks } : {}),
           ...(options.plugins !== undefined ? { plugins: options.plugins } : {}),
         };
-  const scope = Effect.runSync(Scope.make());
-  const form = Effect.runSync(Form.make(schema, formOptions).pipe(Scope.provide(scope)));
-  if (prevDraft !== undefined && Option.isSome(prevDraft)) {
-    Effect.runSync(form.seed(prevDraft.value.tree.value));
-  } else if (options?.initial !== undefined && options.initial !== 'unseeded') {
+  const managed = makeDetached(schema, formOptions, { deferPlugins: true });
+  const { form } = managed;
+  if (options?.initial !== undefined && options.initial !== 'unseeded') {
     Effect.runSync(form.seed(options.initial));
   } else if (options?.initial === undefined && !(options !== undefined && 'source' in options)) {
     Effect.runSync(form.seed(FormSchema.empty(schema)));
@@ -363,11 +360,11 @@ const createFormEntry = <S extends Schema.Codec<unknown, unknown>>(
   const lastSource = applySource(form, options?.source, NONE_SOURCE);
   return {
     schema,
-    scope,
+    managed,
     form,
     lastSource,
+    scope: undefined,
     mounted: false,
-    closed: false,
     closeTimer: undefined,
   };
 };
@@ -391,46 +388,47 @@ export const useForm = <S extends Schema.Codec<unknown, unknown>>(
   type I = S['Encoded'];
   type O = S['Type'];
   const entryRef = useRef<FormEntry<I, O> | undefined>(undefined);
-  const optionsRef = useRef(options);
-  optionsRef.current = options;
-  const [, setGen] = useState(0);
-
-  if (entryRef.current === undefined || entryRef.current.schema !== schema) {
-    entryRef.current = createFormEntry(schema, options);
-  }
-  const entry = entryRef.current;
+  const entry =
+    entryRef.current !== undefined && entryRef.current.schema === schema
+      ? entryRef.current
+      : createFormEntry(schema, options);
   const source = options?.source;
+
+  useIsomorphicLayoutEffect(() => {
+    entryRef.current = entry;
+  }, [entry]);
 
   useEffect(() => {
     if (entry.closeTimer !== undefined) {
       clearTimeout(entry.closeTimer);
       entry.closeTimer = undefined;
     }
-    if (entry.closed) {
-      const rebuilt = createFormEntry(
-        schema,
-        optionsRef.current,
-        entry.form.model.current().draft
-      );
-      entryRef.current = rebuilt;
-      setGen((n) => n + 1);
-      return;
-    }
     entry.mounted = true;
+    entry.managed.flushPlugins();
+    if (entry.scope === undefined) {
+      const scope = Effect.runSync(Scope.make());
+      try {
+        Effect.runSync(entry.managed.attachChecks.pipe(Scope.provide(scope)));
+      } catch (error) {
+        void Effect.runPromise(Scope.close(scope, Exit.void));
+        throw error;
+      }
+      entry.scope = scope;
+    }
     return () => {
       entry.mounted = false;
       entry.closeTimer = setTimeout(() => {
         entry.closeTimer = undefined;
-        if (!entry.mounted && !entry.closed) {
-          entry.closed = true;
-          void Effect.runPromise(Scope.close(entry.scope, Exit.void));
+        if (!entry.mounted && entry.scope !== undefined) {
+          const scope = entry.scope;
+          entry.scope = undefined;
+          void Effect.runPromise(Scope.close(scope, Exit.void));
         }
       }, 0);
     };
-  }, [entry, schema]);
+  }, [entry]);
 
   useEffect(() => {
-    if (entry.closed) return;
     entry.lastSource = applySource(entry.form, source, entry.lastSource);
   }, [entry, source]);
 
@@ -493,7 +491,7 @@ export interface UseSubmitResult<A, E> {
 export function useSubmit<O, A, E>(
   form: FormBound & SubmitApi<O>,
   save: (value: O) => Effect.Effect<A, E, never>,
-  options?: Omit<UseSubmitOptions<A, E, never, never>, 'run'>
+  options?: Omit<UseSubmitOptions<A, E, never, never>, 'run'> & { readonly run?: never }
 ): UseSubmitResult<A, E>;
 export function useSubmit<O, A, E, R, RE = never>(
   form: FormBound & SubmitApi<O>,
@@ -506,6 +504,7 @@ export function useSubmit<O, A, E, R, RE = never>(
   options?: UseSubmitOptions<A, E, R, RE>
 ): UseSubmitResult<A, E | RE> {
   const state = useSubmitState(form);
+  const lifetimeRef = useRef({ active: false });
   const latest = useRef({
     save,
     run: options?.run,
@@ -520,21 +519,55 @@ export function useSubmit<O, A, E, R, RE = never>(
       onFailure: options?.onFailure,
     };
   });
+  useIsomorphicLayoutEffect(() => {
+    const lifetime = { active: true };
+    lifetimeRef.current = lifetime;
+    return () => {
+      lifetime.active = false;
+    };
+  }, [form]);
 
   const submit = useCallback((): Promise<
     Exit.Exit<A, E | RE | FormNotReady | FormInvalid | FormSaving>
   > => {
-    const eff = form.submit((value) => latest.current.save(value));
-    const runner = latest.current.run;
-    const promise =
-      runner !== undefined
-        ? runner(eff)
-        : Effect.runPromiseExit(eff as Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving>);
+    const capturedForm = form;
+    const {
+      save: capturedSave,
+      run: capturedRun,
+      onSuccess: capturedOnSuccess,
+      onFailure: capturedOnFailure,
+    } = latest.current;
+    const capturedLifetime = lifetimeRef.current;
+
+    type SubmitExit = Exit.Exit<A, E | RE | FormNotReady | FormInvalid | FormSaving>;
+    let promise: Promise<SubmitExit>;
+    try {
+      const eff = capturedForm.submit((value) => capturedSave(value));
+      const raw =
+        capturedRun !== undefined
+          ? capturedRun(eff)
+          : Effect.runPromiseExit(
+              eff as Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving>
+            );
+      promise = Promise.resolve(raw).then(
+        (exit) => exit as SubmitExit,
+        (error) => Exit.die(error) as SubmitExit
+      );
+    } catch (error) {
+      promise = Promise.resolve(Exit.die(error) as SubmitExit);
+    }
+
     return promise.then((exit) => {
-      if (Exit.isSuccess(exit)) {
-        latest.current.onSuccess?.(exit.value);
-      } else {
-        latest.current.onFailure?.(exit.cause);
+      if (capturedLifetime.active) {
+        try {
+          if (Exit.isSuccess(exit)) {
+            capturedOnSuccess?.(exit.value);
+          } else {
+            capturedOnFailure?.(exit.cause);
+          }
+        } catch (error) {
+          Effect.runFork(Effect.logError('useSubmit callback threw', error));
+        }
       }
       return exit;
     });

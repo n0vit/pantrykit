@@ -203,7 +203,7 @@ Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` 
 | `watchFrom` | `op.watchFrom(keys, { keepPrevious?, onNone? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching (`onNone: 'reset'` default emits `Initial`; `onNone: 'keep'` retains the last settled `Success` or `Failure` with `waiting: false`). |
 | `set` / `update` | `op.set(key, v)` / `op.update(key, (prev) => next)` | Writes a confirmed value straight into cache (`update` only if present). |
 | `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds` (queries and `Data.seeded`). |
-| `patch` / `patchAll` | `op.patch(key, fn)` / `op.patchAll(fn): Seed<S>` | In-place confirmed `base` patch inside `seeds` (queries and `Data.pull`). Commits optimistic edits without refetching or re-pulling open streams (falls back to `expire` on overlapping non-serial writes or throwing patches). |
+| `patch` / `patchAll` | `op.patch(key, fn)` / `op.patchAll(fn): Seed<S>` | In-place confirmed `base` patch inside `seeds` (queries and `Data.pull`). Commits optimistic edits without refetching or re-pulling open streams (falls back to `expire` on non-seeded targets for overlapping non-serial writes or throwing patches). |
 | `edit` / `editAll` | `op.edit(key, fn)` / `op.editAll(fn)` | Constructors used inside `optimistic`; concurrent patches fold and roll back independently. |
 | `at` / `where` | `op.at(key)` / `op.where(pred)` / bare `op` | Builds typed invalidation targets for `invalidates` or `Data.invalidate`. |
 | `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch?: Duration.Input }?)` | Watched entries refetch immediately (bounded by `awaitRefetch`, or `Infinity` for unbounded waits); unwatched ones mark stale. |

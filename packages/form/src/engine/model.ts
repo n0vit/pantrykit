@@ -456,6 +456,10 @@ const stopChecks = <I>(m: FormModel<I>): FormModel<I> => {
   const checks = Checks.stop(m.checks);
   return checks === m.checks ? m : { ...m, revision: m.revision + 1, checks };
 };
+const resumeChecks = <I>(m: FormModel<I>): FormModel<I> => {
+  const checks = Checks.resume(m.checks);
+  return checks === m.checks ? m : { ...m, revision: m.revision + 1, checks };
+};
 
 const fromDraft = <I, A>(m: FormModel<I>, read: (d: Draft<I>) => A, fallback: A): A =>
   Option.match(m.draft, { onNone: () => fallback, onSome: read });
@@ -575,6 +579,7 @@ export const FormModel = {
   checkSettled,
   checkFailed,
   stopChecks,
+  resumeChecks,
   revision,
   input,
   initial,

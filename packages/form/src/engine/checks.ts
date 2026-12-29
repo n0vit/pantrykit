@@ -29,6 +29,22 @@ const settled = (id: CheckId, value: unknown, issue: Option.Option<FieldIssue>) 
   withState(id, { _tag: 'Settled', for: value, issue });
 const failed = (id: CheckId, value: unknown) => withState(id, { _tag: 'Failed', for: value });
 const stop = (checks: Checks): Checks => (checks.stopped ? checks : { ...checks, stopped: true });
+const resume = (checks: Checks): Checks => {
+  let hasRunning = false;
+  for (const state of checks.states.values()) {
+    if (state._tag === 'Running') {
+      hasRunning = true;
+      break;
+    }
+  }
+  if (!checks.stopped && !hasRunning) return checks;
+  if (!hasRunning) return { ...checks, stopped: false };
+  const states = new Map(checks.states);
+  for (const [id, state] of states) {
+    if (state._tag === 'Running') states.delete(id);
+  }
+  return { states, stopped: false };
+};
 
 const rowInstanceCache = new WeakMap<
   Tree,
@@ -193,6 +209,7 @@ export const Checks = {
   settled,
   failed,
   stop,
+  resume,
   prune,
   rowCheckInstances,
   issues,

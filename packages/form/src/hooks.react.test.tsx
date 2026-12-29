@@ -1,15 +1,17 @@
 import { RegistryProvider } from '@effect/atom-react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { Context, Effect, Exit, Option, Schema } from 'effect';
+import { Context, Deferred, Effect, Exit, Option, Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import * as React from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
-import type { FieldApi } from './engine/engine.ts';
+import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
+import type { FieldIssue } from './errors.ts';
+import type { FieldApi, FormApi } from './engine/engine.ts';
 import { Form } from './engine/engine.ts';
 import {
   type FormEffectRunner,
   useField,
   type UseFieldResult,
+  useFieldRows,
   useForm,
   useSubmit,
 } from './hooks.ts';
@@ -518,5 +520,443 @@ describe('useForm & useSubmit (StrictMode)', () => {
     await waitFor(() => {
       expect(outcomes).toEqual(['fail', 'ok:local:Ada', 'ok:saved:Ada']);
     });
+  });
+
+  it('preserves edits, baseline, dirty state, row identities, and resumes checks across Activity hide/reveal', async () => {
+    const ActivityDoc = Schema.Struct({
+      name: Schema.String.check(Schema.isMinLength(2)),
+      items: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          label: Schema.String,
+        })
+      ),
+    }).pipe(
+      FormSchema.fromStruct((f) => ({
+        ...f,
+        items: f.items.pipe(FormSchema.rows({ id: (r) => Option.getOrElse(r.id, () => '') })),
+      }))
+    );
+
+    let checkRuns: Array<string> = [];
+    let releasedCheck: Deferred.Deferred<Option.Option<FieldIssue>> | undefined;
+    const checks = [
+      {
+        id: 'unique-name',
+        path: Form.make(ActivityDoc).pipe(
+          Effect.map((f) => f.field('name').path),
+          Effect.scoped,
+          Effect.runSync
+        ),
+        debounce: '5 millis' as const,
+        select: (input: typeof ActivityDoc.Encoded) => Option.getOrElse(input.name, () => ''),
+        run: (val: string) => {
+          checkRuns.push(val);
+          if (val === 'pending') {
+            return Effect.suspend(() => {
+              releasedCheck = Deferred.makeUnsafe();
+              return Deferred.await(releasedCheck);
+            });
+          }
+          return Effect.succeed(Option.none());
+        },
+      },
+    ];
+
+    function WithSource({
+      source,
+    }: {
+      readonly source: Option.Option<typeof ActivityDoc.Type>;
+    }) {
+      const form = useForm(ActivityDoc, {
+        source,
+        checks,
+      });
+      const name = useField(form.field('name'));
+      const rows = useFieldRows(form.field('items'));
+      return (
+        <div>
+          <input
+            aria-label="doc-name"
+            value={Option.getOrElse(Option.flatten(name.value), () => '')}
+            onChange={(e) => name.set(e.target.value ? Option.some(e.target.value) : Option.none())}
+          />
+          <span data-testid="doc-dirty">{String(name.isDirty)}</span>
+          <span data-testid="doc-initial">
+            {Option.getOrElse(
+              Option.flatMap(form.model.current().draft, (d) => d.initial.value.name),
+              () => ''
+            )}
+          </span>
+          <span data-testid="row-keys">{rows.map((r) => r.key).join(',')}</span>
+          <span data-testid="row-labels">
+            {rows
+              .map((r) =>
+                Option.getOrElse(
+                  Option.flatten(
+                    Option.flatMap(form.model.current().draft, (d) =>
+                      Option.fromUndefinedOr(
+                        d.tree.value.items.find(
+                          (item) => Option.getOrElse(item.id, () => '') === r.key
+                        )?.label
+                      )
+                    )
+                  ),
+                  () => ''
+                )
+              )
+              .join(',')}
+          </span>
+        </div>
+      );
+    }
+
+    function WithoutSource() {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Original'), nickname: Option.some('Nick') },
+      });
+      const name = useField(form.field('name'));
+      return (
+        <div>
+          <input
+            aria-label="plain-name"
+            value={Option.getOrElse(Option.flatten(name.value), () => '')}
+            onChange={(e) => name.set(e.target.value ? Option.some(e.target.value) : Option.none())}
+          />
+          <span data-testid="plain-dirty">{String(name.isDirty)}</span>
+          <span data-testid="plain-initial">
+            {Option.getOrElse(
+              Option.flatMap(form.model.current().draft, (d) => d.initial.value.name),
+              () => ''
+            )}
+          </span>
+        </div>
+      );
+    }
+
+    const src1 = Option.some({ name: 'server', items: [{ id: 'r1', label: 'Alpha' }] });
+    const src2 = Option.some({ name: 'server-v2', items: [{ id: 'r1', label: 'Alpha' }] });
+
+    function Host({
+      visible,
+      source,
+    }: {
+      readonly visible: boolean;
+      readonly source: Option.Option<typeof ActivityDoc.Type>;
+    }) {
+      return (
+        <React.Activity mode={visible ? 'visible' : 'hidden'}>
+          <WithSource source={source} />
+          <WithoutSource />
+        </React.Activity>
+      );
+    }
+
+    const view = render(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={true} source={src1} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+
+    const initialRowKey = screen.getByTestId('row-keys').textContent;
+    expect(initialRowKey).toBeTruthy();
+    expect(screen.getByTestId('doc-initial').textContent).toBe('server');
+
+    await waitFor(() => {
+      expect(checkRuns).toContain('server');
+    });
+
+    // Edit both forms, then trigger a pending async check before hiding Activity.
+    act(() => {
+      fireEvent.change(screen.getByLabelText('doc-name'), { target: { value: 'local' } });
+      fireEvent.change(screen.getByLabelText('plain-name'), { target: { value: 'Edited' } });
+    });
+    expect(screen.getByTestId('doc-dirty').textContent).toBe('true');
+    expect(screen.getByTestId('plain-dirty').textContent).toBe('true');
+
+    // Wait for 'local' check to settle before checking pending interruption.
+    await waitFor(() => {
+      expect(checkRuns).toContain('local');
+    });
+    const localRunsBeforeHide = checkRuns.filter((x) => x === 'local').length;
+
+    // Hide Activity past the cleanup timer (0ms).
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={false} source={src1} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 35));
+
+    // Reveal Activity: local edits, original baseline, isDirty, and row identities must survive.
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={true} source={src1} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    expect((screen.getByLabelText('doc-name') as HTMLInputElement).value).toBe('local');
+    expect(screen.getByTestId('doc-dirty').textContent).toBe('true');
+    expect(screen.getByTestId('doc-initial').textContent).toBe('server');
+    expect(screen.getByTestId('row-keys').textContent).toBe(initialRowKey);
+    expect((screen.getByLabelText('plain-name') as HTMLInputElement).value).toBe('Edited');
+    expect(screen.getByTestId('plain-dirty').textContent).toBe('true');
+    expect(screen.getByTestId('plain-initial').textContent).toBe('Original');
+
+    // Already-settled check does not needlessly re-run on reveal.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(checkRuns.filter((x) => x === 'local').length).toBe(localRunsBeforeHide);
+
+    // Newer source snapshot after reveal still updates baseline while preserving local edit.
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={true} source={src2} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    expect((screen.getByLabelText('doc-name') as HTMLInputElement).value).toBe('local');
+    expect(screen.getByTestId('doc-dirty').textContent).toBe('true');
+
+    // Interrupted in-flight check resumes on next reveal.
+    act(() => {
+      fireEvent.change(screen.getByLabelText('doc-name'), { target: { value: 'pending' } });
+    });
+    await waitFor(() => {
+      expect(checkRuns.filter((x) => x === 'pending').length).toBe(1);
+    });
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={false} source={src2} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    view.rerender(
+      <React.StrictMode>
+        <RegistryProvider>
+          <Host visible={true} source={src2} />
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    await waitFor(() => {
+      expect(checkRuns.filter((x) => x === 'pending').length).toBe(2);
+    });
+    void releasedCheck;
+  });
+
+  it('starts zero check fibers and emits zero plugin callbacks on abandoned Suspense render', async () => {
+    let checkStarted = 0;
+    let pluginEvents = 0;
+    const never = new Promise<never>(() => {});
+    const namePath = Effect.runSync(
+      Form.make(Profile).pipe(
+        Effect.map((f) => f.field('name').path),
+        Effect.scoped
+      )
+    );
+    const checks = [
+      {
+        id: 'suspense-check',
+        path: namePath,
+        debounce: '0 millis' as const,
+        select: (input: typeof Profile.Encoded) => Option.getOrElse(input.name, () => ''),
+        run: () =>
+          Effect.sync(() => {
+            checkStarted++;
+            return Option.none();
+          }),
+      },
+    ];
+    const plugin = {
+      name: 'spy',
+      onEvent: () => {
+        pluginEvents++;
+      },
+      onFact: () => {
+        pluginEvents++;
+      },
+    };
+
+    function SuspendedEditor() {
+      useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+        checks,
+        plugins: [plugin],
+      });
+      throw never;
+      return null;
+    }
+
+    const view = render(
+      <React.StrictMode>
+        <RegistryProvider>
+          <React.Suspense fallback={<span data-testid="fb">loading</span>}>
+            <SuspendedEditor />
+          </React.Suspense>
+        </RegistryProvider>
+      </React.StrictMode>
+    );
+    expect(screen.getByTestId('fb').textContent).toBe('loading');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    view.unmount();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(checkStarted).toBe(0);
+    expect(pluginEvents).toBe(0);
+  });
+
+  it('captures form, save, runner, and callbacks on submit and suppresses callbacks after switch or unmount', async () => {
+    const formA = Effect.runSync(Form.make(Profile).pipe(Effect.scoped));
+    const formB = Effect.runSync(Form.make(Profile).pipe(Effect.scoped));
+    Effect.runSync(formA.seed({ name: Option.some('Alice'), nickname: Option.some('AA') }));
+    Effect.runSync(formB.seed({ name: Option.some('Bob'), nickname: Option.some('BB') }));
+
+    const saved: Array<string> = [];
+    const callbacks: Array<string> = [];
+    let releaseRunner: (() => void) | undefined;
+    const gatedRunner: FormEffectRunner = (eff) =>
+      new Promise((resolve) => {
+        releaseRunner = () => {
+          void Effect.runPromiseExit(eff).then(resolve);
+        };
+      });
+
+    let triggerSubmit: (() => Promise<Exit.Exit<unknown, unknown>>) | undefined;
+    function Editor({
+      form,
+      label,
+    }: {
+      readonly form: FormApi<typeof Profile.Encoded, typeof Profile.Type>;
+      readonly label: string;
+    }) {
+      const submit = useSubmit(
+        form,
+        (values) =>
+          Effect.sync(() => {
+            saved.push(`${label}:${values.name}`);
+            return `${label}:${values.name}`;
+          }),
+        {
+          run: gatedRunner,
+          onSuccess: (v) => callbacks.push(`${label}:ok:${v}`),
+          onFailure: () => callbacks.push(`${label}:fail`),
+        }
+      );
+      triggerSubmit = submit.submit;
+      return <span data-testid="editor">{label}</span>;
+    }
+
+    const view = render(
+      <RegistryProvider>
+        <Editor form={formA} label="A" />
+      </RegistryProvider>
+    );
+
+    // Start submit on A, switch to B before runner completes, then release runner.
+    const inFlight = triggerSubmit!();
+    view.rerender(
+      <RegistryProvider>
+        <Editor form={formB} label="B" />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      releaseRunner!();
+      await inFlight;
+    });
+    expect(saved).toEqual(['A:Alice']);
+    expect(callbacks).toEqual([]);
+
+    // Start submit on B, unmount before runner completes, then release runner.
+    const inFlightB = triggerSubmit!();
+    view.unmount();
+    releaseRunner!();
+    const exitB = await inFlightB;
+    expect(Exit.isSuccess(exitB)).toBe(true);
+    expect(saved).toEqual(['A:Alice', 'B:Bob']);
+    expect(callbacks).toEqual([]);
+  });
+
+  it('normalizes throwing/rejecting runners into defect Exits, contains throwing callbacks, and preserves runner error types', async () => {
+    const syncThrowRunner: FormEffectRunner = () => {
+      throw new Error('sync runner boom');
+    };
+    const rejectingRunner: FormEffectRunner = () => Promise.reject(new Error('async runner boom'));
+    const typedRunner: FormEffectRunner<never, 'runner_error'> = (eff) =>
+      Effect.runPromiseExit(eff);
+
+    const results: Array<Exit.Exit<unknown, unknown>> = [];
+    let handlers:
+      | {
+          readonly syncThrow: () => Promise<Exit.Exit<string, unknown>>;
+          readonly rejectRun: () => Promise<Exit.Exit<string, unknown>>;
+          readonly throwOk: () => Promise<Exit.Exit<string, unknown>>;
+          readonly throwFail: () => Promise<Exit.Exit<string, unknown>>;
+        }
+      | undefined;
+
+    function Probe() {
+      const validForm = useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+      });
+      const invalidForm = useForm(Profile, {
+        initial: { name: Option.some('A'), nickname: Option.some('Ok') },
+      });
+      const saveOk = (v: typeof Profile.Type) => Effect.succeed(v.name);
+
+      // Type-level overload check: stored options variable with `run` preserves 'runner_error'.
+      const storedOpts = { run: typedRunner, onSuccess: () => {} };
+      const stored = useSubmit(validForm, saveOk, storedOpts);
+      const inline = useSubmit(validForm, saveOk, { run: typedRunner, onSuccess: () => {} });
+      const noRun = useSubmit(validForm, saveOk, { onSuccess: () => {} });
+      type ErrOf<T> = T extends Promise<Exit.Exit<unknown, infer E>> ? E : never;
+      expectTypeOf<Extract<ErrOf<ReturnType<typeof stored.submit>>, 'runner_error'>>().toEqualTypeOf<'runner_error'>();
+      expectTypeOf<Extract<ErrOf<ReturnType<typeof inline.submit>>, 'runner_error'>>().toEqualTypeOf<'runner_error'>();
+      expectTypeOf<Extract<ErrOf<ReturnType<typeof noRun.submit>>, 'runner_error'>>().toEqualTypeOf<never>();
+
+      const syncThrow = useSubmit(validForm, saveOk, { run: syncThrowRunner });
+      const rejectRun = useSubmit(validForm, saveOk, { run: rejectingRunner });
+      const throwOk = useSubmit(validForm, saveOk, {
+        onSuccess: () => {
+          throw new Error('onSuccess boom');
+        },
+      });
+      const throwFail = useSubmit(invalidForm, saveOk, {
+        onFailure: () => {
+          throw new Error('onFailure boom');
+        },
+      });
+
+      handlers = {
+        syncThrow: syncThrow.submit,
+        rejectRun: rejectRun.submit,
+        throwOk: throwOk.submit,
+        throwFail: throwFail.submit,
+      };
+      return null;
+    }
+
+    render(
+      <RegistryProvider>
+        <Probe />
+      </RegistryProvider>
+    );
+
+    await act(async () => {
+      results.push(await handlers!.syncThrow());
+      results.push(await handlers!.rejectRun());
+      results.push(await handlers!.throwOk());
+      results.push(await handlers!.throwFail());
+    });
+
+    expect(Exit.isFailure(results[0]!)).toBe(true);
+    expect(Exit.isFailure(results[1]!)).toBe(true);
+    expect(results[2]).toEqual(Exit.succeed('Ada'));
+    expect(Exit.isFailure(results[3]!)).toBe(true);
   });
 });

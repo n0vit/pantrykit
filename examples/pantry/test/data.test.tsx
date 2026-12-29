@@ -1,6 +1,6 @@
 /** The data layer without a server: fakes of single operations, the cache around them real. */
 import { it as effectIt } from '@effect/vitest';
-import { Effect, Layer, Option, Stream, SubscriptionRef } from 'effect';
+import { Effect, Fiber, Layer, Option, Stream, SubscriptionRef } from 'effect';
 import { TestClock } from 'effect/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup } from '@testing-library/react';
@@ -171,6 +171,51 @@ describe('planner', () => {
       expect((yield* dishes.dishFeed.refresh('')).items).toEqual([soup, stew]);
     }).pipe(Effect.provide(over(Data.layerTest(...fakes))))
   );
+
+  effectIt.effect('renameDish patches unfiltered dishFeed in place and invalidates filtered search feeds', () => {
+    const opens = new Map<string, number>();
+    const countOpen = (search: string) =>
+      Effect.sync(() => {
+        opens.set(search, (opens.get(search) ?? 0) + 1);
+      });
+    const feedFake = Api.fake(dishes.dishFeed, (search) =>
+      Stream.unwrap(
+        countOpen(search).pipe(
+          Effect.as(
+            Stream.paginate(0, () =>
+              Effect.succeed([search === '' ? [soup, stew] : [soup], Option.none()] as const)
+            )
+          )
+        )
+      )
+    );
+    const renameFake = Api.fake(dishes.renameDish, ({ id, name }) =>
+      Effect.succeed(row(id, name, soup.servings))
+    );
+    return Effect.gen(function* () {
+      const unfilteredScope = yield* Effect.forkChild(
+        Stream.runDrain(dishes.dishFeed.watch(''))
+      );
+      const filteredScope = yield* Effect.forkChild(
+        Stream.runDrain(dishes.dishFeed.watch('soup'))
+      );
+      yield* TestClock.adjust('1 millis');
+      expect(opens.get('')).toBe(1);
+      expect(opens.get('soup')).toBe(1);
+
+      yield* dishes.renameDish({ id: soup.id, name: 'Broth' });
+      yield* TestClock.adjust('1 millis');
+
+      expect(opens.get('')).toBe(1);
+      expect(opens.get('soup')).toBe(2);
+      expect(
+        (yield* dishes.dishFeed.peek('')).pipe(Option.map((d) => d.items.map((x) => x.name)))
+      ).toEqual(Option.some(['Broth', 'Stew']));
+
+      yield* Fiber.interrupt(unfilteredScope);
+      yield* Fiber.interrupt(filteredScope);
+    }).pipe(Effect.provide(over(Data.layerTest(...fakes, feedFake, renameFake))));
+  });
 });
 
 describe('a story', () => {
