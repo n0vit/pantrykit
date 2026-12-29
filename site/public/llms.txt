@@ -1,0 +1,49 @@
+# PantryKit
+
+> Effect-first building blocks for React 19 apps: cached reads and optimistic writes (`@pantrykit/data`), schema-driven forms (`@pantrykit/form`), scoped UI lifecycles (`@pantrykit/place`), and shared synchronous primitives (`@pantrykit/core`).
+
+Install the umbrella package (`npm i pantrykit effect`) or individual `@pantrykit/*` packages. Prefer subpath imports (`pantrykit/data`, `pantrykit/form/react`, etc.) to preserve tree-shaking and React Server Components boundaries.
+
+## AI Agent Documentation (Markdown)
+
+- [Full Combined Documentation](https://pantrykit.novlabs.cc/llms-full.txt): Single Markdown bundle covering `pantrykit`, `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, and `@pantrykit/place`.
+- [pantrykit (umbrella)](https://pantrykit.novlabs.cc/llms/pantrykit.md): Subpath re-exports and full-stack quick start.
+- [@pantrykit/core](https://pantrykit.novlabs.cc/llms/core.md): `Observable`, `Subscribable`, `notify`, `Batcher`, and `KeyMap`.
+- [@pantrykit/data](https://pantrykit.novlabs.cc/llms/data.md): Caching, contracts, optimistic edits, serial lanes, plugins, and React bindings.
+- [@pantrykit/form](https://pantrykit.novlabs.cc/llms/form.md): Schema-derived forms, keyed rows, `useField` / slice hooks, persistence, and testing.
+- [@pantrykit/place](https://pantrykit.novlabs.cc/llms/place.md): Groups, close guards, scoped views, React 19 `<Activity>` hosts, and Data presence.
+
+## Documentation
+
+- [Overview & Install](https://pantrykit.novlabs.cc/docs/): Package matrix, install commands, and entry points.
+- [Full-Stack Example](https://pantrykit.novlabs.cc/docs/pantrykit/examples/): End-to-end example combining Core, Data, Form, and Place.
+- [Data: Quick Start](https://pantrykit.novlabs.cc/docs/data/): Mental model (`staleTime`, `gcTime`, tags, runs) and quick start.
+- [Data: Operations & Contracts](https://pantrykit.novlabs.cc/docs/data/operations/): Core concepts, `Api.service`, `Api.tag`, six operations, `Api.http` / `Api.rpc`, and `Api.drift`.
+- [Data: Runs, Lanes & Dedupe](https://pantrykit.novlabs.cc/docs/data/runs-and-lanes/): Detached `Run` handles, `RunResult`, FIFO `serial` lanes, and in-flight deduplication.
+- [Data: Plugins](https://pantrykit.novlabs.cc/docs/data/plugins/): Eight shipped plugins, environment guards, and custom `Api.Plugin` authoring.
+- [Data: React Integration](https://pantrykit.novlabs.cc/docs/data/react/): `bind(Data, runtime)`, hooks, atoms, and `replaceLayer`.
+- [Data: Testing](https://pantrykit.novlabs.cc/docs/data/testing/): `layerTest`, `Api.fake`, `Api.real`, and `TestClock`.
+- [Data: Compiled Examples](https://pantrykit.novlabs.cc/docs/data/examples/): Type-checked examples synced from `packages/data/ai-docs/src/`.
+- [Form: Quick Start](https://pantrykit.novlabs.cc/docs/form/): Entry points and quick start.
+- [Form: FormSchema DSL](https://pantrykit.novlabs.cc/docs/form/schema/): `Option`-wrapped drafts, stable `RowKey`s, and `FormSchema.fromStruct` combinators.
+- [Form: Fields, Sync & Checks](https://pantrykit.novlabs.cc/docs/form/fields-and-lifecycle/): `initial` vs `input`, `source` / `commitAt`, `revealIssues`, and async checks.
+- [Form: React Hooks & Codecs](https://pantrykit.novlabs.cc/docs/form/react/): `useField`, slice hooks, `useTextField`, and numeric codecs.
+- [Form: Incremental Persistence](https://pantrykit.novlabs.cc/docs/form/persist/): `Persist.diff`, `Persist.list`, `Persist.field`, and `none` / `submit` / `live` policies.
+- [Form: Testing & Fact Replay](https://pantrykit.novlabs.cc/docs/form/testing/): Pure `FormModel` tests, `FormTest`, and fact replay.
+- [Form: Compiled Examples](https://pantrykit.novlabs.cc/docs/form/examples/): Type-checked examples synced from `packages/form/ai-docs/src/`.
+- [Place: Quick Start](https://pantrykit.novlabs.cc/docs/place/): Entry points and overview.
+- [Place: Groups, Guards & Views](https://pantrykit.novlabs.cc/docs/place/groups-and-views/): `open` / `hidden` / `closed` model, `PlaceScope`, `defineView`, and `whenActive`.
+- [Place: React 19 Hosts & Hooks](https://pantrykit.novlabs.cc/docs/place/react/): `createHosts`, `<PlaceHost>` hide modes, `useBeforeClose`, and `usePlaceMutation`.
+- [Place: Data Run Presence](https://pantrykit.novlabs.cc/docs/place/data/): `placeRunsPlugin`, `syncPlaceRuns`, and origin-scoped run tracking.
+- [Place: Compiled Examples](https://pantrykit.novlabs.cc/docs/place/examples/): Type-checked examples synced from `packages/place/ai-docs/src/`.
+- [Core: Primitives Reference](https://pantrykit.novlabs.cc/docs/core/): `Observable`, `Subscribable`, `notify`, `Batcher`, and `KeyMap`.
+
+## Optional
+
+- [Home](https://pantrykit.novlabs.cc/): Interactive overview and flippable mini-app demo.
+- [Data Showcase](https://pantrykit.novlabs.cc/data/): Interactive Data animations and React-first code glimpses.
+- [Form Showcase](https://pantrykit.novlabs.cc/form/): Interactive Form animations and `useField` examples.
+- [Place Showcase](https://pantrykit.novlabs.cc/place/): Interactive Place animations and React 19 `<Activity>` examples.
+- [Brand](https://pantrykit.novlabs.cc/brand/): Marks, tokens, and palette.
+- [Sitemap](https://pantrykit.novlabs.cc/sitemap-index.xml): XML sitemap of all documentation and overview pages.
+- [GitHub Repository](https://github.com/n0vit/pantrykit): Source code, packages, and issue tracker.

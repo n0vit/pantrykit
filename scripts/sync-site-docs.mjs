@@ -9,6 +9,10 @@ const check = args.includes('--check');
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = fs.realpathSync(path.resolve(scriptDir, '..'));
 const docsRoot = path.join(repoRoot, 'site/src/content/docs/docs');
+const publicRoot = path.join(repoRoot, 'site/public');
+const SITE_URL = 'https://pantrykit.novlabs.cc';
+const REPO_BLOB_BASE = 'https://github.com/n0vit/pantrykit/blob/main';
+const LLMS_PACKAGES = ['pantrykit', 'core', 'data', 'form', 'place'];
 const normalizeNewlines = (text) => text.replaceAll('\r\n', '\n');
 const compareStrings = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -60,13 +64,13 @@ const PACKAGE_PAGES = [
 const isInsideDir = (candidate, root) =>
   candidate === root || candidate.startsWith(`${root}${path.sep}`);
 
-const assertSafeWriteTarget = (targetPath) => {
+const assertSafeWriteTarget = (targetPath, allowedRoot = docsRoot) => {
   const resolved = path.resolve(targetPath);
-  if (!isInsideDir(resolved, docsRoot)) {
-    throw new Error(`Refusing to write outside docs root: ${resolved}`);
+  if (!isInsideDir(resolved, allowedRoot)) {
+    throw new Error(`Refusing to write outside allowed root: ${resolved}`);
   }
-  const rel = path.relative(docsRoot, resolved);
-  let cur = docsRoot;
+  const rel = path.relative(allowedRoot, resolved);
+  let cur = allowedRoot;
   for (const part of rel.split(path.sep)) {
     cur = path.join(cur, part);
     if (fs.existsSync(cur)) {
@@ -76,6 +80,122 @@ const assertSafeWriteTarget = (targetPath) => {
       }
     }
   }
+};
+
+const readPackageLlms = (pkg) => {
+  const pkgDir = fs.realpathSync(path.join(repoRoot, 'packages', pkg));
+  const llmsPath = path.join(pkgDir, 'LLMS.md');
+  if (!fs.existsSync(llmsPath)) {
+    throw new Error(`Missing package LLMS.md: ${path.relative(repoRoot, llmsPath)}`);
+  }
+  const lstat = fs.lstatSync(llmsPath);
+  if (lstat.isSymbolicLink() || !lstat.isFile()) {
+    throw new Error(`Package LLMS.md must be a regular file: ${path.relative(repoRoot, llmsPath)}`);
+  }
+  const real = fs.realpathSync(llmsPath);
+  if (!isInsideDir(real, pkgDir)) {
+    throw new Error(`Package LLMS.md escapes package directory: ${path.relative(repoRoot, real)}`);
+  }
+  const raw = normalizeNewlines(fs.readFileSync(real, 'utf8')).trimEnd();
+  return raw.replaceAll(
+    '](./ai-docs/src/',
+    `](${REPO_BLOB_BASE}/packages/${pkg}/ai-docs/src/`
+  );
+};
+
+const demoteMarkdownHeadings = (markdown) => {
+  const lines = markdown.split('\n');
+  let inFence = null;
+  return lines
+    .map((line) => {
+      const trimmed = line.trim();
+      const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+      if (fenceMatch) {
+        const ch = fenceMatch[1][0];
+        const len = fenceMatch[1].length;
+        if (inFence === null) {
+          inFence = { char: ch, len };
+        } else if (inFence.char === ch && len >= inFence.len && trimmed === ch.repeat(len)) {
+          inFence = null;
+        }
+        return line;
+      }
+      if (inFence === null && /^(#{1,5})\s/.test(line)) {
+        return `#${line}`;
+      }
+      return line;
+    })
+    .join('\n');
+};
+
+const renderLlmsTxt = () => {
+  const lines = [
+    '# PantryKit',
+    '',
+    '> Effect-first building blocks for React 19 apps: cached reads and optimistic writes (`@pantrykit/data`), schema-driven forms (`@pantrykit/form`), scoped UI lifecycles (`@pantrykit/place`), and shared synchronous primitives (`@pantrykit/core`).',
+    '',
+    'Install the umbrella package (`npm i pantrykit effect`) or individual `@pantrykit/*` packages. Prefer subpath imports (`pantrykit/data`, `pantrykit/form/react`, etc.) to preserve tree-shaking and React Server Components boundaries.',
+    '',
+    '## AI Agent Documentation (Markdown)',
+    '',
+    `- [Full Combined Documentation](${SITE_URL}/llms-full.txt): Single Markdown bundle covering \`pantrykit\`, \`@pantrykit/core\`, \`@pantrykit/data\`, \`@pantrykit/form\`, and \`@pantrykit/place\`.`,
+    `- [pantrykit (umbrella)](${SITE_URL}/llms/pantrykit.md): Subpath re-exports and full-stack quick start.`,
+    `- [@pantrykit/core](${SITE_URL}/llms/core.md): \`Observable\`, \`Subscribable\`, \`notify\`, \`Batcher\`, and \`KeyMap\`.`,
+    `- [@pantrykit/data](${SITE_URL}/llms/data.md): Caching, contracts, optimistic edits, serial lanes, plugins, and React bindings.`,
+    `- [@pantrykit/form](${SITE_URL}/llms/form.md): Schema-derived forms, keyed rows, \`useField\` / slice hooks, persistence, and testing.`,
+    `- [@pantrykit/place](${SITE_URL}/llms/place.md): Groups, close guards, scoped views, React 19 \`<Activity>\` hosts, and Data presence.`,
+    '',
+    '## Documentation',
+    '',
+    `- [Overview & Install](${SITE_URL}/docs/): Package matrix, install commands, and entry points.`,
+    `- [Full-Stack Example](${SITE_URL}/docs/pantrykit/examples/): End-to-end example combining Core, Data, Form, and Place.`,
+    `- [Data: Quick Start](${SITE_URL}/docs/data/): Mental model (\`staleTime\`, \`gcTime\`, tags, runs) and quick start.`,
+    `- [Data: Operations & Contracts](${SITE_URL}/docs/data/operations/): Core concepts, \`Api.service\`, \`Api.tag\`, six operations, \`Api.http\` / \`Api.rpc\`, and \`Api.drift\`.`,
+    `- [Data: Runs, Lanes & Dedupe](${SITE_URL}/docs/data/runs-and-lanes/): Detached \`Run\` handles, \`RunResult\`, FIFO \`serial\` lanes, and in-flight deduplication.`,
+    `- [Data: Plugins](${SITE_URL}/docs/data/plugins/): Eight shipped plugins, environment guards, and custom \`Api.Plugin\` authoring.`,
+    `- [Data: React Integration](${SITE_URL}/docs/data/react/): \`bind(Data, runtime)\`, hooks, atoms, and \`replaceLayer\`.`,
+    `- [Data: Testing](${SITE_URL}/docs/data/testing/): \`layerTest\`, \`Api.fake\`, \`Api.real\`, and \`TestClock\`.`,
+    `- [Data: Compiled Examples](${SITE_URL}/docs/data/examples/): Type-checked examples synced from \`packages/data/ai-docs/src/\`.`,
+    `- [Form: Quick Start](${SITE_URL}/docs/form/): Entry points and quick start.`,
+    `- [Form: FormSchema DSL](${SITE_URL}/docs/form/schema/): \`Option\`-wrapped drafts, stable \`RowKey\`s, and \`FormSchema.fromStruct\` combinators.`,
+    `- [Form: Fields, Sync & Checks](${SITE_URL}/docs/form/fields-and-lifecycle/): \`initial\` vs \`input\`, \`source\` / \`commitAt\`, \`revealIssues\`, and async checks.`,
+    `- [Form: React Hooks & Codecs](${SITE_URL}/docs/form/react/): \`useField\`, slice hooks, \`useTextField\`, and numeric codecs.`,
+    `- [Form: Incremental Persistence](${SITE_URL}/docs/form/persist/): \`Persist.diff\`, \`Persist.list\`, \`Persist.field\`, and \`none\` / \`submit\` / \`live\` policies.`,
+    `- [Form: Testing & Fact Replay](${SITE_URL}/docs/form/testing/): Pure \`FormModel\` tests, \`FormTest\`, and fact replay.`,
+    `- [Form: Compiled Examples](${SITE_URL}/docs/form/examples/): Type-checked examples synced from \`packages/form/ai-docs/src/\`.`,
+    `- [Place: Quick Start](${SITE_URL}/docs/place/): Entry points and overview.`,
+    `- [Place: Groups, Guards & Views](${SITE_URL}/docs/place/groups-and-views/): \`open\` / \`hidden\` / \`closed\` model, \`PlaceScope\`, \`defineView\`, and \`whenActive\`.`,
+    `- [Place: React 19 Hosts & Hooks](${SITE_URL}/docs/place/react/): \`createHosts\`, \`<PlaceHost>\` hide modes, \`useBeforeClose\`, and \`usePlaceMutation\`.`,
+    `- [Place: Data Run Presence](${SITE_URL}/docs/place/data/): \`placeRunsPlugin\`, \`syncPlaceRuns\`, and origin-scoped run tracking.`,
+    `- [Place: Compiled Examples](${SITE_URL}/docs/place/examples/): Type-checked examples synced from \`packages/place/ai-docs/src/\`.`,
+    `- [Core: Primitives Reference](${SITE_URL}/docs/core/): \`Observable\`, \`Subscribable\`, \`notify\`, \`Batcher\`, and \`KeyMap\`.`,
+    '',
+    '## Optional',
+    '',
+    `- [Home](${SITE_URL}/): Interactive overview and flippable mini-app demo.`,
+    `- [Data Showcase](${SITE_URL}/data/): Interactive Data animations and React-first code glimpses.`,
+    `- [Form Showcase](${SITE_URL}/form/): Interactive Form animations and \`useField\` examples.`,
+    `- [Place Showcase](${SITE_URL}/place/): Interactive Place animations and React 19 \`<Activity>\` examples.`,
+    `- [Brand](${SITE_URL}/brand/): Marks, tokens, and palette.`,
+    `- [Sitemap](${SITE_URL}/sitemap-index.xml): XML sitemap of all documentation and overview pages.`,
+    '- [GitHub Repository](https://github.com/n0vit/pantrykit): Source code, packages, and issue tracker.',
+    '',
+  ];
+  return `${lines.join('\n').trimEnd()}\n`;
+};
+
+const renderLlmsFull = (packageDocs) => {
+  const sections = [
+    '# PantryKit — Full Documentation',
+    '',
+    '> Effect-first building blocks for React 19 apps. Combined AI agent reference for `pantrykit`, `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, and `@pantrykit/place`.',
+    '',
+    `Index: ${SITE_URL}/llms.txt`,
+  ];
+  for (const { content } of packageDocs) {
+    sections.push('', '---', '', demoteMarkdownHeadings(content));
+  }
+  return `${sections.join('\n').trimEnd()}\n`;
 };
 
 const resolveSafeExampleFile = (relTarget, fromFile, lineNum) => {
@@ -440,23 +560,37 @@ const syncInlineMarkers = (filePath) => {
 const expectedWrites = new Map();
 const generatedPaths = new Set();
 
+const setExpectedWrite = (target, content, root = docsRoot) => {
+  expectedWrites.set(target, { content, root });
+};
+
 for (const page of PACKAGE_PAGES) {
   generatedPaths.add(page.out);
-  expectedWrites.set(page.out, renderPackageExamplesPage(page));
+  setExpectedWrite(page.out, renderPackageExamplesPage(page), docsRoot);
 }
 
 for (const mdxFile of listMdxFiles(docsRoot)) {
   if (generatedPaths.has(mdxFile)) continue;
   const synced = syncInlineMarkers(mdxFile);
   if (synced !== undefined) {
-    expectedWrites.set(mdxFile, synced);
+    setExpectedWrite(mdxFile, synced, docsRoot);
   }
 }
 
+const packageLlmsDocs = LLMS_PACKAGES.map((pkg) => ({
+  pkg,
+  content: readPackageLlms(pkg),
+}));
+for (const { pkg, content } of packageLlmsDocs) {
+  setExpectedWrite(path.join(publicRoot, 'llms', `${pkg}.md`), `${content}\n`, publicRoot);
+}
+setExpectedWrite(path.join(publicRoot, 'llms.txt'), renderLlmsTxt(), publicRoot);
+setExpectedWrite(path.join(publicRoot, 'llms-full.txt'), renderLlmsFull(packageLlmsDocs), publicRoot);
+
 if (check) {
   let dirty = false;
-  for (const [target, content] of expectedWrites) {
-    assertSafeWriteTarget(target);
+  for (const [target, { content, root }] of expectedWrites) {
+    assertSafeWriteTarget(target, root);
     const actual = fs.existsSync(target)
       ? normalizeNewlines(fs.readFileSync(target, 'utf8'))
       : undefined;
@@ -471,8 +605,8 @@ if (check) {
   }
   console.log(`Site docs up to date (${expectedWrites.size} files checked).`);
 } else {
-  for (const [target, content] of expectedWrites) {
-    assertSafeWriteTarget(target);
+  for (const [target, { content, root }] of expectedWrites) {
+    assertSafeWriteTarget(target, root);
     fs.mkdirSync(path.dirname(target), { recursive: true });
     fs.writeFileSync(target, content, 'utf8');
   }

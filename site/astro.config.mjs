@@ -29,7 +29,13 @@ export default defineConfig({
       title: 'PantryKit',
       logo: { src: './public/brand/pantrykit-mark.svg', alt: '' },
       favicon: '/favicon.svg',
-      head: [{ tag: 'link', attrs: { rel: 'icon', href: '/favicon.ico', sizes: '32x32' } }],
+      head: [
+        { tag: 'link', attrs: { rel: 'icon', href: '/favicon.ico', sizes: '32x32' } },
+        {
+          tag: 'link',
+          attrs: { rel: 'alternate', type: 'text/markdown', href: '/llms.txt', title: 'LLMs.txt' },
+        },
+      ],
       components: { Head: './src/components/starlight/Head.astro' },
       customCss: ['./src/styles/fonts.css', './src/styles/tokens.css', './src/styles/starlight.css'],
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/n0vit/pantrykit' }],

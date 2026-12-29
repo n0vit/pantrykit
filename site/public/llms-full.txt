@@ -1,0 +1,592 @@
+# PantryKit — Full Documentation
+
+> Effect-first building blocks for React 19 apps. Combined AI agent reference for `pantrykit`, `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, and `@pantrykit/place`.
+
+Index: https://pantrykit.novlabs.cc/llms.txt
+
+---
+
+## `pantrykit` documentation
+
+> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+
+`pantrykit` is a thin umbrella package (`sideEffects: false`) re-exporting `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, and `@pantrykit/place`. Prefer subpath imports so bundlers tree-shake unused modules and preserve `'use client'` boundaries on React entrypoints:
+
+- **`pantrykit`**: namespace re-exports `Core` (`@pantrykit/core`), `Data` (`@pantrykit/data`), `Form` (`@pantrykit/form`), and `Place` (`@pantrykit/place`). Never imports React entrypoints.
+- **`pantrykit/core`**: re-export of `@pantrykit/core` (`Subscribable`, `Observable`, `notify`, `Batcher`, `KeyMap`).
+- **`pantrykit/data`**: re-export of `@pantrykit/data` (`Api`, `RunResult`).
+- **`pantrykit/data/plugins`**: re-export of `@pantrykit/data/plugins` (`retry`, `poll`, `persist`, `focusRefetch`, `log`, `notices`, `guardUnload`, `reactivityBridge`).
+- **`pantrykit/data/react`**: client-only (`'use client'`) re-export of `@pantrykit/data/react` (`bind`).
+- **`pantrykit/form`**: re-export of `@pantrykit/form` (`Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Field`, `FormPlugin`, atoms, and errors).
+- **`pantrykit/form/persist`**: re-export of `@pantrykit/form/persist` (`Persist`, `Runner`, `makeRunner`).
+- **`pantrykit/form/react`**: client-only (`'use client'`) re-export of `@pantrykit/form/react` (hooks and text codecs).
+- **`pantrykit/form/testing`**: re-export of `@pantrykit/form/testing` (`FormTest`).
+- **`pantrykit/place`**: re-export of `@pantrykit/place` (`Place`, `CurrentPlace`, `defineGroup`, `defineView`, `whenActive`).
+- **`pantrykit/place/data`**: re-export of `@pantrykit/place/data` (`placeRunsPlugin`, `syncPlaceRuns`, `PlaceRunMeta`).
+- **`pantrykit/place/react`**: client-only (`'use client'`) re-export of `@pantrykit/place/react` (`PlaceHost`, `createHosts`, `usePlaceScope`, `useBeforeClose`, `usePlaceMutation`, `usePlaceRunner`).
+
+For complete per-package guides and canonical examples, read `node_modules/@pantrykit/core/LLMS.md`, `node_modules/@pantrykit/data/LLMS.md`, `node_modules/@pantrykit/form/LLMS.md`, and `node_modules/@pantrykit/place/LLMS.md`.
+
+#### Data, forms, core observables, and scoped places together
+
+Open a scoped place, seed a form from a cached query, and run a guarded mutation tagged with the
+place origin through `pantrykit/place/data`.
+
+```ts
+import { Effect, Layer, Option, Schema } from 'effect';
+import { Observable } from 'pantrykit/core';
+import { Api } from 'pantrykit/data';
+import * as Plugins from 'pantrykit/data/plugins';
+import { Form, FormSchema } from 'pantrykit/form';
+import { Place } from 'pantrykit/place';
+import { placeRunsPlugin, type PlaceRunMeta } from 'pantrykit/place/data';
+
+const Todo = Api.tag<string>('Todo');
+const Windows = Place.group('window');
+const draftNote = new Observable('Buy milk');
+
+export class Data extends Api.service<Data>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  meta: {} as PlaceRunMeta,
+  plugins: [Plugins.retry({ times: 1 }), placeRunsPlugin<PlaceRunMeta>()],
+}) {}
+
+const getTodo = Data.query('getTodo', {
+  fetch: (id: string) => Effect.succeed({ id, title: draftNote.current() }),
+  tags: (id) => [Todo.at(id)],
+});
+
+const saveTodo = Data.mutation('saveTodo', {
+  run: (todo: { readonly id: string; readonly title: string }) => Effect.succeed(todo),
+  invalidates: (todo) => [Todo.at(todo.id)],
+});
+
+const TodoForm = Schema.Struct({
+  title: Schema.String.check(Schema.isMinLength(1)),
+}).pipe(FormSchema.fromStruct((f) => f));
+
+export const editAndSaveTodo = (id: string, nextTitle: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* Windows.open(id);
+      const current = yield* getTodo.read(id);
+      const form = yield* Form.make(TodoForm);
+      yield* form.seed({ title: Option.some(current.title) });
+      yield* form.edit(form.field('title'), Option.some(nextTitle));
+      return yield* Windows.in(id)(
+        form.submit((values) => saveTodo({ id, title: values.title }))
+      );
+    })
+  ).pipe(Effect.provide(Layer.mergeAll(Place.layer, Data.layer)));
+```
+
+---
+
+## `@pantrykit/core` documentation
+
+> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+
+`@pantrykit/core` provides the shared synchronous primitives used across PantryKit packages (`effect` only):
+
+- **`Observable` / `Subscribable` / `notify`**: dual synchronous (`current`, `subscribe`) and Effect (`get`, `changes`) values with error-isolated listeners.
+- **`Batcher` / `Waiter`**: nested synchronous transitions with FIFO re-entrancy queueing, `afterFlush`, exception isolation, and `waitUntil`.
+- **`KeyMap`**: value-keyed mutable map with a native `Map` fast path for primitives and lazy `MutableHashMap` fallback for structural keys.
+
+#### Observable, Batcher, and KeyMap primitives
+
+Demonstrates synchronous and Effect observation, FIFO batched transitions with `waitUntil`, and structural value keys.
+
+```ts
+import { Effect } from 'effect';
+import { Batcher, KeyMap, notify, Observable, type Subscribable } from '@pantrykit/core';
+
+const count = new Observable(0, {
+  onError: (error) => console.error('subscriber failed', error),
+});
+const readable: Subscribable<number> = count;
+
+const seen: Array<number> = [];
+const stop = readable.subscribe((value) => seen.push(value));
+notify((v) => seen.push(v * 10), readable.current());
+
+const batcher = new Batcher();
+batcher.run(() => {
+  count.set(1);
+  batcher.enqueue(() => count.set(2));
+  batcher.afterFlush(() => {
+    // Runs only after `batcher.isFlushing` returns to `false`.
+  });
+});
+stop();
+
+export const awaited = Effect.gen(function* () {
+  yield* batcher.waitUntil(() => count.current() >= 2);
+  return yield* readable.get;
+});
+
+const byKey = new KeyMap<string>();
+byKey.set({ tenant: 'acme', id: 1 }, 'entry-1');
+export const entry = byKey.get({ tenant: 'acme', id: 1 });
+```
+
+---
+
+## `@pantrykit/data` documentation
+
+> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+
+`@pantrykit/data` is an Effect-first data layer built around one synchronous cache engine and tracked mutation runs:
+
+- **`@pantrykit/data`**: `Api` (`service`, `tag`, `http`, `rpc`, `drift`, `fake`, `real`) and `RunResult` (`idle`, `queued`, `running`, `success`, `failure`, `interrupted`, `match`, `matchWithError`, `toAsyncResult`).
+- **`@pantrykit/data/plugins`**: `retry`, `poll`, `persist` (`PersistStore`), `focusRefetch` (`windowFocus`), `log`, `notices`, `guardUnload`, `reactivityBridge`.
+- **`@pantrykit/data/react`**: `bind(Data, runtime)` exposing `useQuery`, `usePull`, `useMutation`, `useRuns`, `useActive`, `useEffectRunner`, `useSubscribable`, `atomOf`, `atomFrom`, `replaceLayer`.
+
+Use the compiled TypeScript examples linked below as canonical patterns. Do not invent string cache keys or omit `invalidates` on mutations.
+
+### Core service, tags, queries, and mutations
+
+One `Api.service` owns a synchronous cache; operations are exported constants created from that service and composed directly in Effect or bound into React.
+
+#### Declaring a service, tags, queries, and mutations
+
+Minimal standalone setup with branded keys, structural value equality, required invalidations, and Effect usage.
+
+```ts
+import { Effect, Schema } from 'effect';
+import { Api } from '@pantrykit/data';
+
+// Branded ID prevents mixing arbitrary strings with Todo identifiers.
+const TodoId = Schema.String.pipe(Schema.brand('TodoId'));
+type TodoId = typeof TodoId.Type;
+
+interface Todo {
+  readonly id: TodoId;
+  readonly title: string;
+  readonly done: boolean;
+}
+
+// 1. Typed tags replace raw string keys: `.at(id)` targets one item, bare `TodoList` targets all pages.
+const TodoItem = Api.tag<TodoId>('Todo');
+const TodoList = Api.tag('TodoList');
+
+// Minimal in-memory backing store so the standalone program reflects mutations end-to-end.
+const store = new Map<TodoId, Todo>([
+  ['1' as TodoId, { id: '1' as TodoId, title: 'Buy milk', done: false }],
+]);
+
+// 2. One service class owns the cache, default stale/gc policy, and default run metadata.
+export class Data extends Api.service<Data>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+}) {}
+
+// 3. Operations are exported constants tied to `Data`. Object keys are compared by structural equality.
+export const listTodos = Data.query('listTodos', {
+  fetch: (filter: { readonly search: string }) =>
+    Effect.sync<ReadonlyArray<Todo>>(() =>
+      Array.from(store.values()).filter((todo) =>
+        todo.title.toLowerCase().includes(filter.search.toLowerCase())
+      )
+    ),
+  tags: () => [TodoList],
+});
+
+export const getTodo = Data.query('getTodo', {
+  fetch: (id: TodoId) =>
+    Effect.sync<Todo>(() => store.get(id) ?? { id, title: 'Buy milk', done: false }),
+  tags: (id) => [TodoItem.at(id)],
+});
+
+export const renameTodo = Data.mutation('renameTodo', {
+  run: ({ id, title }: { readonly id: TodoId; readonly title: string }) =>
+    Effect.sync<Todo>(() => {
+      const prev = store.get(id);
+      const next: Todo = { id, title, done: prev?.done ?? false };
+      store.set(id, next);
+      return next;
+    }),
+  serial: ({ id }) => TodoItem.at(id),
+  optimistic: ({ id, title }) => [
+    getTodo.edit(id, (todo) => ({ ...todo, title })),
+    listTodos.editAll((rows) => rows.map((row) => (row.id === id ? { ...row, title } : row))),
+  ],
+  // Required on every write; return `[]` if nothing in the cache became stale.
+  invalidates: ({ id }) => [TodoItem.at(id), TodoList],
+});
+
+// 4. Effect programs use the same operations directly and run them with `Data.layer`.
+export const program = Effect.gen(function* () {
+  const todo = yield* getTodo.read('1' as TodoId);
+  yield* renameTodo({ id: todo.id, title: 'Oat milk' });
+  return yield* getTodo.read(todo.id);
+}).pipe(Effect.provide(Data.layer));
+```
+
+#### More examples
+
+- **[Seeded rows, derived queries, and incremental refetch](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/01_basics/10_seeded-and-derived.ts)**: Populate item entries from list queries via `seeds`, derive computed queries via `.read()`, and fetch deltas in `refetch`.
+- **[HttpApi contracts, RpcGroup streams, and Data.live](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/01_basics/20_live-and-contracts.ts)**: Pass `Api.http` and `Api.rpc` operations straight into `query`, `live`, or `mutation`, and drive cache invalidation from `Data.live`.
+- **[Pull-driven accumulating streams (`Data.pull`)](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/01_basics/25_pull-streams.ts)**: Build infinite feeds from `Stream.paginate` or streaming RPCs with `Data.pull`: chunks accumulate in cache as `{ items, done }`, with `tags`, `seeds`, optimistic edits, `retry`, and scope cleanup on invalidation or GC.
+
+### Mutations, serial lanes, in-flight deduplication, and `Data.runs`
+
+By default every mutation invocation starts its own run immediately. Opt into FIFO serialization (`serial`) or single in-flight deduplication (`dedupe`) per mutation.
+
+#### Serial lanes, opt-in dedupe, streaming mutations, and Data.runs
+
+Serialize writes per tag with `serial`, share an active flight with `dedupe`, track progress with `mutationStream`, and match `RunResult` states.
+
+```ts
+import { Effect, Option, Stream } from 'effect';
+import { RunResult } from '@pantrykit/data';
+import { Data, Todo, TodoClient, type TodoId, TodoListTag, TodoTag } from '../fixtures/todos.ts';
+
+// Shared tag lane: `saveTodo` and `toggleTodo` for the same TodoId wait in one FIFO queue,
+// while different IDs execute concurrently.
+export const saveTodo = Data.mutation('saveTodo', {
+  run: (todo: Todo) => TodoClient.use((client) => client.save(todo)),
+  serial: (todo) => TodoTag.at(todo.id),
+  invalidates: (todo) => [TodoTag.at(todo.id), TodoListTag],
+  meta: { toast: { doing: 'Saving todo...', done: 'Saved' } },
+});
+
+export const toggleTodo = Data.mutation('toggleTodo', {
+  run: (id: TodoId) => TodoClient.use((client) => client.toggle(id)),
+  serial: (id) => TodoTag.at(id),
+  // A failed write may still have landed, so `invalidates` runs even when `answer` is `None`.
+  invalidates: (id, answer) =>
+    Option.isSome(answer) ? [TodoTag.at(id), TodoListTag] : [TodoTag.at(id), TodoListTag],
+  awaitRefetch: true,
+});
+
+// Opt-in in-flight deduplication: overlapping calls with an equal dedupe key join the active
+// `Run` instead of queuing or starting a duplicate server request. Calling fibers use
+// ref-counted cancellation so interrupting one caller never aborts the shared run for others.
+// A joining `mutationStream` consumer receives only elements emitted after it joins; `run.join` still resolves with `Option<lastItem>`.
+export const importBatch = Data.mutationStream('importBatch', {
+  run: (count: number) =>
+    Stream.unwrap(TodoClient.use((client) => Effect.succeed(client.importBatch(count)))),
+  dedupe: () => 'import',
+  serial: () => 'import-lane',
+  invalidates: () => [TodoListTag],
+  meta: { toast: { doing: 'Importing...', done: 'Imported' } },
+});
+
+// `.start()` launches a tracked `Run` detached from the caller; `.join` resolves with the answer
+// (or `Option<lastItem>` for `mutationStream`).
+export const triggerImport = Effect.gen(function* () {
+  const run = yield* importBatch.start(10);
+  const current: RunResult.RunState<Option.Option<number>, never, number> = run.state.current();
+  const statusText = RunResult.match(current, {
+    onQueued: () => 'waiting in lane',
+    onRunning: (progress) =>
+      Option.match(progress, { onNone: () => 'starting', onSome: (n) => `${n} processed` }),
+    onSuccess: () => 'finished',
+    onFailure: () => 'failed',
+    onInterrupted: () => 'cancelled',
+  });
+  const lastItem = yield* run.join;
+  return { statusText, lastItem };
+});
+
+// Service-wide activity journal: inspect active runs or stream state transitions.
+export const activeCount = Effect.gen(function* () {
+  const runs = yield* Data.runs;
+  return (yield* runs.active.get).length;
+});
+```
+
+### React integration (`@pantrykit/data/react`)
+
+- **[Binding Data services and React hooks](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/03_react/10_bind-and-hooks.tsx)**: Connect `Data.layer` to `@effect/atom-react` once with `bind`, then use `useQuery`, `useMutation` + `RunResult`, `useRuns`, `atomOf`, and `atomFrom`.
+
+### Plugins and run observers (`@pantrykit/data/plugins`)
+
+- **[Built-in plugins, run observers, and custom Api.Plugin authoring](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/04_plugins/10_builtin-and-custom-plugins.ts)**: Attach cache plugins on the service or per operation, build toast streams via `Plugins.notices`, and write custom `Plugin` extensions.
+
+### Testing (`layerTest`, `Api.fake`, `Api.drift`, and `TestClock`)
+
+- **[Testing caches cleanly with layerTest, Api.fake, Api.drift, and TestClock](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/05_testing/10_testing-with-layer-test.ts)**: Replace operations individually with `Api.fake` while keeping caching, optimistic edits, queues, and `gcTime` clocks authentic.
+
+---
+
+## `@pantrykit/form` documentation
+
+> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+
+`@pantrykit/form` is an Effect-first schema-driven form engine built around immutable `FormModel` state, memoized node-tree validation, keyed row trees, fine-grained atoms, and incremental persistence:
+
+- **`@pantrykit/form`**: `Form`, `FormSchema`, `FormModel` (with monotonic `revision`), `FormSpec`, `FormCommand` / `FormEvent`, `FormFact`, `applyFact`, `replayFacts`, `FormPath`, `PathTopic`, `RowTarget`, `Segment`, `Field` (including `Field.external`), `FormPlugin` (with `onFact`), `Subscribable`, `PickOrNew`, form error classes (`FormNotReady`, `FormAlreadySeeded`, `FormInvalid`, `FormSaving`, `FieldAbsent`), and path-indexed atom builders (`atomsOf`, `issuesOf`, `rowKeysOf`, `rowEditsOf`, `initialOf`, `submitStateOf`, `formIssuesOf`, `sourceStatusOf`, `derived`, `byValue`).
+- **`@pantrykit/form/persist`**: `Persist` (`diff`, `list`, `field`), `Runner`, and `makeRunner` for incremental `commitAt`-backed writes under `none`, `submit`, and `live` policies.
+- **`@pantrykit/form/react`**: `useField`, `useFieldValue`, `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`, `useFieldActions`, `useFieldRows`, `useRowActions`, `useFieldVariant`, `useSubmitState`, `useFormIssues`, `useSourceStatus`, `useTextField`, and text codecs (`NumberText`, `IntegerText`, `BigDecimalText`).
+- **`@pantrykit/form/testing`**: `FormTest` (`make`, `gateCheck`, `gateRowCheck`, `replay`), `FormHarness`, `GatedCheck`, `GatedRowCheck`, `GateInvocation`, `NotificationTracker`, and `TrackTopic` for deterministic tests with `TestClock`, `Deferred`-gated async checks, path notification tracking, and `FormFact` replay.
+
+Use the compiled TypeScript examples linked below as canonical patterns. Decide every nested struct, union, and list of structs explicitly in `FormSchema.fromStruct`.
+
+### Basics
+
+Declaring form schemas with `FormSchema.fromStruct`, creating scoped forms with `Form.make`, seeding, editing, syncing from server data, and submitting safely.
+
+#### Declaring a form schema and running seed, edit, and submit
+
+Derive an Input codec directly from a domain `Schema.Struct`, create a scoped `FormApi`, and decode on `submit`.
+
+```ts
+import { Effect, Option } from 'effect';
+import { Form, FormSchema } from '@pantrykit/form';
+import { RecipeForm, RecipeTitle } from '../fixtures/recipes.ts';
+
+export const createRecipeProgram = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(RecipeForm);
+    yield* form.seed(FormSchema.empty(RecipeForm));
+
+    yield* form.edit(form.field('title'), Option.some(RecipeTitle.make('Sourdough')));
+    yield* form.edit(form.field('servings'), Option.some(4));
+    yield* form.edit(form.field('tags'), ['bread', 'weekend']);
+
+    // `submit` waits for running checks, decodes against the domain schema, and marks the form Saving.
+    return yield* form.submit((recipe) =>
+      Effect.succeed({ savedTitle: recipe.title, servings: recipe.servings })
+    );
+  })
+);
+```
+
+#### More examples
+
+- **[Syncing server values and handling server validation issues](https://github.com/n0vit/pantrykit/blob/main/packages/form/ai-docs/src/01_basics/10_sync-and-submit.ts)**: Feed incoming server snapshots via `source` while preserving local edits under `keepLocalEdit`, and attach server objections with `serverIssues`.
+
+### Fields, rows, variants, and async checks
+
+Navigating nested fields with `Field.at`, `Field.some`, `Field.row`, and `Field.variant`, and defining debounced async validation checks.
+
+#### Navigating nested fields, keyed rows, and tagged union variants
+
+Open child paths via `Field.at`, `Field.some`, `Field.row`, and `Field.variant` with full type safety and stale-variant guards.
+
+```ts
+import { Effect, Option } from 'effect';
+import { Field, Form, rowEditsOf } from '@pantrykit/form';
+import { IngredientId, RecipeForm, sampleRecipe } from '../fixtures/recipes.ts';
+
+export const editRowsAndVariants = Effect.scoped(
+  Effect.gen(function* () {
+    const form = yield* Form.make(RecipeForm);
+    yield* form.source(sampleRecipe);
+
+    // Keyed row handles survive reordering and sibling removal.
+    const ingredients = form.field('ingredients');
+    const rowEdits = rowEditsOf(ingredients);
+    const addedKey = rowEdits.add(
+      {
+        id: Option.some(IngredientId.make('ing-3')),
+        name: Option.some('Basil'),
+        grams: Option.some(10),
+      },
+      {}
+    );
+    const basilName = Field.at(Field.row(ingredients, addedKey), 'name');
+    yield* form.edit(basilName, Option.some('Fresh Basil'));
+
+    // Open an optional union via `Field.some` and narrow with `Field.variant`.
+    const note = form.field('note');
+    yield* form.edit(note, Option.some({ _tag: 'Manual', text: Option.some('Simmer slowly') }));
+    const manualText = Field.at(Field.variant(Field.some(note), 'Manual'), 'text');
+    yield* form.edit(manualText, Option.some('Simmer for 20 minutes'));
+  })
+);
+```
+
+#### More examples
+
+- **[Defining async form-wide and per-row checks](https://github.com/n0vit/pantrykit/blob/main/packages/form/ai-docs/src/02_fields_and_rows/10_async-checks.ts)**: Run debounced Effect checks that `submit` awaits before decoding, including row checks scoped to individual keyed rows.
+
+### React integration (`@pantrykit/form/react`)
+
+Binding React components to `FieldApi` handles and `FormApi` state with slice hooks and codec-backed text boxes.
+
+- **[React hooks for fields, rows, form status, and numeric text inputs](https://github.com/n0vit/pantrykit/blob/main/packages/form/ai-docs/src/03_react/10_hooks-and-text-field.tsx)**: Render individual fields, keyed row lists, form-level submit status, and codec-backed text inputs without subscribing to the entire form record.
+
+### Incremental persistence (`@pantrykit/form/persist`)
+
+Persisting keyed lists and scalar fields independently through `commitAt`, so accepted writes read clean while remaining edits stay dirty.
+
+- **[Diffing and persisting keyed lists and individual fields](https://github.com/n0vit/pantrykit/blob/main/packages/form/ai-docs/src/04_persist/10_list-and-field-persist.ts)**: Use `Persist.diff`, `Persist.list`, and `Persist.field` to save individual rows or fields and acknowledge them with `commitAt`.
+
+### Testing forms
+
+Testing pure `FormModel` transitions directly, validating `FormSchema` validators against codec decode, and observing field atoms with `AtomRegistry`.
+
+- **[Testing FormModel transitions, FormTest harnesses, gated checks, and fact replay](https://github.com/n0vit/pantrykit/blob/main/packages/form/ai-docs/src/05_testing/10_testing-forms.ts)**:
+  Test transitions purely with `FormModel` + `FormSpec`, drive live forms deterministically with
+  `@pantrykit/form/testing` (`FormTest.make`, `FormTest.gateCheck`, `track`), and replay recorded
+  `FormFact` logs via `FormTest.replay`.
+
+---
+
+## `@pantrykit/place` documentation
+
+> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+
+`@pantrykit/place` manages UI openings (windows, drawers, exclusive router pages), visibility, `beforeClose` guards, scoped views, and `@pantrykit/data` run presence:
+
+- **`@pantrykit/place`** (React-free): `Place`, `CurrentPlace`, `Origin`, `SlotAddress`, `defineGroup`, `defineView`, `goneScope`, `guardClose`, `whenActive`.
+- **`@pantrykit/place/react`**: `createHosts`, `PlaceHost` (`hide="unmount" | "activity" | "keep"`), `usePlaceScope`, `useView`, `useViewState`, `useBeforeClose` (mounted/visible-only), `usePlaceRunner`, `usePlaceMutation`.
+- **`@pantrykit/place/data`** (React-free): `placeRunsPlugin` and `syncPlaceRuns` connecting `Place` visibility/closing with `@pantrykit/data` runs and `Plugins.notices`.
+
+#### Groups, close guards, scoped views, and whenActive
+
+Defines multi-slot windows and exclusive pages, guards close transitions, and scopes state with `defineView`.
+
+```ts
+import { Effect, Schema } from 'effect';
+import { Atom } from 'effect/reactivity';
+import { defineGroup, defineView, Place, whenActive } from '@pantrykit/place';
+
+export const Windows = defineGroup('window');
+export const Pages = defineGroup('page', { exclusive: true });
+
+export const DocView = defineView('DocView', {
+  params: Schema.Struct({
+    id: Schema.String,
+    tab: Schema.Literals(['details', 'history']),
+  }),
+  props: ['id'],
+  setup: ({ props }) =>
+    Effect.succeed({
+      heading: `Document ${props.id}`,
+    }),
+});
+
+export const gatedSource = (active: Atom.Atom<boolean>, source: Atom.Atom<number>) =>
+  whenActive(active, source, 0);
+
+export const lifecycleDemo = Effect.gen(function* () {
+  const scope = yield* Windows.open('doc-1', '1');
+  let dirty = true;
+  scope.beforeClose(() => !dirty);
+  yield* Windows.hide('doc-1');
+  const blocked = yield* Windows.requestClose('doc-1');
+  dirty = false;
+  const closed = yield* Windows.requestClose('doc-1');
+  return { blocked, closed };
+}).pipe(Effect.provide(Place.layer));
+```
+
+#### PlaceHost with React 19 Activity, scoped guardClose, and usePlaceMutation
+
+Mounts a placed slot synchronously with `createHosts`, preserves DOM/React state when hidden via `<Activity>`, registers a dirty-close guard in `defineView` `setup` so it survives minimizing, and stamps `origin` via `usePlaceMutation`. (`useBeforeClose` is mounted/visible-only.)
+
+```tsx
+import { Api } from '@pantrykit/data';
+import { bind } from '@pantrykit/data/react';
+import { Effect, Layer, Option, Schema } from 'effect';
+import { Atom } from 'effect/reactivity';
+import { defineGroup, defineView, guardClose, Place } from '@pantrykit/place';
+import { placeRunsPlugin, type PlaceRunMeta } from '@pantrykit/place/data';
+import {
+  createHosts,
+  PlaceHost,
+  usePlaceMutation,
+  usePlaceScope,
+  useView,
+} from '@pantrykit/place/react';
+
+class AppData extends Api.service<AppData>()('DocsPlaceAppData', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+  meta: {} as PlaceRunMeta,
+  plugins: [placeRunsPlugin<PlaceRunMeta>()],
+}) {}
+
+const saveDoc = AppData.mutation('saveDoc', {
+  run: (id: string) => Effect.succeed(`saved:${id}`),
+  invalidates: () => [],
+});
+
+const Windows = defineGroup('window');
+const runtime = Atom.runtime(Layer.mergeAll(Place.layer, AppData.layer));
+const dataHooks = bind(AppData, runtime);
+
+const EditorView = defineView('EditorView', {
+  params: Schema.Struct({ id: Schema.String }),
+  props: ['id'],
+  setup: () =>
+    Effect.gen(function* () {
+      const dirty = { current: false };
+      // Scoped to the opening lifetime — survives hide="unmount" and hide="activity".
+      yield* guardClose(() => !dirty.current);
+      return { dirty };
+    }),
+});
+
+const hosts = createHosts(runtime, (address, scope) =>
+  Effect.map(EditorView.open(scope, { id: address.slot }), Option.some)
+);
+
+function Editor() {
+  const scope = usePlaceScope();
+  const view = useView(EditorView);
+  const save = usePlaceMutation(dataHooks.useMutation(saveDoc), { cancelOnClose: true });
+  return (
+    <button
+      onClick={() => {
+        view.value.dirty.current = false;
+        void save.start(scope.origin.slot);
+      }}
+    >
+      {scope.origin.slot}
+    </button>
+  );
+}
+
+export function WindowFrame() {
+  return (
+    <PlaceHost hosts={hosts} group={Windows} slot="editor" hide="activity">
+      <Editor />
+    </PlaceHost>
+  );
+}
+```
+
+#### Bridging Place with @pantrykit/data runs and notices
+
+Stamps `origin` onto mutation runs, cancels queued/running work when `cancelOnClose` is true, and suppresses toasts while the origin is visible.
+
+```ts
+import { Api } from '@pantrykit/data';
+import * as Plugins from '@pantrykit/data/plugins';
+import { Effect, Layer } from 'effect';
+import { defineGroup, Place } from '@pantrykit/place';
+import { placeRunsPlugin, type PlaceRunMeta, syncPlaceRuns } from '@pantrykit/place/data';
+
+const Windows = defineGroup('window');
+
+class Data extends Api.service<Data>()('DocsData', {
+  staleTime: '1 minute',
+  gcTime: '5 minutes',
+  meta: {} as PlaceRunMeta,
+  plugins: [placeRunsPlugin<PlaceRunMeta>()],
+}) {}
+
+const saveDoc = Data.mutation('saveDoc', {
+  run: (id: string) => Effect.succeed(`saved:${id}`),
+  invalidates: () => [],
+});
+
+export const program = Effect.scoped(
+  Effect.gen(function* () {
+    const tracker = yield* syncPlaceRuns(Data);
+    const notices = yield* Plugins.notices(Data, { when: () => true });
+    yield* Windows.open('doc-1');
+    const run = yield* Windows.in('doc-1')(saveDoc.start('1', { cancelOnClose: true }));
+    yield* run.join;
+    return {
+      tracked: tracker.runsFor(Windows.origin('doc-1')).current(),
+      notices: notices.list.current(),
+    };
+  })
+).pipe(Effect.provide(Layer.mergeAll(Place.layer, Data.layer)));
+```
