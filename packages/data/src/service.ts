@@ -22,8 +22,10 @@ import {
   Context,
   Duration,
   Effect,
+  Function as Fn,
   Layer,
   Option,
+  Pipeable,
   Queue,
   Schema,
   Stream,
@@ -149,20 +151,21 @@ type Result<V, E> = AsyncResult.AsyncResult<V, E>;
  * @category models
  * @since 0.1.0
  */
-export interface Source<S, K, V, E> {
+export interface Source<S, K, V, E, R = unknown> extends Pipeable.Pipeable {
   readonly '~op': SourceOp;
-  /** Types only: whose cache, and the function a fake of it must be. */
+  /** Types only: whose cache, its environment, and the function a fake of it must be. */
   readonly '~service': S;
+  readonly '~env': R;
   readonly label: string;
   /** The value shown now, without asking for it. */
   readonly peek: (key: K) => Effect.Effect<Option.Option<V>, never, S>;
   /** Every state of the entry; it is kept up to date while the stream runs. */
   readonly watch: (key: K) => Stream.Stream<Result<V, E>, never, S>;
   /** `watch` over a key that changes. `None` asks for nothing and gives `Initial`. */
-  readonly watchFrom: <R = never>(
-    keys: Stream.Stream<K | Option.Option<K>, never, R>,
+  readonly watchFrom: <R2 = never>(
+    keys: Stream.Stream<K | Option.Option<K>, never, R2>,
     options?: FollowOptions
-  ) => Stream.Stream<Result<V, E>, never, S | R>;
+  ) => Stream.Stream<Result<V, E>, never, S | R2>;
 }
 
 /**
@@ -172,7 +175,7 @@ export interface Source<S, K, V, E> {
  * @category models
  * @since 0.1.0
  */
-export interface Query<S, K, V, E> extends Source<S, K, V, E>, Target<S> {
+export interface Query<S, K, V, E, R = unknown> extends Source<S, K, V, E, R>, Target<S> {
   readonly '~function': (key: K) => Effect.Effect<V, E>;
   /** The value, from the cache while it is fresh, else from the server. */
   readonly read: (key: K) => Effect.Effect<V, E, S>;
@@ -262,7 +265,7 @@ export interface PullData<A> {
  * @category models
  * @since 0.1.0
  */
-export interface Pull<S, K, A, E> extends Source<S, K, PullData<A>, E>, Target<S> {
+export interface Pull<S, K, A, E, R = unknown> extends Source<S, K, PullData<A>, E, R>, Target<S> {
   readonly '~function': (key: K) => Stream.Stream<A, E>;
   /** Reads the accumulated value from cache while fresh, or opens the stream and re-pulls the loaded chunk count. */
   readonly read: (key: K) => Effect.Effect<PullData<A>, E, S>;
@@ -310,15 +313,16 @@ export interface Pull<S, K, A, E> extends Source<S, K, PullData<A>, E>, Target<S
  * @category models
  * @since 0.1.0
  */
-export interface Live<S, K, V, E> extends Source<S, K, V, E> {
+export interface Live<S, K, V, E, R = unknown> extends Source<S, K, V, E, R> {
   readonly '~function': (key: K) => Stream.Stream<V, E>;
   /** Closes the subscription and opens it again, if someone listens. */
   readonly reopen: (key: K) => Effect.Effect<void, never, S>;
 }
 
-interface Writes<S, I, A, E, P, Meta> {
+interface Writes<S, I, A, E, P, Meta, R = unknown> extends Pipeable.Pipeable {
   readonly '~op': WriteOp;
   readonly '~service': S;
+  readonly '~env': R;
   readonly label: string;
   /** Starts a run that outlives its starter. */
   readonly start: (
@@ -335,7 +339,8 @@ interface Writes<S, I, A, E, P, Meta> {
  * @category models
  * @since 0.1.0
  */
-export interface Mutation<S, I, A, E, Meta> extends Writes<S, I, A, E, never, Meta> {
+export interface Mutation<S, I, A, E, Meta, R = unknown>
+  extends Writes<S, I, A, E, never, Meta, R> {
   readonly '~function': (input: I) => Effect.Effect<A, E>;
   (input: I): Effect.Effect<A, E, S>;
 }
@@ -346,8 +351,8 @@ export interface Mutation<S, I, A, E, Meta> extends Writes<S, I, A, E, never, Me
  * @category models
  * @since 0.1.0
  */
-export interface MutationStream<S, I, P, E, Meta>
-  extends Writes<S, I, Option.Option<P>, E, P, Meta> {
+export interface MutationStream<S, I, P, E, Meta, R = unknown>
+  extends Writes<S, I, Option.Option<P>, E, P, Meta, R> {
   readonly '~function': (input: I) => Stream.Stream<P, E>;
   (input: I): Stream.Stream<P, E, S>;
 }
@@ -566,30 +571,30 @@ export interface ServiceClass<Self, R, Id extends string, Meta>
   readonly query: <K = void, V = unknown, E = never>(
     label: string,
     declaration: QueryDeclaration<Self, R | Self, K, V, E> & KeyRule<K>
-  ) => Query<Self, K, V, E>;
+  ) => Query<Self, K, V, E, R | Self>;
   /** A row with no endpoint: `seeds`, `set` and `update` fill it, and invalidating forgets it. */
   readonly seeded: <K = never, V = never>(
     label: string,
     ...declaration: {} extends KeyRule<K>
       ? [declaration?: SeededDeclaration<K, V, R | Self>]
       : [KeyRule<K>]
-  ) => Query<Self, K, V, NotCached>;
+  ) => Query<Self, K, V, NotCached, R | Self>;
   readonly live: <K = void, V = unknown, E = never>(
     label: string,
     declaration: LiveDeclaration<R | Self, K, V, E> & KeyRule<K>
-  ) => Live<Self, K, V, E>;
+  ) => Live<Self, K, V, E, R | Self>;
   readonly pull: <K = void, A = unknown, E = never>(
     label: string,
     declaration: PullDeclaration<Self, R | Self, K, A, E> & KeyRule<K>
-  ) => Pull<Self, K, A, E>;
+  ) => Pull<Self, K, A, E, R | Self>;
   readonly mutation: <I = void, A = unknown, E = never>(
     label: string,
     declaration: MutationDeclaration<Self, R | Self, I, A, E, Meta>
-  ) => Mutation<Self, I, A, E, Meta>;
+  ) => Mutation<Self, I, A, E, Meta, R | Self>;
   readonly mutationStream: <I = void, P = unknown, E = never>(
     label: string,
     declaration: MutationStreamDeclaration<Self, R | Self, I, P, E, Meta>
-  ) => MutationStream<Self, I, P, E, Meta>;
+  ) => MutationStream<Self, I, P, E, Meta, R | Self>;
 
   /** Makes targets stale, for something no mutation of this service did. */
   readonly invalidate: (
@@ -611,6 +616,21 @@ export interface ServiceClass<Self, R, Id extends string, Meta>
 }
 
 const millis = (input: Duration.Input) => Duration.toMillis(input);
+
+function pipe(this: unknown) {
+  return Pipeable.pipeArguments(this, arguments);
+}
+
+interface OpBinding {
+  readonly rebuild: (next: AnyOp) => unknown;
+  readonly replace: (prev: AnyOp, next: AnyOp) => void;
+}
+const bindings = new WeakMap<object, OpBinding>();
+
+const bind = <T extends object>(handle: T, binding: OpBinding): T => {
+  bindings.set(handle, binding);
+  return handle;
+};
 
 /**
  * Defines a cache-owning data service class along with its `staleTime` / `gcTime` policy, optional
@@ -655,9 +675,17 @@ export const service =
     options: ServiceOptions<Meta, R> & ([{}] extends [Meta] ? unknown : { readonly meta: Meta })
   ): ServiceClass<Self, R, Id, Meta> => {
     const operations: Array<AnyOp> = [];
+    const allOperations: Array<AnyOp> = [];
     const declare = <O extends AnyOp>(op: O): O => {
       operations.push(op);
+      allOperations.push(op);
       return op;
+    };
+    const replace = (prev: AnyOp, next: AnyOp) => {
+      allOperations.push(next);
+      const index = operations.indexOf(prev);
+      if (index !== -1) operations[index] = next;
+      else operations.push(next);
     };
 
     const make = (fakes: ReadonlyArray<Fake<any>>, complete: boolean) => {
@@ -680,10 +708,10 @@ export const service =
               ? () => false
               : (target) => {
                   if (target.kind === 'seeded') {
-                    return plugins.length > 0 || operations.some((op) => op.id === target.id && op.use.length > 0);
+                    return plugins.length > 0 || allOperations.some((op) => op.id === target.id && op.use.length > 0);
                   }
                   if (target.kind === undefined) {
-                    return operations.some(
+                    return allOperations.some(
                       (op) => op.kind === 'seeded' && op.tags !== undefined && (plugins.length > 0 || op.use.length > 0)
                     );
                   }
@@ -742,9 +770,10 @@ export const service =
         peek: (key: unknown) => useEngine((engine) => engine.peek(op, key)),
         watch: (key: unknown) => watchFrom(Stream.succeed(Option.some(key))),
         watchFrom,
+        pipe,
       };
     };
-    const query = (op: SourceOp) => {
+    const queryBase = (op: SourceOp) => {
       const address = (key: Option.Option<unknown>, where?: (key: any) => boolean) => ({
         '~address': { id: op.id, label: op.label, key, kind: op.kind, where },
       });
@@ -772,6 +801,28 @@ export const service =
         edit: (key: unknown, change: any) => ({ '~edit': { op, key: Option.some(key), change } }),
         editAll: (change: any) => ({ '~edit': { op, key: Option.none(), change } }),
       };
+    };
+    const makeQuery = (op: SourceOp): object =>
+      bind(queryBase(op), { rebuild: (next) => makeQuery(next as SourceOp), replace });
+    const makeLive = (op: SourceOp): object =>
+      bind(
+        {
+          ...source(op),
+          reopen: (key: unknown) =>
+            Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).refresh(op, key)),
+        },
+        { rebuild: (next) => makeLive(next as SourceOp), replace }
+      );
+    const makePull = (op: SourceOp): object => {
+      const { entry: _, ...rest } = queryBase(op);
+      return bind(
+        {
+          ...rest,
+          pull: (key: unknown) =>
+            Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).pullIn(op, key, ctx)),
+        },
+        { rebuild: (next) => makePull(next as SourceOp), replace }
+      );
     };
     const writeOp = (
       kind: WriteOp['kind'],
@@ -803,6 +854,7 @@ export const service =
       start: (input: unknown, meta?: object) =>
         Effect.flatMap(Service as any, (core: Core<Meta>) => core['~writer'].start(op, input, meta)),
       active: Effect.map(Service as any, ({ runs }: Core<Meta>) => activeOf(runs, op)),
+      pipe,
     });
     /** The label is also the function's name, so a trace or a debugger shows it. */
     const callable = <F extends object>(op: WriteOp, f: F) =>
@@ -810,11 +862,27 @@ export const service =
         name: { value: op.label },
         label: { value: op.label },
       });
+    const makeMutation = (op: WriteOp): object =>
+      bind(
+        callable(op, (input: unknown) =>
+          Effect.flatMap(Service as any, (core: Core<Meta>) => core['~writer'].call(op, input))
+        ),
+        { rebuild: (next) => makeMutation(next as WriteOp), replace }
+      );
+    const makeMutationStream = (op: WriteOp): object =>
+      bind(
+        callable(op, (input: unknown) =>
+          Stream.unwrap(
+            Effect.map(Service as any, (core: Core<Meta>) => core['~writer'].stream(op, input))
+          )
+        ),
+        { rebuild: (next) => makeMutationStream(next as WriteOp), replace }
+      );
 
     class Service extends Context.Service<Self, Core<Meta>>()(id) {
       static query(label: string, declaration: QueryDeclaration<any, any, any, any, any>) {
         const { fetch, refetch, tags, seeds, use } = declaration;
-        return query(
+        return makeQuery(
           declare({
             kind: 'query',
             id: nextId(),
@@ -831,7 +899,7 @@ export const service =
         );
       }
       static seeded(label: string, { tags, use }: SeededDeclaration<any, any, any> = {}) {
-        return query(
+        return makeQuery(
           declare({
             kind: 'seeded',
             id: nextId(),
@@ -856,11 +924,7 @@ export const service =
           abortMs: 0,
           use: declaration.use ?? [],
         });
-        return {
-          ...source(op),
-          reopen: (key: unknown) =>
-            Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).refresh(op, key)),
-        };
+        return makeLive(op);
       }
       static pull(label: string, declaration: PullDeclaration<any, any, any, any, any>) {
         const { open, tags, seeds, use } = declaration;
@@ -876,29 +940,16 @@ export const service =
           seeds: seeds && ((value, key) => seeds(value, key).map((seed) => seed['~seed'])),
           use: use ?? [],
         });
-        const { entry: _, ...rest } = query(op);
-        return {
-          ...rest,
-          pull: (key: unknown) =>
-            Effect.contextWith((ctx: Context.Context<never>) => engineOf(ctx).pullIn(op, key, ctx)),
-        };
+        return makePull(op);
       }
       static mutation(label: string, declaration: MutationDeclaration<any, any, any, any, any, any>) {
-        const op = writeOp('mutation', label, declaration);
-        return callable(op, (input: unknown) =>
-          Effect.flatMap(Service as any, (core: Core<Meta>) => core['~writer'].call(op, input))
-        );
+        return makeMutation(writeOp('mutation', label, declaration));
       }
       static mutationStream(
         label: string,
         declaration: MutationStreamDeclaration<any, any, any, any, any, any>
       ) {
-        const op = writeOp('mutationStream', label, declaration as never);
-        return callable(op, (input: unknown) =>
-          Stream.unwrap(
-            Effect.map(Service as any, (core: Core<Meta>) => core['~writer'].stream(op, input))
-          )
-        );
+        return makeMutationStream(writeOp('mutationStream', label, declaration as never));
       }
       static invalidate(
         targets: ReadonlyArray<Target<any>>,
@@ -980,4 +1031,482 @@ export const real = <S>(operation: {
 }): Fake<S> => {
   const op = operation['~op'];
   return { op, with: 'fetch' in op ? op.fetch : op.run } as unknown as Fake<S>;
+};
+
+// ---- pipe combinators ----------------------------------------------------------------------------
+
+/**
+ * Union of all cache read and write operations returned by a data service.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.2.0
+ */
+export type AnyOperation =
+  | Query<any, any, any, any, any>
+  | Pull<any, any, any, any, any>
+  | Live<any, any, any, any, any>
+  | Mutation<any, any, any, any, any, any>
+  | MutationStream<any, any, any, any, any, any>;
+
+/**
+ * Union of write operations (`Mutation` and `MutationStream`).
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.2.0
+ */
+export type AnyWrite =
+  | Mutation<any, any, any, any, any, any>
+  | MutationStream<any, any, any, any, any, any>;
+
+type OpService<Op extends AnyOperation> = Op['~service'];
+type OpEnv<Op extends AnyOperation> = Op['~env'];
+type OpKey<Op> =
+  Op extends Query<any, infer K, any, any, any>
+    ? K
+    : Op extends Pull<any, infer K, any, any, any>
+      ? K
+      : Op extends Live<any, infer K, any, any, any>
+        ? K
+        : Op extends Mutation<any, infer I, any, any, any, any>
+          ? I
+          : Op extends MutationStream<any, infer I, any, any, any, any>
+            ? I
+            : never;
+type OpPluginValue<Op> =
+  Op extends Query<any, any, infer V, any, any>
+    ? V
+    : Op extends Pull<any, any, infer A, any, any>
+      ? PullData<A>
+      : Op extends Live<any, any, infer V, any, any>
+        ? V
+        : any;
+type OpItem<Op> =
+  Op extends Query<any, any, infer V, any, any>
+    ? V
+    : Op extends Pull<any, any, infer A, any, any>
+      ? A
+      : Op extends Live<any, any, infer V, any, any>
+        ? V
+        : Op extends Mutation<any, any, infer A, any, any, any>
+          ? A
+          : Op extends MutationStream<any, any, infer P, any, any, any>
+            ? P
+            : never;
+type OpAnswer<Op> =
+  Op extends Mutation<any, any, infer A, any, any, any>
+    ? A
+    : Op extends MutationStream<any, any, infer P, any, any, any>
+      ? P
+      : never;
+type OpMeta<Op> =
+  Op extends Mutation<any, any, any, any, infer Meta, any>
+    ? Meta
+    : Op extends MutationStream<any, any, any, any, infer Meta, any>
+      ? Meta
+      : never;
+type OpError<Op> =
+  Op extends Query<any, any, any, infer E, any>
+    ? E
+    : Op extends Pull<any, any, any, infer E, any>
+      ? E
+      : Op extends Live<any, any, any, infer E, any>
+        ? E
+        : Op extends Mutation<any, any, any, infer E, any, any>
+          ? E
+          : Op extends MutationStream<any, any, any, infer E, any, any>
+            ? E
+            : never;
+type OpWithError<Op, E2> =
+  Op extends Query<infer S, infer K, infer V, any, infer R>
+    ? Query<S, K, V, E2, R>
+    : Op extends Pull<infer S, infer K, infer A, any, infer R>
+      ? Pull<S, K, A, E2, R>
+      : Op extends Live<infer S, infer K, infer V, any, infer R>
+        ? Live<S, K, V, E2, R>
+        : Op extends Mutation<infer S, infer I, infer A, any, infer Meta, infer R>
+          ? Mutation<S, I, A, E2, Meta, R>
+          : Op extends MutationStream<infer S, infer I, infer P, any, infer Meta, infer R>
+            ? MutationStream<S, I, P, E2, Meta, R>
+            : never;
+type OpOutput<Op, E = OpError<Op>, R = never> =
+  Op extends Query<any, any, infer V, any, any>
+    ? Effect.Effect<V, E, R>
+    : Op extends Mutation<any, any, infer A, any, any, any>
+      ? Effect.Effect<A, E, R>
+      : Op extends Pull<any, any, infer A, any, any>
+        ? Stream.Stream<A, E, R>
+        : Op extends Live<any, any, infer V, any, any>
+          ? Stream.Stream<V, E, R>
+          : Op extends MutationStream<any, any, infer P, any, any, any>
+            ? Stream.Stream<P, E, R>
+            : never;
+
+type OpTapResult<Op, E2> = [E2] extends [never] ? Op : OpWithError<Op, OpError<Op> | E2>;
+
+type PluginCheck<Op extends AnyOperation, P> = [P] extends [
+  Plugin<OpKey<Op>, OpPluginValue<Op>, OpEnv<Op>>,
+]
+  ? unknown
+  : { readonly '~plugin': Plugin<OpKey<Op>, OpPluginValue<Op>, OpEnv<Op>> };
+type MetaCheck<M, Meta> = [M] extends [Partial<Meta>]
+  ? [Exclude<keyof M, keyof Meta>] extends [never]
+    ? unknown
+    : { readonly '~meta': Partial<Meta> }
+  : { readonly '~meta': Partial<Meta> };
+type NonFunction<T> = T extends (...args: ReadonlyArray<any>) => any ? never : T;
+type ServiceCheck<Op extends AnyOperation, S> = [S] extends [OpService<Op>]
+  ? unknown
+  : { readonly '~targetService': OpService<Op> };
+
+const derive = <Op extends AnyOperation>(
+  operation: Op,
+  update: (op: Op['~op']) => Omit<Op['~op'], 'id'>
+): Op => {
+  const binding = bindings.get(operation);
+  if (binding === undefined) {
+    throw new Error('Expected an operation created by Api.service');
+  }
+  const prev = operation['~op'];
+  const next = { ...update(prev), id: nextId() } as AnyOp;
+  binding.replace(prev, next);
+  return binding.rebuild(next) as Op;
+};
+
+/**
+ * Attaches a per-operation `Plugin` to any query, seeded row, pull stream, live stream, mutation,
+ * or mutation stream. Preserves the original operation immutably.
+ *
+ * **Example** (Attaching a plugin via `.pipe`)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from 'effect';
+ * import { Api } from '@pantrykit/data';
+ * import * as Plugins from '@pantrykit/data/plugins';
+ *
+ * class Data extends Api.service<Data>()('Data', { staleTime: '1 minute', gcTime: '5 minutes' }) {}
+ * let attempts = 0;
+ * const getCount = Data.query('getCount', {
+ *   fetch: () => (++attempts < 2 ? Effect.fail('boom' as const) : Effect.succeed(42)),
+ * }).pipe(Api.withPlugin(Plugins.retry({ times: 2 })));
+ *
+ * await Effect.runPromise(getCount.read().pipe(Effect.provide(Data.layer))); // => 42
+ * ```
+ *
+ * @stability experimental
+ * @category combinators
+ * @since 0.2.0
+ */
+export const withPlugin: {
+  <P extends Plugin<any, any, any>>(
+    plugin: P
+  ): <Op extends AnyOperation>(self: Op & PluginCheck<Op, P>) => Op;
+  <Op extends AnyOperation>(
+    self: Op,
+    plugin: Plugin<OpKey<Op>, OpPluginValue<Op>, OpEnv<Op>>
+  ): Op;
+} = Fn.dual(2, (self: AnyOperation, plugin: Plugin<any, any, any>): AnyOperation =>
+  derive(self, (op) => ({ ...op, use: [...op.use, plugin] }) as Omit<AnyOp, 'id'>)
+);
+
+/**
+ * Merges static or input-derived run metadata onto a `Mutation` or `MutationStream`. Later
+ * `withMeta` calls override earlier fields of the same key while keeping distinct fields.
+ *
+ * **Example** (Building a reusable `toast` helper with `withMeta`)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from 'effect';
+ * import { Api } from '@pantrykit/data';
+ *
+ * type Meta = { readonly toast: string; readonly urgent: boolean };
+ * class Data extends Api.service<Data>()('Data', {
+ *   staleTime: '1 minute',
+ *   gcTime: '5 minutes',
+ *   meta: { toast: '', urgent: false } as Meta,
+ * }) {}
+ *
+ * const toast = (label: string) => Api.withMeta({ toast: label });
+ * const rename = Data.mutation('rename', {
+ *   run: (name: string) => Effect.succeed(name),
+ *   invalidates: () => [],
+ * }).pipe(toast('Renaming'));
+ *
+ * await Effect.runPromise(
+ *   Effect.gen(function* () {
+ *     const run = yield* rename.start('Brand');
+ *     yield* run.join;
+ *     return run.meta.toast;
+ *   }).pipe(Effect.provide(Data.layer))
+ * ); // => 'Renaming'
+ * ```
+ *
+ * @stability experimental
+ * @category combinators
+ * @since 0.2.0
+ */
+export const withMeta: {
+  <Op extends AnyWrite>(
+    meta: (input: OpKey<Op>) => Partial<OpMeta<Op>>
+  ): (self: Op) => Op;
+  <const M extends object>(
+    meta: NonFunction<M>
+  ): <Op extends AnyWrite>(self: Op & MetaCheck<M, OpMeta<Op>>) => Op;
+  <Op extends AnyWrite>(
+    self: Op,
+    meta: Partial<OpMeta<Op>> | ((input: OpKey<Op>) => Partial<OpMeta<Op>>)
+  ): Op;
+} = Fn.dual(
+  2,
+  (self: AnyWrite, meta: object | ((input: unknown) => object)): AnyWrite =>
+    derive(self, (op) => {
+      const prev = op.meta;
+      const merged =
+        typeof prev !== 'function' && typeof meta !== 'function'
+          ? { ...prev, ...meta }
+          : (input: unknown) => ({
+              ...(typeof prev === 'function' ? prev(input) : prev),
+              ...(typeof meta === 'function' ? meta(input) : meta),
+            });
+      return { ...op, meta: merged };
+    })
+);
+
+/**
+ * Appends additional cache invalidation targets to a `Mutation` or `MutationStream`, either as a
+ * static array or derived from `(input, answer)`.
+ *
+ * **Example** (Appending an audit-log invalidation via `.pipe`)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from 'effect';
+ * import { Api } from '@pantrykit/data';
+ *
+ * class Data extends Api.service<Data>()('Data', { staleTime: '1 minute', gcTime: '5 minutes' }) {}
+ * let version = 0;
+ * const history = Data.query('history', { fetch: () => Effect.sync(() => ++version) });
+ * const save = Data.mutation('save', {
+ *   run: (name: string) => Effect.succeed(name),
+ *   invalidates: () => [],
+ * }).pipe(Api.withInvalidates([history]));
+ *
+ * await Effect.runPromise(
+ *   Effect.gen(function* () {
+ *     const before = yield* history.read();
+ *     yield* save('Brand');
+ *     const after = yield* history.read();
+ *     return [before, after];
+ *   }).pipe(Effect.provide(Data.layer))
+ * ); // => [1, 2]
+ * ```
+ *
+ * @stability experimental
+ * @category combinators
+ * @since 0.2.0
+ */
+export const withInvalidates: {
+  <S>(
+    targets: ReadonlyArray<Target<S>>
+  ): <Op extends AnyWrite>(self: Op & ServiceCheck<Op, S>) => Op;
+  <Op extends AnyWrite>(
+    targets: (
+      input: OpKey<Op>,
+      answer: Option.Option<OpAnswer<Op>>
+    ) => ReadonlyArray<Target<OpService<Op>>>
+  ): (self: Op) => Op;
+  <Op extends AnyWrite>(
+    self: Op,
+    targets:
+      | ReadonlyArray<Target<OpService<Op>>>
+      | ((
+          input: OpKey<Op>,
+          answer: Option.Option<OpAnswer<Op>>
+        ) => ReadonlyArray<Target<OpService<Op>>>)
+  ): Op;
+} = Fn.dual(
+  2,
+  (
+    self: AnyWrite,
+    targets:
+      | ReadonlyArray<Target<any>>
+      | ((input: unknown, answer: Option.Option<unknown>) => ReadonlyArray<Target<any>>)
+  ): AnyWrite =>
+    derive(self, (op) => {
+      const prev = op.invalidates;
+      const next = Array.isArray(targets)
+        ? (() => {
+            const extra = (targets as ReadonlyArray<Target<any>>).map((target) => target['~address']);
+            return (input: unknown, answer: Option.Option<unknown>) => [...prev(input, answer), ...extra];
+          })()
+        : (input: unknown, answer: Option.Option<unknown>) => [
+            ...prev(input, answer),
+            ...(
+              targets as (
+                input: unknown,
+                answer: Option.Option<unknown>
+              ) => ReadonlyArray<Target<any>>
+            )(input, answer).map((target) => target['~address']),
+          ];
+      return { ...op, invalidates: next };
+    })
+);
+
+/**
+ * Runs a side-effecting `Effect` after each successful result of an operation (`Effect.tap` for
+ * queries and mutations, `Stream.tap` for `live`, `pull`, and `mutationStream`). Also taps
+ * `refetch` when declared on a query.
+ *
+ * **Example** (Recording an audit entry after a mutation succeeds)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from 'effect';
+ * import { Api } from '@pantrykit/data';
+ *
+ * class Data extends Api.service<Data>()('Data', { staleTime: '1 minute', gcTime: '5 minutes' }) {}
+ * const log: Array<string> = [];
+ * const rename = Data.mutation('rename', {
+ *   run: (name: string) => Effect.succeed(name.toUpperCase()),
+ *   invalidates: () => [],
+ * }).pipe(Api.tap((answer, input) => Effect.sync(() => void log.push(`${input}->${answer}`))));
+ *
+ * await Effect.runPromise(rename('brand').pipe(Effect.provide(Data.layer)));
+ * log // => ['brand->BRAND']
+ * ```
+ *
+ * @stability experimental
+ * @category combinators
+ * @since 0.2.0
+ */
+export const tap: {
+  <Op extends AnyOperation, E2 = never>(
+    f: (value: OpItem<Op>, key: OpKey<Op>) => Effect.Effect<unknown, E2, OpEnv<Op>>
+  ): (self: Op) => OpTapResult<Op, E2>;
+  <Op extends AnyOperation, E2 = never>(
+    self: Op,
+    f: (value: OpItem<Op>, key: OpKey<Op>) => Effect.Effect<unknown, E2, OpEnv<Op>>
+  ): OpTapResult<Op, E2>;
+} = Fn.dual(
+  2,
+  (
+    self: AnyOperation,
+    f: (value: unknown, key: unknown) => Effect.Effect<unknown, unknown, unknown>
+  ): AnyOperation =>
+    derive(self, (op) => {
+      if (op.kind === 'mutation') {
+        const prev = op.run;
+        return {
+          ...op,
+          run: (input: unknown) =>
+            Effect.tap(prev(input) as Effect.Effect<unknown, unknown, unknown>, (answer) =>
+              f(answer, input)
+            ),
+        };
+      }
+      if (op.kind === 'mutationStream') {
+        const prev = op.run;
+        return {
+          ...op,
+          run: (input: unknown) =>
+            Stream.tap(prev(input) as Stream.Stream<unknown, unknown, unknown>, (item) =>
+              f(item, input)
+            ),
+        };
+      }
+      const sourceOp = op as SourceOp;
+      if (sourceOp.kind === 'live' || sourceOp.kind === 'pull') {
+        const prev = sourceOp.fetch;
+        return {
+          ...sourceOp,
+          fetch: (key: unknown) =>
+            Stream.tap(prev(key) as Stream.Stream<unknown, unknown, unknown>, (item) =>
+              f(item, key)
+            ),
+        };
+      }
+      const prevFetch = sourceOp.fetch;
+      const prevRefetch = sourceOp.refetch;
+      return {
+        ...sourceOp,
+        fetch: (key: unknown) =>
+          Effect.tap(prevFetch(key) as Effect.Effect<unknown, unknown, unknown>, (value) =>
+            f(value, key)
+          ),
+        refetch:
+          prevRefetch === undefined
+            ? undefined
+            : (previous: unknown, key: unknown) =>
+                Effect.tap(prevRefetch(previous, key), (value) => f(value, key)),
+      };
+    })
+);
+
+/**
+ * Transforms an operation's underlying `Effect` or `Stream` while preserving its success type
+ * (for spans, timeouts, error mapping, retries, or resource hooks). Also wraps `refetch` on queries.
+ *
+ * **Example** (Wrapping a mutation with `Effect.ensuring`)
+ *
+ * ```ts import.meta.vitest
+ * import { Effect } from 'effect';
+ * import { Api } from '@pantrykit/data';
+ *
+ * class Data extends Api.service<Data>()('Data', { staleTime: '1 minute', gcTime: '5 minutes' }) {}
+ * const events: Array<string> = [];
+ * const save = Data.mutation('save', {
+ *   run: (id: string) => Effect.succeed(id),
+ *   invalidates: () => [],
+ * }).pipe(
+ *   Api.wrap((effect, id) =>
+ *     effect.pipe(Effect.ensuring(Effect.sync(() => void events.push(`done:${id}`))))
+ *   )
+ * );
+ *
+ * await Effect.runPromise(save('b1').pipe(Effect.provide(Data.layer)));
+ * events // => ['done:b1']
+ * ```
+ *
+ * @stability experimental
+ * @category combinators
+ * @since 0.2.0
+ */
+export const wrap: {
+  <Op extends AnyOperation, E2>(
+    f: (run: OpOutput<Op>, key: OpKey<Op>) => OpOutput<Op, E2, OpEnv<Op>>
+  ): (self: Op) => OpWithError<Op, E2>;
+  <Op extends AnyOperation, E2>(
+    self: Op,
+    f: (run: OpOutput<Op>, key: OpKey<Op>) => OpOutput<Op, E2, OpEnv<Op>>
+  ): OpWithError<Op, E2>;
+} = Fn.dual(
+  2,
+  (self: AnyOperation, f: (run: unknown, key: unknown) => unknown): AnyOperation =>
+    derive(self, (op) => {
+      if (op.kind === 'mutation' || op.kind === 'mutationStream') {
+        const prev = op.run;
+        return {
+          ...op,
+          run: (input: unknown) => f(prev(input), input),
+        };
+      }
+      const sourceOp = op as SourceOp;
+      const prevFetch = sourceOp.fetch;
+      const prevRefetch = sourceOp.refetch;
+      return {
+        ...sourceOp,
+        fetch: (key: unknown) => f(prevFetch(key), key),
+        refetch:
+          prevRefetch === undefined
+            ? undefined
+            : (previous: unknown, key: unknown) => f(prevRefetch(previous, key), key),
+      };
+    })
+) as {
+  <Op extends AnyOperation, E2>(
+    f: (run: OpOutput<Op>, key: OpKey<Op>) => OpOutput<Op, E2, OpEnv<Op>>
+  ): (self: Op) => OpWithError<Op, E2>;
+  <Op extends AnyOperation, E2>(
+    self: Op,
+    f: (run: OpOutput<Op>, key: OpKey<Op>) => OpOutput<Op, E2, OpEnv<Op>>
+  ): OpWithError<Op, E2>;
 };

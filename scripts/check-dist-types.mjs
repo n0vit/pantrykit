@@ -308,11 +308,19 @@ export const saveItem = A.mutation('saveItem', {
   run: (id: string) => Effect.succeed(id),
   serial: (id) => Item.at(id),
   dedupe: (id) => id,
-  invalidates: (id) => [getItem.at(id), Item.at(id)],
-});
+  invalidates: (id) => [getItem.at(id)],
+}).pipe(
+  Api.withInvalidates([Item]),
+  Api.withPlugin(Plugins.retry({ times: 1 })),
+  Api.tap((_answer, _id) => Effect.void),
+  Api.wrap((effect) => effect)
+);
 
 // @ts-expect-error Target from another service must remain rejected after stripInternal
 A.mutation('badTarget', { run: () => Effect.void, invalidates: () => [otherItem] });
+
+// @ts-expect-error withInvalidates must reject target from another service after stripInternal
+saveItem.pipe(Api.withInvalidates([otherItem]));
 
 // @ts-expect-error dedupe mapper must match mutation input type
 A.mutation('badDedupe', { run: (_id: string) => Effect.void, dedupe: (n: number) => n, invalidates: () => [] });

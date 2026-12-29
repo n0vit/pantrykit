@@ -216,6 +216,27 @@ describe('planner', () => {
       yield* Fiber.interrupt(filteredScope);
     }).pipe(Effect.provide(over(Data.layerTest(...fakes, feedFake, renameFake))));
   });
+
+  effectIt.effect('supports piping tap and wrap combinators onto operations', () => {
+    class PipeData extends Api.service<PipeData>()('PipeData', {
+      staleTime: '1 minute',
+      gcTime: '5 minutes',
+    }) {}
+    const seen: Array<string> = [];
+    const ping = PipeData.mutation('ping', {
+      run: (name: string) => Effect.succeed(name),
+      invalidates: () => [],
+    }).pipe(
+      Api.tap((answer) => Effect.sync(() => void seen.push(`tap:${answer}`))),
+      Api.wrap((effect, input) =>
+        effect.pipe(Effect.ensuring(Effect.sync(() => void seen.push(`wrap:${input}`))))
+      )
+    );
+    return Effect.gen(function* () {
+      expect(yield* ping('ok')).toBe('ok');
+      expect(seen).toEqual(['tap:ok', 'wrap:ok']);
+    }).pipe(Effect.provide(PipeData.layer));
+  });
 });
 
 describe('a story', () => {

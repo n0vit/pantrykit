@@ -15,17 +15,19 @@ Every mutation invocation creates a tracked `Run` recorded on `Data.runs`.
 {/* sync:start packages/data/ai-docs/src/02_mutations/01_serial-dedupe-and-runs.ts */}
 ```ts title="01_serial-dedupe-and-runs.ts"
 import { Effect, Option, Stream } from 'effect';
-import { RunResult } from '@pantrykit/data';
+import { Api, RunResult } from '@pantrykit/data';
 import { Data, Todo, TodoClient, type TodoId, TodoListTag, TodoTag } from '../fixtures/todos.ts';
+
+// Reusable pipe enhancers: every operation implements Effect's `Pipeable` (`.pipe(...)`).
+const toast = (doing: string, done: string) => Api.withMeta({ toast: { doing, done } });
 
 // Shared tag lane: `saveTodo` and `toggleTodo` for the same TodoId wait in one FIFO queue,
 // while different IDs execute concurrently.
 export const saveTodo = Data.mutation('saveTodo', {
   run: (todo: Todo) => TodoClient.use((client) => client.save(todo)),
   serial: (todo) => TodoTag.at(todo.id),
-  invalidates: (todo) => [TodoTag.at(todo.id), TodoListTag],
-  meta: { toast: { doing: 'Saving todo...', done: 'Saved' } },
-});
+  invalidates: (todo) => [TodoTag.at(todo.id)],
+}).pipe(Api.withInvalidates([TodoListTag]), toast('Saving todo...', 'Saved'));
 
 export const toggleTodo = Data.mutation('toggleTodo', {
   run: (id: TodoId) => TodoClient.use((client) => client.toggle(id)),

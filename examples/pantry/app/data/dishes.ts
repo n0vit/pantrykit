@@ -1,4 +1,5 @@
 import { Effect, Option, Schema, Stream } from 'effect';
+import { Api } from '@pantrykit/data';
 import * as Plugins from '@pantrykit/data/plugins';
 import { type Dish as DishRow, type DishId, FOR, type Ingredient, PAGE_SIZE } from '../../shared/contract.ts';
 import { Data, http, rpc } from './service.ts';
@@ -34,8 +35,7 @@ export const listDishes = Data.query('listDishes', {
   gcTime: '1 minute',
   tags: () => [DishList],
   seeds: ({ rows }) => rows.map((row) => dishRow.entry(row.id, row)),
-  use: [Plugins.retry({ times: 1 })],
-});
+}).pipe(Api.withPlugin(Plugins.retry({ times: 1 })));
 
 /** Pull-driven accumulating dish feed backed by the same paginated list endpoint. */
 export const dishFeed = Data.pull('dishFeed', {
@@ -109,11 +109,12 @@ export const renameDish = Data.mutation('renameDish', {
   ],
   invalidates: ({ id }) => [
     getDish.at(id),
-    listDishes,
     dishFeed.where((search) => search.length > 0),
   ],
-  meta: { toast: { doing: 'Renaming…', done: 'Renamed' } },
-});
+}).pipe(
+  Api.withInvalidates([listDishes]),
+  Api.withMeta({ toast: { doing: 'Renaming…', done: 'Renamed' } })
+);
 
 /** An increment, so two quick clicks overlap. No lane: the cache keeps the count right. */
 export const addServings = Data.mutation('addServings', {
