@@ -62,6 +62,14 @@ Instead of brittle string arrays, declare typed tags once and reuse them across 
 
 Cache entries are keyed by `(operation, key)`, and object/tuple keys compare **by value** (`{ page: 1, search: '' }` hits the same entry on every render). When two components request the same empty or stale key at the same moment, they share **one** in-flight request instead of firing duplicates.
 
+### `RequestPolicy` (`abortAfter`)
+
+`abortAfter?: Duration.Input` (available on `Api.service`, `Data.query`, and `Data.pull`) controls how long an in-flight request keeps running after its last viewer or waiter leaves:
+
+- **Default (`Infinity`):** abandoned requests finish and warm the cache instead of wasting work. For endpoints that may stall indefinitely, configure a finite `abortAfter` or an Effect timeout on `fetch`.
+- **Immediate cancel (`0`):** aborts as soon as the last consumer leaves — ideal for live search or typeahead.
+- **Grace window (e.g. `'2 seconds'`):** cancels only if no viewer returns before the duration elapses.
+
 ### Optimistic overlays & `seeds`
 
 Every entry keeps two layers:
@@ -75,10 +83,10 @@ Concurrent writes stack their optimistic patches independently — if one fails,
 
 | Operation | Signature | Extra requirements |
 | --- | --- | --- |
-| `Data.query` | `(label, { fetch, refetch?, tags?, seeds?, staleTime?, gcTime?, use? })` | — |
+| `Data.query` | `(label, { fetch, refetch?, tags?, seeds?, staleTime?, gcTime?, abortAfter?, use? })` | — |
 | `Data.seeded` | `<K, V>(label, { tags?, use? })` | Filled only via `seeds`, `set`, or `update` |
 | `Data.live` | `(label, { open: (key) => Stream, gcTime?, use? })` | Push stream while watched; never invalidated |
-| `Data.pull` | `(label, { open: (key) => Stream, tags?, seeds?, staleTime?, gcTime?, use? })` | Pull-driven accumulating feed `{ items, done }` |
+| `Data.pull` | `(label, { open: (key) => Stream, tags?, seeds?, staleTime?, gcTime?, abortAfter?, use? })` | Pull-driven accumulating feed `{ items, done }` |
 | `Data.mutation` | `(label, { run, invalidates, optimistic?, seeds?, serial?, dedupe?, awaitRefetch?, meta?, use? })` | `invalidates` is required |
 | `Data.mutationStream` | `(label, { run: (input) => Stream, invalidates, ... })` | Same contract as `mutation`; tracks progress |
 
@@ -218,12 +226,12 @@ export const syncFromEvents = todoEvents.watch(undefined).pipe(
 | `refresh` | `op.refresh(key): Effect<V, E, S>` | Bypasses `staleTime`, supersedes in-flight fetch, asks server again. |
 | `peek` | `op.peek(key): Effect<Option<V>, never, S>` | Reads current cached value (including optimistic overlays) without fetching. |
 | `watch` | `op.watch(key): Stream<AsyncResult<V, E>, never, S>` | Streams every entry transition until interrupted. |
-| `watchFrom` | `op.watchFrom(keys, { keepPrevious? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching. |
+| `watchFrom` | `op.watchFrom(keys, { keepPrevious?, onNone? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching (`onNone: 'reset'` default emits `Initial`; `onNone: 'keep'` retains the last settled `Success` or `Failure` with `waiting: false`). |
 | `set` / `update` | `op.set(key, v)` / `op.update(key, (prev) => next)` | Writes a confirmed value straight into cache (`update` only if present). |
 | `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds`. |
 | `edit` / `editAll` | `op.edit(key, fn)` / `op.editAll(fn)` | Constructors used inside `optimistic`; concurrent patches fold and roll back independently. |
 | `at` / `where` | `op.at(key)` / `op.where(pred)` / bare `op` | Builds typed invalidation targets for `invalidates` or `Data.invalidate`. |
-| `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch? }?)` | Watched entries refetch immediately; unwatched ones mark stale. |
+| `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch?: Duration.Input }?)` | Watched entries refetch immediately (bounded by `awaitRefetch`, or `Infinity` for unbounded waits); unwatched ones mark stale. |
 
 ## Keeping declarations honest (`Api.drift`)
 

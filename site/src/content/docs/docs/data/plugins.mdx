@@ -84,10 +84,10 @@ export const appLayer = Layer.effectDiscard(
 | `retry` | Cache | `retry({ times?, schedule?, while? })` — wraps query fetches in `Effect.retry`; leaves mutations alone. |
 | `poll` | Cache | `poll(interval: Duration.Input)` — refreshes watched entries on Effect's clock; stops when unwatched. |
 | `persist` | Cache | `persist({ schema, id })` — restores synchronously from `PersistStore` on creation and removes invalidated seeded rows. |
-| `focusRefetch` | Cache | `focusRefetch(signal?)` — refetches stale watched entries on tab focus (`windowFocus`) or a custom `Stream<unknown>`. |
+| `focusRefetch` | Cache | `focusRefetch(signal \| { signal?, exclude?, when? })` — refetches stale watched entries on tab focus (`windowFocus`) or a custom `Stream<unknown>`. Exclude queries by label string, `Api.tag`, or handle (`exclude`), or filter dynamically with `when(entry)`. |
 | `log` | Cache | `log(write: (entry: LogEntry) => void)` — observes `Asked`, `Answered`, `Written`, `Invalidated`, and `Swept` events. |
 | `reactivityBridge` | Cache | `reactivityBridge(table)` — bridges legacy `effect/reactivity` string keys with typed `Data` targets bidirectionally. |
-| `notices` | Runs | `notices(Data, { when, keepSuccess? })` — returns a `Subscribable` notice list, respects `showsRun`, and collapses retries. |
+| `notices` | Runs | `notices(Data, { when, keepSuccess?, showSuccessWhenVisible? })` — returns a `Subscribable` notice list, respects `showsRun`, collapses retries, and optionally displays `Success` notices even while the run is visible on screen (`showSuccessWhenVisible`, e.g. for modals that close on save). |
 | `guardUnload` | Runs | `guardUnload(Data, blocks?)` — attaches `beforeunload` while any active run matches `blocks`. |
 
 :::caution[Browser-only APIs]
@@ -96,7 +96,7 @@ export const appLayer = Layer.effectDiscard(
 
 ## Run metadata (`meta`)
 
-`Api.service` declares the typed default `meta` object (for example `{ toast: null }`). Mutations can override it in their declaration, and callers can override it per call in `mutation.start(input, meta)`. `Plugins.notices`, `Plugins.guardUnload`, and custom `mutation` hooks read `run.meta`.
+`Api.service` declares the typed default `meta` object (for example `{ toast: null }`). Mutations can override it in their declaration as either a static partial object or a function `(input) => Partial<Meta>` derived from the input, and callers can override it per call in `mutation.start(input, meta)`. `Plugins.notices`, `Plugins.guardUnload`, and custom `mutation` hooks read `run.meta`.
 
 ## Custom `Api.Plugin` hooks
 

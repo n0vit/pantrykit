@@ -87,6 +87,8 @@ export function WindowFrame() {
 | `hide="unmount"` | Unmounts children while keeping the `PlaceScope` (and its `guardClose` guards and `PlaceStore`) alive. |
 | `hide="keep"` | Keeps children mounted without hiding them. |
 
+If `createHosts`'s resolver fails (`died`), `<PlaceHost>` clears the failed resolution on hide or unmount so transient errors automatically retry on the next show or remount, while an explicit `Option.none()` (`empty`) stays cached until the `PlaceScope` closes.
+
 ## Hooks (`@pantrykit/place/react`)
 
 | Hook / helper | Purpose |

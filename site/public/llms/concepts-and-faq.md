@@ -148,6 +148,14 @@ Instead of brittle string arrays, declare typed tags once and reuse them across 
 
 Cache entries are keyed by `(operation, key)`, and object/tuple keys compare **by value** (`{ page: 1, search: '' }` hits the same entry on every render). When two components request the same empty or stale key at the same moment, they share **one** in-flight request instead of firing duplicates.
 
+#### `RequestPolicy` (`abortAfter`)
+
+`abortAfter?: Duration.Input` (available on `Api.service`, `Data.query`, and `Data.pull`) controls how long an in-flight request keeps running after its last viewer or waiter leaves:
+
+- **Default (`Infinity`):** abandoned requests finish and warm the cache instead of wasting work. For endpoints that may stall indefinitely, configure a finite `abortAfter` or an Effect timeout on `fetch`.
+- **Immediate cancel (`0`):** aborts as soon as the last consumer leaves — ideal for live search or typeahead.
+- **Grace window (e.g. `'2 seconds'`):** cancels only if no viewer returns before the duration elapses.
+
 #### Optimistic overlays & `seeds`
 
 Every entry keeps two layers:
@@ -161,10 +169,10 @@ Concurrent writes stack their optimistic patches independently — if one fails,
 
 | Operation | Signature | Extra requirements |
 | --- | --- | --- |
-| `Data.query` | `(label, { fetch, refetch?, tags?, seeds?, staleTime?, gcTime?, use? })` | — |
+| `Data.query` | `(label, { fetch, refetch?, tags?, seeds?, staleTime?, gcTime?, abortAfter?, use? })` | — |
 | `Data.seeded` | `<K, V>(label, { tags?, use? })` | Filled only via `seeds`, `set`, or `update` |
 | `Data.live` | `(label, { open: (key) => Stream, gcTime?, use? })` | Push stream while watched; never invalidated |
-| `Data.pull` | `(label, { open: (key) => Stream, tags?, seeds?, staleTime?, gcTime?, use? })` | Pull-driven accumulating feed `{ items, done }` |
+| `Data.pull` | `(label, { open: (key) => Stream, tags?, seeds?, staleTime?, gcTime?, abortAfter?, use? })` | Pull-driven accumulating feed `{ items, done }` |
 | `Data.mutation` | `(label, { run, invalidates, optimistic?, seeds?, serial?, dedupe?, awaitRefetch?, meta?, use? })` | `invalidates` is required |
 | `Data.mutationStream` | `(label, { run: (input) => Stream, invalidates, ... })` | Same contract as `mutation`; tracks progress |
 
@@ -192,12 +200,12 @@ Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` 
 | `refresh` | `op.refresh(key): Effect<V, E, S>` | Bypasses `staleTime`, supersedes in-flight fetch, asks server again. |
 | `peek` | `op.peek(key): Effect<Option<V>, never, S>` | Reads current cached value (including optimistic overlays) without fetching. |
 | `watch` | `op.watch(key): Stream<AsyncResult<V, E>, never, S>` | Streams every entry transition until interrupted. |
-| `watchFrom` | `op.watchFrom(keys, { keepPrevious? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching. |
+| `watchFrom` | `op.watchFrom(keys, { keepPrevious?, onNone? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching (`onNone: 'reset'` default emits `Initial`; `onNone: 'keep'` retains the last settled `Success` or `Failure` with `waiting: false`). |
 | `set` / `update` | `op.set(key, v)` / `op.update(key, (prev) => next)` | Writes a confirmed value straight into cache (`update` only if present). |
 | `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds`. |
 | `edit` / `editAll` | `op.edit(key, fn)` / `op.editAll(fn)` | Constructors used inside `optimistic`; concurrent patches fold and roll back independently. |
 | `at` / `where` | `op.at(key)` / `op.where(pred)` / bare `op` | Builds typed invalidation targets for `invalidates` or `Data.invalidate`. |
-| `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch? }?)` | Watched entries refetch immediately; unwatched ones mark stale. |
+| `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch?: Duration.Input }?)` | Watched entries refetch immediately (bounded by `awaitRefetch`, or `Infinity` for unbounded waits); unwatched ones mark stale. |
 
 ### Keeping declarations honest (`Api.drift`)
 
@@ -230,7 +238,7 @@ Every mutation invocation creates a tracked `Run` recorded on `Data.runs`.
 | `run.retryOf` | `Option<number>` | Points to the first run in a retry chain so toast notices update in place. |
 | `run.mutation` | `{ readonly id: number; readonly label: string }` | Mutation descriptor. |
 | `run.input` | `I` | Input passed to the mutation. |
-| `run.meta` | `Meta` | Merged metadata (service default + declaration meta + per-start override). |
+| `run.meta` | `Meta` | Merged metadata (service default + declaration `meta` as a static `Partial<Meta>` object or dynamic `(input) => Partial<Meta>` function + per-start override). |
 | `run.state` | `Subscribable<RunState<A, E, P>>` | Reactive state: `Queued \| Running(progress) \| Success(value) \| Failure(cause) \| Interrupted`. |
 | `run.join` | `Effect<A, E>` | Awaits the run's outcome (resolves `Option<lastItem>` for `mutationStream`). |
 | `run.cancel` | `Effect<void>` | Interrupts queued or running work. |
@@ -245,7 +253,7 @@ By default, overlapping mutation calls run concurrently. Pass `serial` to route 
 - **Value key (`string | number | tuple`)**: private FIFO queue scoped to that single mutation (e.g. `() => 'import'` or `(t) => t.id`).
 - **Tag key (`Todo.at(id)` or bare `Api.tag`)**: shared FIFO queue across every mutation returning that tag, so `saveTodo` and `toggleTodo` for todo #7 serialize while todo #9 runs concurrently.
 
-Queued runs apply optimistic edits immediately, wait for the preceding write to finish `seeds` and `invalidates`, avoid deadlock on nested calls in the same fiber, and roll back only their own optimistic edit on failure. Set `awaitRefetch: true` when callers want watched refetches settled before completion.
+Queued runs apply optimistic edits immediately, wait for the preceding write to finish `seeds` and `invalidates`, avoid deadlock on nested calls in the same fiber, and roll back only their own optimistic edit on failure. Set `awaitRefetch` to a `Duration.Input` (for example `'5 seconds'`, or `Infinity` for an unbounded wait) when callers want watched refetches settled before completion — a timed-out or failed refetch never fails a write that already landed.
 
 ### In-flight deduplication (`dedupe`)
 
@@ -265,6 +273,73 @@ Use plain data or Effect `Equal` values for dedupe keys (avoid `URLSearchParams`
 | `runs.events` | `Stream<RunEvent>` | Every state transition across all mutations. |
 | `runs.show(run)` | `() => void` | Suppresses a toast while UI displays the run inline; returns a release callback. |
 | `runs.dismiss(run)` | `void` | Clears a settled notice. |
+
+---
+
+## Plugins
+
+Source: https://pantrykit.novlabs.cc/docs/data/plugins/
+
+Plugins extend services and individual operations from the outside. Put service-wide plugins in `plugins` on `Api.service`, or per-operation plugins in `use` on a query or mutation. None execute inside `Data.layerTest`.
+
+### Canonical example
+
+### Shipped plugins (`@pantrykit/data/plugins`)
+
+| Plugin | Scope | Signature / behavior |
+| --- | --- | --- |
+| `retry` | Cache | `retry({ times?, schedule?, while? })` — wraps query fetches in `Effect.retry`; leaves mutations alone. |
+| `poll` | Cache | `poll(interval: Duration.Input)` — refreshes watched entries on Effect's clock; stops when unwatched. |
+| `persist` | Cache | `persist({ schema, id })` — restores synchronously from `PersistStore` on creation and removes invalidated seeded rows. |
+| `focusRefetch` | Cache | `focusRefetch(signal \| { signal?, exclude?, when? })` — refetches stale watched entries on tab focus (`windowFocus`) or a custom `Stream<unknown>`. Exclude queries by label string, `Api.tag`, or handle (`exclude`), or filter dynamically with `when(entry)`. |
+| `log` | Cache | `log(write: (entry: LogEntry) => void)` — observes `Asked`, `Answered`, `Written`, `Invalidated`, and `Swept` events. |
+| `reactivityBridge` | Cache | `reactivityBridge(table)` — bridges legacy `effect/reactivity` string keys with typed `Data` targets bidirectionally. |
+| `notices` | Runs | `notices(Data, { when, keepSuccess?, showSuccessWhenVisible? })` — returns a `Subscribable` notice list, respects `showsRun`, collapses retries, and optionally displays `Success` notices even while the run is visible on screen (`showSuccessWhenVisible`, e.g. for modals that close on save). |
+| `guardUnload` | Runs | `guardUnload(Data, blocks?)` — attaches `beforeunload` while any active run matches `blocks`. |
+
+**Browser-only APIs:**
+`PersistStore.layerLocalStorage`, `windowFocus` (default `focusRefetch()`), and `guardUnload` validate their environment eagerly on initialization and fail fast outside a browser. In Node or SSR, use `PersistStore.layerMemory`, pass a custom signal such as `focusRefetch(Stream.never)`, and omit `guardUnload`.
+
+### Run metadata (`meta`)
+
+`Api.service` declares the typed default `meta` object (for example `{ toast: null }`). Mutations can override it in their declaration as either a static partial object or a function `(input) => Partial<Meta>` derived from the input, and callers can override it per call in `mutation.start(input, meta)`. `Plugins.notices`, `Plugins.guardUnload`, and custom `mutation` hooks read `run.meta`.
+
+### Custom `Api.Plugin` hooks
+
+Any object implementing `{ name, setup(host) }` satisfies `Api.Plugin<K, V, R>`. Extra Effect services required in `R` propagate straight into `Data.layer`.
+
+| Hook | Signature | Notes |
+| --- | --- | --- |
+| `query` | `query({ op, key }, fetch)` | Around-interceptor wrapping query fetches. |
+| `mutation` | `mutation({ op, input, run }, exec)` | Around-interceptor running inside the lane before execution. |
+| `created` | `created(entry)` | Runs synchronously on entry creation (ideal for `host.restore`). |
+| `watched` | `watched(entry)` | Forks an Effect while watched; interrupts when the last listener leaves. |
+| `event` | `event(e)` | Fires after a batch settles (`Asked`, `Answered`, `Written`, `Invalidated`, `Swept`). |
+
+---
+
+## React Integration
+
+Source: https://pantrykit.novlabs.cc/docs/data/react/
+
+Call `bind(Data, runtime)` once per app to build typed React hooks and atom builders over your `Api.service`. Components and Effect code share the exact same cache when constructed with the same runtime or `Layer.MemoMap`.
+
+### Canonical example
+
+### Returned helpers from `bind(Data, runtime)`
+
+| Helper | Signature & notes |
+| --- | --- |
+| `useQuery(op, key?, opts?)` | Subscribes to `query`, `seeded`, or `live`. Pass `Option.none()` to pause fetching; `{ keepPrevious?: boolean, onNone?: 'reset' \| 'keep' }` bridges key switches (`keepPrevious` keeps prior data with `waiting: true`) and controls `Option.none()` handling (`onNone: 'keep'` preserves the last settled `Success` or `Failure` result with `waiting: false`). |
+| `usePull(op, key?, opts?)` | Subscribes to `Data.pull` and returns `{ result, items, done, pulling, pull, refresh }`. |
+| `useMutation(op, opts?)` | Starts detached runs by default (`cancelOnUnmount?: boolean`, `showsRun?: boolean`). Returns `{ start, run, state, pending }`. `start` resolves with `Effect.Exit` and never rejects. |
+| `atomOf(op, key?)` | Stable Effect Atom backed by a fixed cache entry. |
+| `atomFrom(op, keyAtom, opts?)` | Module-scope atom following a reactive `keyAtom`. Supports the same `{ keepPrevious?, onNone? }` follow options as `useQuery`. |
+| `useRuns()` | Live list of queued and running mutations across the service. |
+| `useActive(mutation)` | Live list scoped to one mutation. |
+| `useEffectRunner()` | Runs any Effect against the runtime from DOM event handlers, resolving to `Exit`. |
+| `useSubscribable(eff, initial)` | Bridges any service or plugin `Subscribable<A>` (such as `notices.list`) into React state. |
+| `replaceLayer(layer)` | Builds an `Atom.InitialValue` swapping the service layer inside `<RegistryProvider>` for tests or stories. |
 
 ---
 
@@ -538,10 +613,21 @@ Every opening receives a `PlaceScope` containing:
 - Update mutable `state` (such as switching `tab` from `'details'` to `'history'`) through `AtomRegistry` (`registry.set(view.state, next)`) or a React atom setter; the `PlaceScope` and `serial` stay unchanged.
 - To switch identity `props` (such as opening a different `id`), open a new slot or replace the existing opening keyed by `DocView.key(params)` (`Windows.open(slot, DocView.key(params))`) before calling `DocView.open(scope, params)`. Reusing the same `PlaceScope` with a different identity defects loudly.
 - Use `guardClose(guard)` inside `setup` so close guards live for the entire opening lifetime, even when minimized.
+- Use `mount(atom)` inside `setup({ props, state, scope, registry, mount })` to mount a view-scoped atom in `registry` synchronously for the lifetime of `PlaceScope` and unmount it automatically on close, so view state survives tab switches or unmounted readers without leaking.
 
 ### Gating reactive atoms (`whenActive`)
 
 `whenActive(active, source, fallback)` gates an `Atom` by a boolean activity atom so hidden views stop recomputing expensive derived atoms until revealed again.
+
+When gating a key-driven `@pantrykit/data` `atomFrom` whose key can change in the same update that deactivates a section, gate the key atom before passing it to `atomFrom` instead:
+
+```ts
+atomFrom(
+  query,
+  Atom.readable((get) => (get(active) ? get(keyAtom) : Option.none())),
+  { onNone: 'keep' }
+)
+```
 
 ---
 
@@ -558,6 +644,8 @@ Source: https://pantrykit.novlabs.cc/docs/place/react/
 | `hide="activity"` | Wraps children in React 19 `<Activity mode="hidden">`, preserving DOM, scroll, and local React state while pausing effects. |
 | `hide="unmount"` | Unmounts children while keeping the `PlaceScope` (and its `guardClose` guards and `PlaceStore`) alive. |
 | `hide="keep"` | Keeps children mounted without hiding them. |
+
+If `createHosts`'s resolver fails (`died`), `<PlaceHost>` clears the failed resolution on hide or unmount so transient errors automatically retry on the next show or remount, while an explicit `Option.none()` (`empty`) stays cached until the `PlaceScope` closes.
 
 ### Hooks (`@pantrykit/place/react`)
 
@@ -585,8 +673,8 @@ Source: https://pantrykit.novlabs.cc/docs/place/data/
 
 | Export | Purpose |
 | --- | --- |
-| `PlaceRunMeta` | Metadata contract `{ origin?: Origin; cancelOnClose?: boolean }`. |
+| `PlaceRunMeta` | Metadata contract `{ origin?: Origin; cancelOnClose?: boolean; trackKey?: unknown }`. `trackKey` scopes replacement inside `syncPlaceRuns` to `(origin, mutation.id, trackKey)` so per-row or per-item mutations inside one opening keep their failures independent. |
 | `placeRunsPlugin<Meta>()` | Service plugin installed on `Api.service` that stamps `CurrentPlace`'s `origin` onto started runs and cancels queued/active runs on close when `cancelOnClose: true`. It does **not** suppress toasts on its own. |
-| `syncPlaceRuns(Data, options?)` | Scoped bridge returning a `PlaceRunTracker` indexed by `Origin` (`keepSuccess` defaults to `'2 seconds'`, `keepFailure` defaults to `'5 minutes'`). Calls `runs.show(run)` while the run's origin is visible so `Plugins.notices` suppresses duplicate toasts, releasing suppression once hidden or closed. |
+| `syncPlaceRuns(Data, options?)` | Scoped bridge returning a `PlaceRunTracker` indexed by `Origin` (`keepSuccess` defaults to `'2 seconds'`; `keepFailure` defaults to `'5 minutes'`, pauses expiry while the opening is visible, starts counting only while hidden, and cancels if shown again before elapsing). Calls `runs.show(run)` while the run's origin is visible so `Plugins.notices` suppresses duplicate toasts, releasing suppression once hidden or closed. |
 | `tracker.runsFor(origin)` | `Subscribable<ReadonlyArray<TrackedRun<Meta>>>`, oldest first. |
 | `tracker.latestFor(origin, matcher?)` | `Subscribable<Option<TrackedRun<Meta>>>`, optionally filtered by a mutation handle, `{ label }`, or predicate (`RunMatcher`). |

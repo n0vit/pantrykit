@@ -123,7 +123,7 @@ export const toggleTodo = Data.mutation('toggleTodo', {
   // A failed write may still have landed, so `invalidates` runs even when `answer` is `None`.
   invalidates: (id, answer) =>
     Option.isSome(answer) ? [TodoTag.at(id), TodoListTag] : [TodoTag.at(id), TodoListTag],
-  awaitRefetch: true,
+  awaitRefetch: '5 seconds',
 });
 
 // Opt-in in-flight deduplication: overlapping calls with an equal dedupe key join the active

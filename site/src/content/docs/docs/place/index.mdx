@@ -28,7 +28,7 @@ npm i react@^19.2.0 @effect/atom-react @pantrykit/data
 ## Key lifecycle semantics
 
 - **`open` vs `requestOpen`**: calling `open` on a hidden opening with the same `key` reveals it and returns the existing `PlaceScope`. Calling `open` on a slot occupied with a different `key` replaces it (even on non-exclusive groups); `requestOpen` consults close guards first.
-- **`guardClose` vs `useBeforeClose`**: register close guards with `guardClose` inside `defineView` `setup` (or `scope.beforeClose`) when drafts must stay protected while minimized (`hide="unmount"` or `hide="activity"`). `useBeforeClose` is strictly **mounted & visible-only**.
+- **`guardClose` vs `useBeforeClose`**: register close guards with `guardClose` inside `defineView` `setup` (or `scope.beforeClose`) when drafts must stay protected while minimized (`hide="unmount"` or `hide="activity"`). `useBeforeClose` stays registered while mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`).
 - **`usePlaceMutation`**: wraps `@pantrykit/data/react`'s `useMutation(...)` to stamp `origin: scope.origin` and apply `cancelOnClose` without coupling `@pantrykit/place/react` to `@pantrykit/data`.
 
 ## Guide sections

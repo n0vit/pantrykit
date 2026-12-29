@@ -49,8 +49,8 @@ export const program = Effect.scoped(
 
 | Export | Purpose |
 | --- | --- |
-| `PlaceRunMeta` | Metadata contract `{ origin?: Origin; cancelOnClose?: boolean }`. |
+| `PlaceRunMeta` | Metadata contract `{ origin?: Origin; cancelOnClose?: boolean; trackKey?: unknown }`. `trackKey` scopes replacement inside `syncPlaceRuns` to `(origin, mutation.id, trackKey)` so per-row or per-item mutations inside one opening keep their failures independent. |
 | `placeRunsPlugin<Meta>()` | Service plugin installed on `Api.service` that stamps `CurrentPlace`'s `origin` onto started runs and cancels queued/active runs on close when `cancelOnClose: true`. It does **not** suppress toasts on its own. |
-| `syncPlaceRuns(Data, options?)` | Scoped bridge returning a `PlaceRunTracker` indexed by `Origin` (`keepSuccess` defaults to `'2 seconds'`, `keepFailure` defaults to `'5 minutes'`). Calls `runs.show(run)` while the run's origin is visible so `Plugins.notices` suppresses duplicate toasts, releasing suppression once hidden or closed. |
+| `syncPlaceRuns(Data, options?)` | Scoped bridge returning a `PlaceRunTracker` indexed by `Origin` (`keepSuccess` defaults to `'2 seconds'`; `keepFailure` defaults to `'5 minutes'`, pauses expiry while the opening is visible, starts counting only while hidden, and cancels if shown again before elapsing). Calls `runs.show(run)` while the run's origin is visible so `Plugins.notices` suppresses duplicate toasts, releasing suppression once hidden or closed. |
 | `tracker.runsFor(origin)` | `Subscribable<ReadonlyArray<TrackedRun<Meta>>>`, oldest first. |
 | `tracker.latestFor(origin, matcher?)` | `Subscribable<Option<TrackedRun<Meta>>>`, optionally filtered by a mutation handle, `{ label }`, or predicate (`RunMatcher`). |

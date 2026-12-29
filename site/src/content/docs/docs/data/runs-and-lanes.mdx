@@ -33,7 +33,7 @@ export const toggleTodo = Data.mutation('toggleTodo', {
   // A failed write may still have landed, so `invalidates` runs even when `answer` is `None`.
   invalidates: (id, answer) =>
     Option.isSome(answer) ? [TodoTag.at(id), TodoListTag] : [TodoTag.at(id), TodoListTag],
-  awaitRefetch: true,
+  awaitRefetch: '5 seconds',
 });
 
 // Opt-in in-flight deduplication: overlapping calls with an equal dedupe key join the active
@@ -82,7 +82,7 @@ export const activeCount = Effect.gen(function* () {
 | `run.retryOf` | `Option<number>` | Points to the first run in a retry chain so toast notices update in place. |
 | `run.mutation` | `{ readonly id: number; readonly label: string }` | Mutation descriptor. |
 | `run.input` | `I` | Input passed to the mutation. |
-| `run.meta` | `Meta` | Merged metadata (service default + declaration meta + per-start override). |
+| `run.meta` | `Meta` | Merged metadata (service default + declaration `meta` as a static `Partial<Meta>` object or dynamic `(input) => Partial<Meta>` function + per-start override). |
 | `run.state` | `Subscribable<RunState<A, E, P>>` | Reactive state: `Queued \| Running(progress) \| Success(value) \| Failure(cause) \| Interrupted`. |
 | `run.join` | `Effect<A, E>` | Awaits the run's outcome (resolves `Option<lastItem>` for `mutationStream`). |
 | `run.cancel` | `Effect<void>` | Interrupts queued or running work. |
@@ -97,7 +97,7 @@ By default, overlapping mutation calls run concurrently. Pass `serial` to route 
 - **Value key (`string | number | tuple`)**: private FIFO queue scoped to that single mutation (e.g. `() => 'import'` or `(t) => t.id`).
 - **Tag key (`Todo.at(id)` or bare `Api.tag`)**: shared FIFO queue across every mutation returning that tag, so `saveTodo` and `toggleTodo` for todo #7 serialize while todo #9 runs concurrently.
 
-Queued runs apply optimistic edits immediately, wait for the preceding write to finish `seeds` and `invalidates`, avoid deadlock on nested calls in the same fiber, and roll back only their own optimistic edit on failure. Set `awaitRefetch: true` when callers want watched refetches settled before completion.
+Queued runs apply optimistic edits immediately, wait for the preceding write to finish `seeds` and `invalidates`, avoid deadlock on nested calls in the same fiber, and roll back only their own optimistic edit on failure. Set `awaitRefetch` to a `Duration.Input` (for example `'5 seconds'`, or `Infinity` for an unbounded wait) when callers want watched refetches settled before completion — a timed-out or failed refetch never fails a write that already landed.
 
 ## In-flight deduplication (`dedupe`)
 

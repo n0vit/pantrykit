@@ -80,7 +80,18 @@ Every opening receives a `PlaceScope` containing:
 - Update mutable `state` (such as switching `tab` from `'details'` to `'history'`) through `AtomRegistry` (`registry.set(view.state, next)`) or a React atom setter; the `PlaceScope` and `serial` stay unchanged.
 - To switch identity `props` (such as opening a different `id`), open a new slot or replace the existing opening keyed by `DocView.key(params)` (`Windows.open(slot, DocView.key(params))`) before calling `DocView.open(scope, params)`. Reusing the same `PlaceScope` with a different identity defects loudly.
 - Use `guardClose(guard)` inside `setup` so close guards live for the entire opening lifetime, even when minimized.
+- Use `mount(atom)` inside `setup({ props, state, scope, registry, mount })` to mount a view-scoped atom in `registry` synchronously for the lifetime of `PlaceScope` and unmount it automatically on close, so view state survives tab switches or unmounted readers without leaking.
 
 ## Gating reactive atoms (`whenActive`)
 
 `whenActive(active, source, fallback)` gates an `Atom` by a boolean activity atom so hidden views stop recomputing expensive derived atoms until revealed again.
+
+When gating a key-driven `@pantrykit/data` `atomFrom` whose key can change in the same update that deactivates a section, gate the key atom before passing it to `atomFrom` instead:
+
+```ts
+atomFrom(
+  query,
+  Atom.readable((get) => (get(active) ? get(keyAtom) : Option.none())),
+  { onNone: 'keep' }
+)
+```

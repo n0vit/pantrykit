@@ -132,6 +132,8 @@ const CONCEPT_MDX_FILES = [
   'comparisons.mdx',
   'data/operations.mdx',
   'data/runs-and-lanes.mdx',
+  'data/plugins.mdx',
+  'data/react.mdx',
   'form/schema.mdx',
   'form/fields-and-lifecycle.mdx',
   'form/react.mdx',
