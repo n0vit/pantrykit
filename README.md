@@ -156,7 +156,9 @@ All five packages (`@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, `@pa
 
 1. Run `npm run changeset` and commit the generated `.changeset/*.md` file with your PR.
 2. After merging to `main`, `.github/workflows/release.yml` opens or updates a `chore(release): version packages` PR that bumps all five packages and syncs internal `dependencies` / `peerDependencies` ranges (`scripts/sync-versions.mjs`).
-3. Merging that Release PR validates the workspace (`npm run validate && npm run ai-docs:check && npm run site:docs:check`) and publishes all five packages to npm via Trusted Publishing (OIDC).
+3. Merging that Release PR validates the workspace (`npm run validate && npm run ai-docs:check && npm run site:docs:check`), publishes all five packages to npm via Trusted Publishing (OIDC), pushes the five per-package git tags, and creates a unified `vX.Y.Z` release on [GitHub Releases](https://github.com/n0vit/pantrykit/releases) (with categorized notes from `.github/release.yml`).
+
+`.github/workflows/release.yml` only runs from `main` for the repository owner (`n0vit`) and publishes through the protected `npm-release` GitHub Environment bound to each package's npm Trusted Publisher configuration.
 
 ## License
 

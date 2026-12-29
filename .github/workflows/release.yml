@@ -14,6 +14,7 @@ permissions: {}
 
 jobs:
   select-mode:
+    if: github.ref == 'refs/heads/main' && github.actor == 'n0vit' && github.triggering_actor == 'n0vit'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -33,7 +34,7 @@ jobs:
 
   version:
     needs: select-mode
-    if: needs.select-mode.outputs.mode == 'version'
+    if: needs.select-mode.outputs.mode == 'version' && github.ref == 'refs/heads/main' && github.actor == 'n0vit' && github.triggering_actor == 'n0vit'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -57,8 +58,11 @@ jobs:
 
   publish:
     needs: select-mode
-    if: needs.select-mode.outputs.mode == 'publish'
+    if: needs.select-mode.outputs.mode == 'publish' && github.ref == 'refs/heads/main' && github.actor == 'n0vit' && github.triggering_actor == 'n0vit'
     runs-on: ubuntu-latest
+    environment:
+      name: npm-release
+      url: https://www.npmjs.com/package/pantrykit
     permissions:
       contents: write
       id-token: write
@@ -81,8 +85,17 @@ jobs:
           fi
       - run: npm ci
       - run: npm run validate && npm run ai-docs:check && npm run site:docs:check
-      - uses: changesets/action/publish@v2
+      - id: publish
+        uses: changesets/action/publish@v2
         with:
           script: npm run release
-          create-github-releases: true
+          create-github-releases: false
           push-git-tags: true
+      - name: Create unified GitHub Release
+        if: steps.publish.outputs.published == 'true'
+        run: node scripts/create-github-release.mjs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          PUBLISHED_PACKAGES: ${{ steps.publish.outputs.published-packages }}
