@@ -34,7 +34,7 @@ PantryKit is designed for teams building TypeScript and React 19 applications on
 | Nested unions | Explicit `FormSchema.variants()` narrowed via `Field.variant` / `useFieldVariant` | Manual discriminated checks | Manual conditional rendering |
 | Server snapshot refreshes | Built-in `source()` with `merge: 'keepLocalEdit' \| 'takeSource'` or custom callback | Manual `reset(..., { keepDirtyValues: true })` | Manual updates |
 | Incremental persistence | Built-in `Persist.list` / `Persist.field` with `commitAt` (`'none' \| 'submit' \| 'live'`) | Custom handlers | Custom handlers |
-| React subscription model | One-call `useField(field)` or fine-grained slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldActions`) | `useWatch` / `Controller` / `register` | `form.Subscribe` selectors |
+| React subscription model | `useForm` + `useSubmit` + `useField(field)` or fine-grained slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldActions`) | `useWatch` / `Controller` / `register` | `form.Subscribe` selectors |
 | Testing & replay | Immutable `FormFact` logs, `FormTest`, `Deferred`-gated async checks | DOM / component tests | Unit & component tests |
 
 **When to pick `@pantrykit/form`:** you use Effect Schema for domain validation, edit complex nested structs/unions/lists, receive background server updates while the user is typing, or need per-row incremental saving without clearing unfinished drafts.
@@ -74,7 +74,7 @@ Use `useField(field)` when a control reads value/loading state (`AsyncResult.mat
 
 #### Are PantryKit APIs stable?
 
-During `0.1.x`, public exports carry `@stability experimental` while ergonomics settle. Every published package includes compiled examples (`ai-docs/src/`), `AGENTS.md`, `CLAUDE.md`, and `LLMS.md`.
+During `0.2.x`, public exports carry `@stability experimental` while ergonomics settle. Every published package includes compiled examples (`ai-docs/src/`), `AGENTS.md`, `CLAUDE.md`, and `LLMS.md`.
 
 #### Where can AI coding agents read PantryKit docs?
 
@@ -186,7 +186,7 @@ Queries whose `fetch` calls `.read()` on other queries track those dependencies 
 
 #### Pull-driven streams (`Data.pull`)
 
-Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` inside the cache with support for `tags`, per-chunk `seeds`, optimistic edits, `Plugins.retry` (without retrying `Cause.Done`), and automatic `Scope` cleanup on invalidation, GC, or shutdown. Revalidation re-opens the stream and re-pulls the loaded chunk count, so keep `staleTime` generous and tags narrow for long feeds.
+Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` inside the cache with support for `tags`, per-chunk `seeds`, optimistic edits, `Plugins.retry` (without retrying `Cause.Done`), and automatic `Scope` cleanup on invalidation, GC, or shutdown. Revalidation re-opens the stream and re-pulls the loaded chunk count, so keep `staleTime` generous and tags narrow for long feeds. To commit optimistic edits onto loaded infinite-scroll feeds without re-pulling every page, return `feed.patch(key, fn)` or `feed.patchAll(fn)` from the mutation's `seeds` option alongside `invalidates: () => []`.
 
 ### Contracts (`Api.http` and `Api.rpc`)
 
@@ -202,7 +202,8 @@ Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` 
 | `watch` | `op.watch(key): Stream<AsyncResult<V, E>, never, S>` | Streams every entry transition until interrupted. |
 | `watchFrom` | `op.watchFrom(keys, { keepPrevious?, onNone? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching (`onNone: 'reset'` default emits `Initial`; `onNone: 'keep'` retains the last settled `Success` or `Failure` with `waiting: false`). |
 | `set` / `update` | `op.set(key, v)` / `op.update(key, (prev) => next)` | Writes a confirmed value straight into cache (`update` only if present). |
-| `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds`. |
+| `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds` (queries and `Data.seeded`). |
+| `patch` / `patchAll` | `op.patch(key, fn)` / `op.patchAll(fn): Seed<S>` | In-place confirmed `base` patch inside `seeds` (queries and `Data.pull`). Commits optimistic edits without refetching or re-pulling open streams (falls back to `expire` on overlapping non-serial writes or throwing patches). |
 | `edit` / `editAll` | `op.edit(key, fn)` / `op.editAll(fn)` | Constructors used inside `optimistic`; concurrent patches fold and roll back independently. |
 | `at` / `where` | `op.at(key)` / `op.where(pred)` / bare `op` | Builds typed invalidation targets for `invalidates` or `Data.invalidate`. |
 | `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch?: Duration.Input }?)` | Watched entries refetch immediately (bounded by `awaitRefetch`, or `Infinity` for unbounded waits); unwatched ones mark stale. |
@@ -486,6 +487,8 @@ React bindings subscribe to individual path topics (`value`, `initial`, `rejecte
 
 | Hook | Purpose |
 | --- | --- |
+| `useForm(schema, options?)` | Creates and manages a scoped `FormApi` inside a React component, safe under React 19 `StrictMode` and `<Activity>` hide/reveal cycles. Auto-seeds `FormSchema.empty(schema)` unless `initial` (`I \| 'unseeded'`) or `source` (`AsyncResult<O, unknown> \| Option<O>`) is passed. |
+| `useSubmit(form, save, options?)` | Binds `form.submit(save)` and `useSubmitState(form)` into `{ state, isSaving, canSubmit, submit, onSubmit }`. Accepts optional `{ run, onSuccess, onFailure }` (`run` matches `useEffectRunner()` / `usePlaceRunner()`). Always resolves with `Exit` and never rejects. |
 | `useField(field)` | Combined convenience hook returning `UseFieldResult<A>`: grouped slices (`result`, `status`, `meta`, `actions`) plus flat properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`, `set`, `update`, `blur`, `reset`). Re-renders whenever value, visible issues, or status changes. |
 | `useFieldValue(field)` | Returns `[value: Option<A>, isLoading: boolean]`. |
 | `useFieldResult(field)` | Returns `AsyncResult<A, unknown>` for the field. |

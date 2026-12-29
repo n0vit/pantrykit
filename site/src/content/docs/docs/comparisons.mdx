@@ -29,7 +29,7 @@ PantryKit is designed for teams building TypeScript and React 19 applications on
 | Nested unions | Explicit `FormSchema.variants()` narrowed via `Field.variant` / `useFieldVariant` | Manual discriminated checks | Manual conditional rendering |
 | Server snapshot refreshes | Built-in `source()` with `merge: 'keepLocalEdit' \| 'takeSource'` or custom callback | Manual `reset(..., { keepDirtyValues: true })` | Manual updates |
 | Incremental persistence | Built-in `Persist.list` / `Persist.field` with `commitAt` (`'none' \| 'submit' \| 'live'`) | Custom handlers | Custom handlers |
-| React subscription model | One-call `useField(field)` or fine-grained slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldActions`) | `useWatch` / `Controller` / `register` | `form.Subscribe` selectors |
+| React subscription model | `useForm` + `useSubmit` + `useField(field)` or fine-grained slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldActions`) | `useWatch` / `Controller` / `register` | `form.Subscribe` selectors |
 | Testing & replay | Immutable `FormFact` logs, `FormTest`, `Deferred`-gated async checks | DOM / component tests | Unit & component tests |
 
 **When to pick `@pantrykit/form`:** you use Effect Schema for domain validation, edit complex nested structs/unions/lists, receive background server updates while the user is typing, or need per-row incremental saving without clearing unfinished drafts.
@@ -69,7 +69,7 @@ Use `useField(field)` when a control reads value/loading state (`AsyncResult.mat
 
 ### Are PantryKit APIs stable?
 
-During `0.1.x`, public exports carry `@stability experimental` while ergonomics settle. Every published package includes compiled examples (`ai-docs/src/`), `AGENTS.md`, `CLAUDE.md`, and `LLMS.md`.
+During `0.2.x`, public exports carry `@stability experimental` while ergonomics settle. Every published package includes compiled examples (`ai-docs/src/`), `AGENTS.md`, `CLAUDE.md`, and `LLMS.md`.
 
 ### Where can AI coding agents read PantryKit docs?
 

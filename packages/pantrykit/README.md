@@ -1,6 +1,6 @@
 # pantrykit
 
-> **Stability (`@stability experimental`)**: `pantrykit` is in `0.1.x` and marked `@stability experimental` while the `@pantrykit/*` APIs settle. Expect refinements across `0.1.x` releases.
+> **Stability (`@stability experimental`)**: `pantrykit` is in `0.2.x` and marked `@stability experimental` while the `@pantrykit/*` APIs settle. Expect refinements across `0.2.x` releases.
 
 Thin umbrella package that re-exports [`@pantrykit/core`](https://www.npmjs.com/package/@pantrykit/core), [`@pantrykit/data`](https://www.npmjs.com/package/@pantrykit/data), [`@pantrykit/form`](https://www.npmjs.com/package/@pantrykit/form), and [`@pantrykit/place`](https://www.npmjs.com/package/@pantrykit/place) through tree-shakeable subpath exports.
 

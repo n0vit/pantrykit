@@ -914,4 +914,51 @@ describe('closing', () => {
       expect(events).toContain('interrupted');
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('query patch and patchAll commit confirmed updates in seeds without refetching and skip unloaded keys', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    let fetches = 0;
+    const item = D.query('item', {
+      fetch: (id: string) =>
+        Effect.sync(() => {
+          fetches++;
+          return { id, title: `title-${id}`, done: false };
+        }),
+    });
+    const rename = D.mutation('rename', {
+      run: (input: { readonly id: string; readonly title: string }) =>
+        Effect.succeed({ id: input.id, title: input.title, done: false }),
+      optimistic: (input) => [item.edit(input.id, (prev) => ({ ...prev, title: input.title }))],
+      seeds: (saved) => [
+        item.patch(saved.id, (prev) => ({ ...prev, title: saved.title })),
+        item.patch('unloaded', (prev) => ({ ...prev, title: 'should-not-create' })),
+      ],
+      invalidates: () => [],
+    });
+    const markAllDone = D.mutation('markAllDone', {
+      run: () => Effect.void,
+      seeds: () => [item.patchAll((prev) => ({ ...prev, done: true }))],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const v1 = yield* screen(item.watch('1'));
+      const v2 = yield* screen(item.watch('2'));
+      expect(fetches).toBe(2);
+
+      yield* rename({ id: '1', title: 'Oat milk' });
+      yield* ticks;
+      expect(fetches).toBe(2);
+      expect(valueOf(v1.last())).toEqual({ id: '1', title: 'Oat milk', done: false });
+      expect(yield* item.peek('unloaded')).toEqual(Option.none());
+
+      yield* markAllDone();
+      yield* ticks;
+      expect(fetches).toBe(2);
+      expect(valueOf(v1.last())).toEqual({ id: '1', title: 'Oat milk', done: true });
+      expect(valueOf(v2.last())).toEqual({ id: '2', title: 'title-2', done: true });
+
+      yield* v1.leave;
+      yield* v2.leave;
+    }).pipe(Effect.provide(D.layer));
+  });
 });

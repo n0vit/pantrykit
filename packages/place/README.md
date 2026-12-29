@@ -1,6 +1,6 @@
 # @pantrykit/place
 
-> **Stability (`@stability experimental`)**: `@pantrykit/place` is in `0.1.x` and marked `@stability experimental` while the API settles. Expect refinements across `0.1.x` releases.
+> **Stability (`@stability experimental`)**: `@pantrykit/place` is in `0.2.x` and marked `@stability experimental` while the API settles. Expect refinements across `0.2.x` releases.
 
 Synchronous UI lifecycle, visibility, `beforeClose` guards, scoped views, React 19 `<Activity>` hosts, and `@pantrykit/data` run presence — built on `@pantrykit/core` and `effect`.
 

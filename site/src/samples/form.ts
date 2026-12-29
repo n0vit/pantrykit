@@ -34,21 +34,19 @@ export function TitleInput(
   );
 }`;
 
-export const formUseFieldTab = `import { Option } from 'effect';
+export const formUseFieldTab = `import { Effect, Option } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import type { FormApi } from '@pantrykit/form';
-import { useField, useSubmitState } from '@pantrykit/form/react';
-import type { Recipe, RecipeInput } from './recipe-form.ts';
+import { useField, useForm, useSubmit } from '@pantrykit/form/react';
+import { RecipeForm } from './recipe-form.ts';
 
-// One hook returns result, issues, status, meta, and actions.
-export function RecipeEditor(
-  { form }: { readonly form: FormApi<RecipeInput, Recipe> }
-) {
+// Create, bind, and submit a form with three hooks — no manual Scope or runPromise.
+export function RecipeEditor() {
+  const form = useForm(RecipeForm);
   const title = useField(form.field('title'));
-  const submitState = useSubmitState(form);
+  const submit = useSubmit(form, (recipe) => Effect.succeed(recipe));
 
   return (
-    <form data-submit={submitState._tag} data-dirty={title.isDirty}>
+    <form onSubmit={submit.onSubmit} data-submit={submit.state._tag} data-dirty={title.isDirty}>
       {AsyncResult.match(title.result, {
         onInitial: () => <input disabled placeholder="Loading…" />,
         onFailure: () => <input disabled placeholder="Failed" />,
@@ -65,7 +63,9 @@ export function RecipeEditor(
         ),
       })}
       {title.issues.map((issue, i) => <span key={i}>{issue.message}</span>)}
-      <button type="button" onClick={() => title.reset()}>Reset</button>
+      <button type="submit" disabled={!submit.canSubmit || submit.isSaving}>
+        {submit.isSaving ? 'Saving…' : 'Save'}
+      </button>
     </form>
   );
 }`;

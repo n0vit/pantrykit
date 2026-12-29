@@ -1,21 +1,22 @@
 /**
- * @title React hooks for fields, rows, form status, and numeric text inputs
+ * @title React hooks for creating forms, submitting, fields, rows, and text inputs
  *
- * Render individual fields, keyed row lists, form-level submit status, and codec-backed text inputs without subscribing to the entire form record.
+ * Create a StrictMode-safe form with `useForm`, handle `<form onSubmit>` with `useSubmit`, and render individual fields, keyed row lists, and codec-backed text inputs without re-rendering siblings.
  */
-import { Option } from 'effect';
+import { Effect, Option } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { Field, type FieldApi, type FormApi } from '@pantrykit/form';
+import { Field, type FieldApi } from '@pantrykit/form';
 import {
   IntegerText,
   useField,
   useFieldIssues,
   useFieldRows,
+  useForm,
   useFormIssues,
-  useSubmitState,
+  useSubmit,
   useTextField,
 } from '@pantrykit/form/react';
-import type { Recipe, RecipeInput } from '../fixtures/recipes.ts';
+import { RecipeForm, type RecipeInput } from '../fixtures/recipes.ts';
 
 const ServingsInput = ({ field }: { readonly field: FieldApi<Option.Option<number>> }) => {
   const box = useTextField(field, IntegerText);
@@ -35,14 +36,15 @@ const ServingsInput = ({ field }: { readonly field: FieldApi<Option.Option<numbe
   );
 };
 
-export const RecipeEditor = ({ form }: { readonly form: FormApi<RecipeInput, Recipe> }) => {
+export const RecipeEditor = () => {
+  const form = useForm(RecipeForm);
   const title = useField(form.field('title'));
   const rows = useFieldRows(form.field('ingredients'));
-  const submitState = useSubmitState(form);
   const formIssues = useFormIssues(form);
+  const submit = useSubmit(form, (recipe) => Effect.succeed(recipe));
 
   return (
-    <form data-submit={submitState._tag} data-dirty={title.isDirty}>
+    <form onSubmit={submit.onSubmit} data-submit={submit.state._tag} data-dirty={title.isDirty}>
       {AsyncResult.match(title.result, {
         onInitial: () => <input disabled placeholder="Loading…" />,
         onFailure: () => <input disabled placeholder="Failed to load" />,
@@ -75,6 +77,9 @@ export const RecipeEditor = ({ form }: { readonly form: FormApi<RecipeInput, Rec
       {formIssues.map((issue, i) => (
         <p key={i}>{issue.message}</p>
       ))}
+      <button type="submit" disabled={!submit.canSubmit || submit.isSaving}>
+        {submit.isSaving ? 'Saving…' : 'Save'}
+      </button>
     </form>
   );
 };

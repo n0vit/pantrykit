@@ -8,7 +8,7 @@ Index: https://pantrykit.novlabs.cc/llms.txt
 
 ## `pantrykit` documentation
 
-> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+> **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
 `pantrykit` is a thin umbrella package (`sideEffects: false`) re-exporting `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, and `@pantrykit/place`. Prefer subpath imports so bundlers tree-shake unused modules and preserve `'use client'` boundaries on React entrypoints:
 
@@ -85,7 +85,7 @@ export const editAndSaveTodo = (id: string, nextTitle: string) =>
 
 ## `@pantrykit/core` documentation
 
-> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+> **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
 `@pantrykit/core` provides the shared synchronous primitives used across PantryKit packages (`effect` only):
 
@@ -134,11 +134,11 @@ export const entry = byKey.get({ tenant: 'acme', id: 1 });
 
 ## `@pantrykit/data` documentation
 
-> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+> **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
 `@pantrykit/data` is an Effect-first data layer built around one synchronous cache engine and tracked mutation runs:
 
-- **`@pantrykit/data`**: `Api` (`service`, `tag`, `http`, `rpc`, `drift`, `fake`, `real`) and `RunResult` (`idle`, `queued`, `running`, `success`, `failure`, `interrupted`, `match`, `matchWithError`, `toAsyncResult`).
+- **`@pantrykit/data`**: `Api` (`service`, `tag`, `http`, `rpc`, `drift`, `fake`, `real`, plus `patch` / `patchAll` seed helpers on `Query` and `Pull`) and `RunResult` (`idle`, `queued`, `running`, `success`, `failure`, `interrupted`, `match`, `matchWithError`, `toAsyncResult`).
 - **`@pantrykit/data/plugins`**: `retry`, `poll`, `persist` (`PersistStore`), `focusRefetch` (`windowFocus`), `log`, `notices`, `guardUnload`, `reactivityBridge`.
 - **`@pantrykit/data/react`**: `bind(Data, runtime)` exposing `useQuery`, `usePull`, `useMutation`, `useRuns`, `useActive`, `useEffectRunner`, `useSubscribable`, `atomOf`, `atomFrom`, `replaceLayer`.
 
@@ -227,7 +227,7 @@ export const program = Effect.gen(function* () {
 
 - **[Seeded rows, derived queries, and incremental refetch](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/01_basics/10_seeded-and-derived.ts)**: Populate item entries from list queries via `seeds`, derive computed queries via `.read()`, and fetch deltas in `refetch`.
 - **[HttpApi contracts, RpcGroup streams, and Data.live](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/01_basics/20_live-and-contracts.ts)**: Pass `Api.http` and `Api.rpc` operations straight into `query`, `live`, or `mutation`, and drive cache invalidation from `Data.live`.
-- **[Pull-driven accumulating streams (`Data.pull`)](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/01_basics/25_pull-streams.ts)**: Build infinite feeds from `Stream.paginate` or streaming RPCs with `Data.pull`: chunks accumulate in cache as `{ items, done }`, with `tags`, `seeds`, optimistic edits, `retry`, and scope cleanup on invalidation or GC.
+- **[Pull-driven accumulating streams (`Data.pull`)](https://github.com/n0vit/pantrykit/blob/main/packages/data/ai-docs/src/01_basics/25_pull-streams.ts)**: Build infinite feeds from `Stream.paginate` or streaming RPCs with `Data.pull`: chunks accumulate in cache as `{ items, done }`, with `tags`, `seeds`, optimistic edits, in-place `patch`/`patchAll` commits, `retry`, and scope cleanup on invalidation or GC.
 
 ### Mutations, serial lanes, in-flight deduplication, and `Data.runs`
 
@@ -313,13 +313,13 @@ export const activeCount = Effect.gen(function* () {
 
 ## `@pantrykit/form` documentation
 
-> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+> **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
 `@pantrykit/form` is an Effect-first schema-driven form engine built around immutable `FormModel` state, memoized node-tree validation, keyed row trees, fine-grained atoms, and incremental persistence:
 
 - **`@pantrykit/form`**: `Form`, `FormSchema`, `FormModel` (with monotonic `revision`), `FormSpec`, `FormCommand` / `FormEvent`, `FormFact`, `applyFact`, `replayFacts`, `FormPath`, `PathTopic`, `RowTarget`, `Segment`, `Field` (including `Field.external`), `FormPlugin` (with `onFact`), `Subscribable`, `PickOrNew`, form error classes (`FormNotReady`, `FormAlreadySeeded`, `FormInvalid`, `FormSaving`, `FieldAbsent`), and path-indexed atom builders (`atomsOf`, `issuesOf`, `rowKeysOf`, `rowEditsOf`, `initialOf`, `submitStateOf`, `formIssuesOf`, `sourceStatusOf`, `derived`, `byValue`).
 - **`@pantrykit/form/persist`**: `Persist` (`diff`, `list`, `field`), `Runner`, and `makeRunner` for incremental `commitAt`-backed writes under `none`, `submit`, and `live` policies.
-- **`@pantrykit/form/react`**: `useField`, `useFieldValue`, `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`, `useFieldActions`, `useFieldRows`, `useRowActions`, `useFieldVariant`, `useSubmitState`, `useFormIssues`, `useSourceStatus`, `useTextField`, and text codecs (`NumberText`, `IntegerText`, `BigDecimalText`).
+- **`@pantrykit/form/react`**: `useForm`, `useSubmit`, `useField`, `useFieldValue`, `useFieldResult`, `useFieldIssues`, `useFieldStatus`, `useFieldMeta`, `useFieldActions`, `useFieldRows`, `useRowActions`, `useFieldVariant`, `useSubmitState`, `useFormIssues`, `useSourceStatus`, `useTextField`, and text codecs (`NumberText`, `IntegerText`, `BigDecimalText`).
 - **`@pantrykit/form/testing`**: `FormTest` (`make`, `gateCheck`, `gateRowCheck`, `replay`), `FormHarness`, `GatedCheck`, `GatedRowCheck`, `GateInvocation`, `NotificationTracker`, and `TrackTopic` for deterministic tests with `TestClock`, `Deferred`-gated async checks, path notification tracking, and `FormFact` replay.
 
 Use the compiled TypeScript examples linked below as canonical patterns. Decide every nested struct, union, and list of structs explicitly in `FormSchema.fromStruct`.
@@ -407,7 +407,7 @@ export const editRowsAndVariants = Effect.scoped(
 
 Binding React components to `FieldApi` handles and `FormApi` state with slice hooks and codec-backed text boxes.
 
-- **[React hooks for fields, rows, form status, and numeric text inputs](https://github.com/n0vit/pantrykit/blob/main/packages/form/ai-docs/src/03_react/10_hooks-and-text-field.tsx)**: Render individual fields, keyed row lists, form-level submit status, and codec-backed text inputs without subscribing to the entire form record.
+- **[React hooks for creating forms, submitting, fields, rows, and text inputs](https://github.com/n0vit/pantrykit/blob/main/packages/form/ai-docs/src/03_react/10_hooks-and-text-field.tsx)**: Create a StrictMode-safe form with `useForm`, handle `<form onSubmit>` with `useSubmit`, and render individual fields, keyed row lists, and codec-backed text inputs without re-rendering siblings.
 
 ### Incremental persistence (`@pantrykit/form/persist`)
 
@@ -428,7 +428,7 @@ Testing pure `FormModel` transitions directly, validating `FormSchema` validator
 
 ## `@pantrykit/place` documentation
 
-> **Status:** `@stability experimental` (`0.1.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
+> **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
 `@pantrykit/place` manages UI openings (windows, drawers, exclusive router pages), visibility, `beforeClose` guards, scoped views, and `@pantrykit/data` run presence:
 
@@ -629,7 +629,7 @@ PantryKit is designed for teams building TypeScript and React 19 applications on
 | Nested unions | Explicit `FormSchema.variants()` narrowed via `Field.variant` / `useFieldVariant` | Manual discriminated checks | Manual conditional rendering |
 | Server snapshot refreshes | Built-in `source()` with `merge: 'keepLocalEdit' \| 'takeSource'` or custom callback | Manual `reset(..., { keepDirtyValues: true })` | Manual updates |
 | Incremental persistence | Built-in `Persist.list` / `Persist.field` with `commitAt` (`'none' \| 'submit' \| 'live'`) | Custom handlers | Custom handlers |
-| React subscription model | One-call `useField(field)` or fine-grained slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldActions`) | `useWatch` / `Controller` / `register` | `form.Subscribe` selectors |
+| React subscription model | `useForm` + `useSubmit` + `useField(field)` or fine-grained slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldActions`) | `useWatch` / `Controller` / `register` | `form.Subscribe` selectors |
 | Testing & replay | Immutable `FormFact` logs, `FormTest`, `Deferred`-gated async checks | DOM / component tests | Unit & component tests |
 
 **When to pick `@pantrykit/form`:** you use Effect Schema for domain validation, edit complex nested structs/unions/lists, receive background server updates while the user is typing, or need per-row incremental saving without clearing unfinished drafts.
@@ -669,7 +669,7 @@ Use `useField(field)` when a control reads value/loading state (`AsyncResult.mat
 
 ##### Are PantryKit APIs stable?
 
-During `0.1.x`, public exports carry `@stability experimental` while ergonomics settle. Every published package includes compiled examples (`ai-docs/src/`), `AGENTS.md`, `CLAUDE.md`, and `LLMS.md`.
+During `0.2.x`, public exports carry `@stability experimental` while ergonomics settle. Every published package includes compiled examples (`ai-docs/src/`), `AGENTS.md`, `CLAUDE.md`, and `LLMS.md`.
 
 ##### Where can AI coding agents read PantryKit docs?
 
@@ -781,7 +781,7 @@ Queries whose `fetch` calls `.read()` on other queries track those dependencies 
 
 ##### Pull-driven streams (`Data.pull`)
 
-Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` inside the cache with support for `tags`, per-chunk `seeds`, optimistic edits, `Plugins.retry` (without retrying `Cause.Done`), and automatic `Scope` cleanup on invalidation, GC, or shutdown. Revalidation re-opens the stream and re-pulls the loaded chunk count, so keep `staleTime` generous and tags narrow for long feeds.
+Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` inside the cache with support for `tags`, per-chunk `seeds`, optimistic edits, `Plugins.retry` (without retrying `Cause.Done`), and automatic `Scope` cleanup on invalidation, GC, or shutdown. Revalidation re-opens the stream and re-pulls the loaded chunk count, so keep `staleTime` generous and tags narrow for long feeds. To commit optimistic edits onto loaded infinite-scroll feeds without re-pulling every page, return `feed.patch(key, fn)` or `feed.patchAll(fn)` from the mutation's `seeds` option alongside `invalidates: () => []`.
 
 #### Contracts (`Api.http` and `Api.rpc`)
 
@@ -797,7 +797,8 @@ Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` 
 | `watch` | `op.watch(key): Stream<AsyncResult<V, E>, never, S>` | Streams every entry transition until interrupted. |
 | `watchFrom` | `op.watchFrom(keys, { keepPrevious?, onNone? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching (`onNone: 'reset'` default emits `Initial`; `onNone: 'keep'` retains the last settled `Success` or `Failure` with `waiting: false`). |
 | `set` / `update` | `op.set(key, v)` / `op.update(key, (prev) => next)` | Writes a confirmed value straight into cache (`update` only if present). |
-| `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds`. |
+| `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds` (queries and `Data.seeded`). |
+| `patch` / `patchAll` | `op.patch(key, fn)` / `op.patchAll(fn): Seed<S>` | In-place confirmed `base` patch inside `seeds` (queries and `Data.pull`). Commits optimistic edits without refetching or re-pulling open streams (falls back to `expire` on overlapping non-serial writes or throwing patches). |
 | `edit` / `editAll` | `op.edit(key, fn)` / `op.editAll(fn)` | Constructors used inside `optimistic`; concurrent patches fold and roll back independently. |
 | `at` / `where` | `op.at(key)` / `op.where(pred)` / bare `op` | Builds typed invalidation targets for `invalidates` or `Data.invalidate`. |
 | `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch?: Duration.Input }?)` | Watched entries refetch immediately (bounded by `awaitRefetch`, or `Infinity` for unbounded waits); unwatched ones mark stale. |
@@ -1081,6 +1082,8 @@ React bindings subscribe to individual path topics (`value`, `initial`, `rejecte
 
 | Hook | Purpose |
 | --- | --- |
+| `useForm(schema, options?)` | Creates and manages a scoped `FormApi` inside a React component, safe under React 19 `StrictMode` and `<Activity>` hide/reveal cycles. Auto-seeds `FormSchema.empty(schema)` unless `initial` (`I \| 'unseeded'`) or `source` (`AsyncResult<O, unknown> \| Option<O>`) is passed. |
+| `useSubmit(form, save, options?)` | Binds `form.submit(save)` and `useSubmitState(form)` into `{ state, isSaving, canSubmit, submit, onSubmit }`. Accepts optional `{ run, onSuccess, onFailure }` (`run` matches `useEffectRunner()` / `usePlaceRunner()`). Always resolves with `Exit` and never rejects. |
 | `useField(field)` | Combined convenience hook returning `UseFieldResult<A>`: grouped slices (`result`, `status`, `meta`, `actions`) plus flat properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`, `set`, `update`, `blur`, `reset`). Re-renders whenever value, visible issues, or status changes. |
 | `useFieldValue(field)` | Returns `[value: Option<A>, isLoading: boolean]`. |
 | `useFieldResult(field)` | Returns `AsyncResult<A, unknown>` for the field. |
