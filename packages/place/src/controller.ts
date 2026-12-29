@@ -1,5 +1,5 @@
 /**
- * Scoped view definitions separating immutable identity `props` from local or URL-backed `state`.
+ * Scoped controller definitions separating immutable identity `props` from local or URL-backed `state`.
  *
  * @stability experimental
  * @since 0.1.0
@@ -21,32 +21,34 @@ import { Atom, AtomRegistry } from 'effect/reactivity';
 import { CurrentPlace, type PlaceScope } from './place.ts';
 
 /**
- * Context passed to a view's `setup` function inside the opening's child `Scope`.
+ * Context passed to a controller's `setup` function inside the opening's child `Scope`.
+ *
+ * `AtomRegistry`, `CurrentPlace`, and `Scope.Scope` are provided in `setup`'s Effect context.
  *
  * @stability experimental
  * @category models
  * @since 0.1.0
  */
-export interface ViewSetupContext<Props, State> {
+export interface ControllerSetupContext<Props, State> {
   readonly props: Props;
   readonly state: Atom.Writable<State>;
   readonly scope: PlaceScope;
   readonly registry: AtomRegistry.AtomRegistry;
   /**
-   * Mounts `atom` in `registry` for the lifetime of this view's `scope` and returns it unchanged,
-   * so view-scoped state survives tab switches or unmounted readers without leaking after close.
+   * Mounts `atom` in `registry` for the lifetime of this controller's `scope` and returns it unchanged,
+   * so controller-scoped state survives tab switches or unmounted readers without leaking after close.
    */
   readonly mount: <A extends Atom.Atom<any>>(atom: A) => A;
 }
 
 /**
- * Configuration passed to `defineView`.
+ * Configuration passed to `defineController`.
  *
  * @stability experimental
  * @category options
  * @since 0.1.0
  */
-export interface ViewOptions<
+export interface ControllerOptions<
   Params extends object,
   K extends keyof Params,
   Value,
@@ -59,18 +61,18 @@ export interface ViewOptions<
   readonly key?: ((props: Pick<Params, K>) => string) | undefined;
   /** Scoped initialization executed once per opening; released when the place closes. */
   readonly setup: (
-    ctx: ViewSetupContext<Pick<Params, K>, Omit<Params, K>>
+    ctx: ControllerSetupContext<Pick<Params, K>, Omit<Params, K>>
   ) => Effect.Effect<Value, never, R>;
 }
 
 /**
- * Materialized instance of a view stored inside a `PlaceScope`.
+ * Materialized instance of a controller stored inside a `PlaceScope`.
  *
  * @stability experimental
  * @category models
  * @since 0.1.0
  */
-export interface ViewInstance<Props, State, Value> {
+export interface ControllerInstance<Props, State, Value> {
   readonly scope: PlaceScope;
   readonly props: Props;
   readonly state: Atom.Writable<State>;
@@ -78,25 +80,25 @@ export interface ViewInstance<Props, State, Value> {
 }
 
 /**
- * Reusable view definition serving both URL-backed routes and local window/drawer hosts.
+ * Reusable controller definition serving both URL-backed routes and local window/drawer hosts.
  *
  * @stability experimental
  * @category models
  * @since 0.1.0
  */
-export interface ViewDef<Params, Props, State, Value, R> {
+export interface ControllerDef<Params, Props, State, Value, R> {
   /** Unique symbol key inside `PlaceScope.store` (safe across HMR reloads). */
   readonly id: symbol;
   readonly name: string;
   readonly params: Schema.Schema<Params>;
   /** Equal for params that differ only in `state`; different keys identify separate instances. */
   readonly key: (params: Params) => string;
-  /** Opens (or retrieves) the view instance inside `scope`. */
+  /** Opens (or retrieves) the controller instance inside `scope`. */
   readonly open: (
     scope: PlaceScope,
     params: Params,
     url?: Option.Option<Atom.Writable<Params>>
-  ) => Effect.Effect<ViewInstance<Props, State, Value>, never, R | AtomRegistry.AtomRegistry>;
+  ) => Effect.Effect<ControllerInstance<Props, State, Value>, never, R | AtomRegistry.AtomRegistry>;
 }
 
 const makeUrlState = <Params, State>(
@@ -159,7 +161,7 @@ const encodeKeyValue = (value: unknown, normalizeZero = false): string => {
     case 'symbol':
       return value.description === undefined ? 'y:u' : `y:${JSON.stringify(value.description)}`;
     case 'function':
-      throw new Error('View key props cannot contain functions');
+      throw new Error('Controller key props cannot contain functions');
     default: {
       if (value instanceof Date) {
         return `t:${Number.isNaN(value.getTime()) ? 'NaN' : value.toISOString()}`;
@@ -219,7 +221,7 @@ const encodeKeyValue = (value: unknown, normalizeZero = false): string => {
         const proto = Object.getPrototypeOf(value);
         const name = (proto?.constructor as { readonly name?: string } | undefined)?.name || 'Object';
         throw new Error(
-          `View key props cannot encode ${name} instances without enumerable properties; provide a custom key function`
+          `Controller key props cannot encode ${name} instances without enumerable properties; provide a custom key function`
         );
       }
       const entries = keys
@@ -231,26 +233,35 @@ const encodeKeyValue = (value: unknown, normalizeZero = false): string => {
 };
 
 /**
- * Defines a scoped view splitting `params` into immutable `props` and mutable `state`.
- * Passing `url` to `view.open` stores `state` in the URL atom with stale-write protection;
+ * Defines a scoped controller splitting `params` into immutable `props` and mutable `state`.
+ * Passing `url` to `controller.open` stores `state` in the URL atom with stale-write protection;
  * omitting `url` stores `state` locally inside the place opening.
+ *
+ * `setup` receives `Scope.Scope`, `CurrentPlace`, and `AtomRegistry.AtomRegistry` in its Effect context,
+ * so Effect-native `Atom.get`, `Atom.set`, `Atom.update`, `Atom.refresh`, and `Atom.mount` work directly.
  *
  * @stability experimental
  * @category constructors
- * @since 0.1.0
+ * @since 0.2.0
  */
-export const defineView = <
+export const defineController = <
   Params extends object,
   K extends keyof Params,
   Value,
   R = never,
 >(
   name: string,
-  options: ViewOptions<Params, K, Value, R>
-): ViewDef<Params, Pick<Params, K>, Omit<Params, K>, Value, Exclude<R, Scope.Scope | CurrentPlace>> => {
+  options: ControllerOptions<Params, K, Value, R>
+): ControllerDef<
+  Params,
+  Pick<Params, K>,
+  Omit<Params, K>,
+  Value,
+  Exclude<R, Scope.Scope | CurrentPlace | AtomRegistry.AtomRegistry>
+> => {
   type Props = Pick<Params, K>;
   type State = Omit<Params, K>;
-  type CleanR = Exclude<R, Scope.Scope | CurrentPlace>;
+  type CleanR = Exclude<R, Scope.Scope | CurrentPlace | AtomRegistry.AtomRegistry>;
   const id = Symbol(name);
   const split = (params: Params) => ({
     props: Struct.pick(params, options.props) as Props,
@@ -262,19 +273,19 @@ export const defineView = <
       : encodeKeyValue(Arr.map(options.props, (prop) => props[prop]));
   const key = (params: Params): string => keyOfProps(split(params).props);
 
-  const ensureSameKey = (instance: ViewInstance<Props, State, Value>, expectedKey: string) => {
+  const ensureSameKey = (instance: ControllerInstance<Props, State, Value>, expectedKey: string) => {
     const actualKey = keyOfProps(instance.props);
     if (actualKey !== expectedKey) {
       return Effect.die(
         new Error(
-          `${name}: view is already open in this place for key ${actualKey} (requested ${expectedKey})`
+          `${name}: controller is already open in this place for key ${actualKey} (requested ${expectedKey})`
         )
       );
     }
     return Effect.succeed(instance);
   };
 
-  const def: ViewDef<Params, Props, State, Value, CleanR> = {
+  const def: ControllerDef<Params, Props, State, Value, CleanR> = {
     id,
     name,
     params: options.params,
@@ -282,7 +293,7 @@ export const defineView = <
     open: (scope, params, url = Option.none()) =>
       Effect.gen(function* () {
         const expectedKey = key(params);
-        const existing = scope.store.peek<ViewInstance<Props, State, Value>>(id);
+        const existing = scope.store.peek<ControllerInstance<Props, State, Value>>(id);
         if (Option.isSome(existing)) {
           return yield* ensureSameKey(existing.value, expectedKey);
         }
@@ -321,6 +332,7 @@ export const defineView = <
               .pipe(
                 Effect.provideService(Scope.Scope, innerScope),
                 Effect.provideService(CurrentPlace, scope),
+                Effect.provideService(AtomRegistry.AtomRegistry, registry),
                 Effect.provideContext(services)
               ) as Effect.Effect<Value, never, Scope.Scope>);
             return {

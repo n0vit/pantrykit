@@ -961,4 +961,66 @@ describe('closing', () => {
       yield* v2.leave;
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('composes multiple patch seeds for the same entry in one query response and one mutation', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const count = D.query('count', { fetch: () => Effect.succeed(0) });
+    const trigger = D.query('trigger', {
+      fetch: () => Effect.succeed('ok'),
+      seeds: () => [count.patch(undefined, (n) => n + 1), count.patch(undefined, (n) => n * 10)],
+    });
+    const bump = D.mutation('bump', {
+      run: () => Effect.void,
+      seeds: () => [count.patch(undefined, (n) => n + 1), count.patch(undefined, (n) => n * 10)],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      yield* count.read();
+      yield* trigger.read();
+      expect(yield* count.peek()).toEqual(Option.some(10));
+
+      yield* count.set(undefined, 0);
+      yield* bump();
+      expect(yield* count.peek()).toEqual(Option.some(10));
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('expires a non-seeded target when a query response patch throws and skips later seeds for it', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    let fetches = 0;
+    const count = D.query('count', {
+      fetch: () => Effect.sync(() => ++fetches),
+      staleTime: '1 hour',
+    });
+    let ranSecondPatch = false;
+    const trigger = D.query('trigger', {
+      fetch: () => Effect.succeed('ok'),
+      seeds: () => [
+        count.patch(undefined, () => {
+          throw new Error('response patch boom');
+        }),
+        count.patch(undefined, (n) => {
+          ranSecondPatch = true;
+          return n + 100;
+        }),
+      ],
+    });
+    return Effect.gen(function* () {
+      expect(yield* count.read()).toBe(1);
+      yield* trigger.read();
+      expect(ranSecondPatch).toBe(false);
+      // Entry was expired by the throwing response patch, so reading fetches version 2.
+      expect(yield* count.read()).toBe(2);
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('settles queries that resolve to null or undefined', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const nil = D.query('nil', { fetch: () => Effect.succeed<string | null>(null) });
+    const undef = D.query('undef', { fetch: () => Effect.succeed<string | undefined>(undefined) });
+    return Effect.gen(function* () {
+      expect(yield* nil.read()).toBeNull();
+      expect(yield* undef.read()).toBeUndefined();
+    }).pipe(Effect.provide(D.layer));
+  });
 });

@@ -45,6 +45,7 @@ interface PullOutcome {
   readonly kind: 'reset' | 'more';
   readonly data?: PullDataValue;
   readonly chunk?: ReadonlyArray<unknown>;
+  readonly tailItems?: ReadonlyArray<unknown>;
   readonly done: boolean;
   readonly seededItems: ReadonlyArray<unknown>;
   readonly session: PullSession | undefined;
@@ -283,11 +284,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
     const ask = (entry: Entry, pullMode?: PullMode, pullExtend?: boolean): Flight => {
       const { op, key } = entry;
       const qHooks = plugins.hooks(op).query;
-      const wasDone =
-        op.kind === 'pull' &&
-        Option.isSome(entry.base) &&
-        entry.pullChunks > 0 &&
-        (entry.base.value as PullDataValue).done;
+      const wasDone = op.kind === 'pull' && entry.pullChunks > 0 && entry.pullExhausted;
       const mode: PullMode | undefined =
         op.kind === 'pull'
           ? (pullMode ?? { kind: 'reset', target: Math.max(1, entry.pullChunks + (wasDone ? 1 : 0)) })
@@ -329,7 +326,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         );
       };
 
-      const runReset = (target: number): Effect.Effect<PullOutcome, unknown, any> =>
+      const runReset = (target: number, tailAfter?: number): Effect.Effect<PullOutcome, unknown, any> =>
         Effect.gen(function* () {
           const scope = yield* Scope.make();
           const reading: ReadingSlot = { flight, entry, session: undefined };
@@ -349,6 +346,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
             const session: PullSession = { scope, nextChunk: rawStep, reading };
             reading.session = session;
             const items: Array<unknown> = [];
+            const tailItems: Array<unknown> | undefined = tailAfter !== undefined ? [] : undefined;
             let pulled = 0;
             let done = false;
             while (pulled < target) {
@@ -357,7 +355,10 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
                 done = true;
                 break;
               }
-              for (const item of next.value) items.push(item);
+              for (const item of next.value) {
+                items.push(item);
+                if (tailItems !== undefined && pulled >= tailAfter!) tailItems.push(item);
+              }
               pulled++;
             }
             if (done) {
@@ -367,6 +368,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
               return {
                 kind: 'reset',
                 data: { items, done: true },
+                ...(tailItems !== undefined ? { tailItems } : {}),
                 done: true,
                 seededItems: items,
                 session: undefined,
@@ -376,6 +378,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
             return {
               kind: 'reset',
               data: { items, done: false },
+              ...(tailItems !== undefined ? { tailItems } : {}),
               done: false,
               seededItems: items,
               session,
@@ -429,7 +432,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
                   ),
               }).pipe(Effect.provideService(Reading, activeSession.reading));
             }
-            return awaitClosing(runReset(startChunks + 1));
+            return awaitClosing(runReset(startChunks + 1, startChunks));
           });
           work = wrapQueryHooks(attempt);
         }
@@ -495,7 +498,19 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
           break;
         }
       }
-      const accepted = Exit.isSuccess(exit) && !outdated && !entry.writing && flight.asked > entry.asOf;
+      const outcome = Exit.isSuccess(exit) ? (exit.value as PullOutcome) : undefined;
+      const mergedRetry =
+        outcome !== undefined &&
+        outcome.kind === 'reset' &&
+        flight.pullMore === true &&
+        flight.pullMergedAsOf !== undefined;
+      const freshEnough =
+        outcome !== undefined &&
+        flight.pullMergedAsOf !== undefined &&
+        (outcome.kind === 'more' || mergedRetry)
+          ? entry.asOf === flight.pullMergedAsOf
+          : flight.asked > entry.asOf;
+      const accepted = Exit.isSuccess(exit) && !outdated && !entry.writing && freshEnough;
       if (Exit.isFailure(exit)) {
         cancelAbandon(entry);
         entry.flight = undefined;
@@ -517,7 +532,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         return undefined;
       }
 
-      const outcome = exit.value as PullOutcome;
+      const resolvedOutcome = outcome!;
       if (!accepted) {
         for (const source of flight.reads.keys()) unlink(source, entry);
         entry.freshUntil = -Infinity;
@@ -527,20 +542,20 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         entry.idleSince = now();
         batcher.markChanged(entry);
         let discard: Scope.Closeable | undefined;
-        if (outcome.kind === 'reset') {
-          discard = outcome.session?.scope;
-          if (outcome.session !== undefined) {
-            outcome.session.reading.flight = undefined;
-            outcome.session.reading.session = undefined;
+        if (resolvedOutcome.kind === 'reset') {
+          discard = resolvedOutcome.session?.scope;
+          if (resolvedOutcome.session !== undefined) {
+            resolvedOutcome.session.reading.flight = undefined;
+            resolvedOutcome.session.reading.session = undefined;
           }
           if (flight.pullMore === true) closePull(entry);
-        } else if (entry.pull === outcome.session) {
+        } else if (entry.pull === resolvedOutcome.session) {
           entry.pull = undefined;
-          if (outcome.session !== undefined) {
-            outcome.session.reading.flight = undefined;
-            outcome.session.reading.session = undefined;
+          if (resolvedOutcome.session !== undefined) {
+            resolvedOutcome.session.reading.flight = undefined;
+            resolvedOutcome.session.reading.session = undefined;
           }
-          discard = outcome.session?.scope;
+          discard = resolvedOutcome.session?.scope;
         }
         closeScope(entry, discard);
         batcher.ask(entry);
@@ -554,15 +569,20 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
 
       const prev = Option.isSome(entry.base) ? (entry.base.value as PullDataValue).items : EMPTY_ARRAY;
       const nextData: PullDataValue =
-        outcome.kind === 'reset'
-          ? outcome.data!
-          : outcome.done
+        resolvedOutcome.kind === 'reset'
+          ? mergedRetry
+            ? { items: [...prev, ...(resolvedOutcome.tailItems ?? EMPTY_ARRAY)], done: resolvedOutcome.done }
+            : resolvedOutcome.data!
+          : resolvedOutcome.done
             ? { items: prev, done: true }
-            : { items: [...prev, ...outcome.chunk!], done: false };
+            : { items: [...prev, ...resolvedOutcome.chunk!], done: false };
+      const seededItems = mergedRetry
+        ? (resolvedOutcome.tailItems ?? EMPTY_ARRAY)
+        : resolvedOutcome.seededItems;
       let seeds: ReadonlyArray<SeedWrite> = EMPTY_ARRAY;
-      if (entry.op.seeds !== undefined && outcome.seededItems.length > 0) {
+      if (entry.op.seeds !== undefined && seededItems.length > 0) {
         try {
-          seeds = entry.op.seeds(outcome.seededItems, entry.key);
+          seeds = entry.op.seeds(seededItems, entry.key);
         } catch (error) {
           const dieExit = Exit.die(error);
           exit = dieExit;
@@ -576,20 +596,20 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
           link(entry, mergeReads(entry.reads, flight.reads));
           capReaders(entry);
           let discard: Scope.Closeable | undefined;
-          if (outcome.kind === 'reset') {
-            discard = outcome.session?.scope;
-            if (outcome.session !== undefined) {
-              outcome.session.reading.flight = undefined;
-              outcome.session.reading.session = undefined;
+          if (resolvedOutcome.kind === 'reset') {
+            discard = resolvedOutcome.session?.scope;
+            if (resolvedOutcome.session !== undefined) {
+              resolvedOutcome.session.reading.flight = undefined;
+              resolvedOutcome.session.reading.session = undefined;
             }
             if (flight.pullMore === true) closePull(entry);
-          } else if (entry.pull === outcome.session) {
+          } else if (entry.pull === resolvedOutcome.session) {
             entry.pull = undefined;
-            if (outcome.session !== undefined) {
-              outcome.session.reading.flight = undefined;
-              outcome.session.reading.session = undefined;
+            if (resolvedOutcome.session !== undefined) {
+              resolvedOutcome.session.reading.flight = undefined;
+              resolvedOutcome.session.reading.session = undefined;
             }
-            discard = outcome.session?.scope;
+            discard = resolvedOutcome.session?.scope;
           }
           closeScope(entry, discard);
           arrived(flights, flight);
@@ -601,23 +621,26 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         }
       }
 
-      if (outcome.kind === 'reset') {
-        if (flight.pullMore === true && entry.pull !== undefined && entry.pull !== outcome.session) {
+      if (resolvedOutcome.kind === 'reset') {
+        if (flight.pullMore === true && entry.pull !== undefined && entry.pull !== resolvedOutcome.session) {
           closePull(entry);
         }
-        entry.pull = outcome.session;
-        entry.pullChunks = outcome.chunks;
-        if (outcome.session !== undefined) outcome.session.reading.flight = undefined;
-      } else if (outcome.done) {
-        if (entry.pull === outcome.session) {
+        entry.pull = resolvedOutcome.session;
+        entry.pullChunks = resolvedOutcome.chunks;
+        entry.pullExhausted = resolvedOutcome.done;
+        if (resolvedOutcome.session !== undefined) resolvedOutcome.session.reading.flight = undefined;
+      } else if (resolvedOutcome.done) {
+        entry.pullExhausted = true;
+        if (entry.pull === resolvedOutcome.session) {
           entry.pull = undefined;
-          if (outcome.session !== undefined) {
-            outcome.session.reading.flight = undefined;
-            outcome.session.reading.session = undefined;
+          if (resolvedOutcome.session !== undefined) {
+            resolvedOutcome.session.reading.flight = undefined;
+            resolvedOutcome.session.reading.session = undefined;
           }
         }
-        closeScope(entry, outcome.session?.scope);
+        closeScope(entry, resolvedOutcome.session?.scope);
       } else {
+        entry.pullExhausted = false;
         entry.pullChunks += 1;
       }
 
@@ -627,14 +650,23 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       entry.idleSince = now();
       batcher.markChanged(entry);
       const before = entry.freshUntil;
-      write(entry, nextData, flight.asked);
-      if (outcome.kind === 'more' && before < entry.freshUntil) entry.freshUntil = before;
-      link(entry, outcome.kind === 'more' ? mergeReads(entry.reads, flight.reads) : flight.reads);
+      const writeAsOf =
+        flight.pullMergedAsOf !== undefined && (resolvedOutcome.kind === 'more' || mergedRetry)
+          ? flight.pullMergedAsOf
+          : flight.asked;
+      write(entry, nextData, writeAsOf);
+      if ((resolvedOutcome.kind === 'more' || mergedRetry) && before < entry.freshUntil) {
+        entry.freshUntil = before;
+      }
+      link(
+        entry,
+        resolvedOutcome.kind === 'more' || mergedRetry
+          ? mergeReads(entry.reads, flight.reads)
+          : flight.reads
+      );
       for (const source of flight.reads.keys()) if (source.freshUntil < entry.freshUntil) entry.freshUntil = source.freshUntil;
       capReaders(entry);
-      for (const seed of seeds) {
-        applyQuerySeed(seed, flight.asked);
-      }
+      applyQuerySeeds(seeds, flight.asked);
       const nextExit = Exit.succeed(nextData);
       arrived(flights, flight);
       emit({ _tag: 'Answered', entry, exit: nextExit, accepted: true });
@@ -696,9 +728,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         link(entry, flight.reads);
         for (const source of flight.reads.keys()) if (source.freshUntil < entry.freshUntil) entry.freshUntil = source.freshUntil;
         capReaders(entry);
-        for (const seed of seeds) {
-          applyQuerySeed(seed, flight.asked);
-        }
+        applyQuerySeeds(seeds, flight.asked);
       } else {
         for (const source of flight.reads.keys()) unlink(source, entry);
         entry.freshUntil = -Infinity;
@@ -714,6 +744,10 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
 
     const fill = (entry: Entry, value: unknown, asOf: number) => {
       if (entry.flight !== undefined && entry.flight.asked < asOf) supersede(entry);
+      if (entry.op.kind === 'pull') {
+        closePull(entry);
+        entry.pullExhausted = false;
+      }
       write(entry, value, asOf);
       link(entry, EMPTY_MAP);
       emit({ _tag: 'Written', entry });
@@ -728,25 +762,54 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
         return false;
       }
       const beforeFresh = entry.freshUntil;
-      if (entry.flight !== undefined && entry.flight.asked < asOf) supersede(entry);
-      if (entry.op.kind === 'pull' && (next as PullDataValue).done) closePull(entry);
+      const keepPullMore =
+        entry.op.kind === 'pull' &&
+        entry.flight !== undefined &&
+        entry.flight.pullMore === true &&
+        entry.flight.asked < asOf &&
+        !(next as PullDataValue).done;
+      if (!keepPullMore && entry.flight !== undefined && entry.flight.asked < asOf) {
+        supersede(entry);
+      }
+      if (entry.op.kind === 'pull') {
+        if ((next as PullDataValue).done) closePull(entry);
+        else entry.pullExhausted = false;
+      }
       write(entry, next, asOf);
+      if (keepPullMore) {
+        entry.flight!.pullMergedAsOf = asOf;
+      }
       if (beforeFresh < entry.freshUntil) entry.freshUntil = beforeFresh;
       emit({ _tag: 'Written', entry });
       sweeper.track(entry);
       return true;
     };
-    const applyQuerySeed = (seed: SeedWrite, asked: number) => {
-      if (seed._tag === 'Value') {
-        const target = entryAt(seed.op, seed.key);
-        if (!target.writing && asked > target.asOf) fill(target, seed.value, asked);
-        return;
-      }
-      index.forEachReached({ id: seed.op.id, label: seed.op.label, key: seed.key }, (target) => {
-        if (Option.isSome(target.base) && !target.writing && asked > target.asOf) {
-          patchEntry(target, seed.change, asked);
+    const applyQuerySeeds = (seeds: ReadonlyArray<SeedWrite>, asked: number) => {
+      if (seeds.length === 0) return;
+      const eligibility = new Map<Entry, boolean>();
+      const canApply = (target: Entry): boolean => {
+        const cached = eligibility.get(target);
+        if (cached !== undefined) return cached;
+        const ok = !target.writing && asked > target.asOf;
+        eligibility.set(target, ok);
+        return ok;
+      };
+      for (const seed of seeds) {
+        if (seed._tag === 'Value') {
+          const target = entryAt(seed.op, seed.key);
+          if (canApply(target)) fill(target, seed.value, asked);
+          continue;
         }
-      });
+        index.forEachReached({ id: seed.op.id, label: seed.op.label, key: seed.key }, (target) => {
+          if (Option.isSome(target.base) && canApply(target)) {
+            const ok = patchEntry(target, seed.change, asked);
+            if (!ok) {
+              eligibility.set(target, false);
+              if (target.op.kind !== 'seeded') expire(target);
+            }
+          }
+        });
+      }
     };
     const abandon = (entry: Entry) => {
       const flight = entry.flight;
@@ -911,7 +974,10 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
       batch(() => {
         const before = entry.freshUntil;
         supersede(entry);
-        if (entry.op.kind === 'pull' && (value as PullDataValue).done) closePull(entry);
+        if (entry.op.kind === 'pull') {
+          if ((value as PullDataValue).done) closePull(entry);
+          if (!derived || !(value as PullDataValue).done) entry.pullExhausted = false;
+        }
         write(entry, value, ++moment);
         if (derived) {
           entry.freshUntil = before;
@@ -955,6 +1021,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
           closePull(entry);
           stashClosing(entry);
           entry.pullChunks = 0;
+          entry.pullExhausted = false;
           index.remember({ id: entry.op.id, label: entry.op.label, key: Option.some(entry.key) }, entry.asOf, flights.size + sent.size);
           index.remove(entry);
           link(entry, EMPTY_MAP);
@@ -1067,15 +1134,33 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
           try {
             let filled: Set<Entry> | undefined;
             if (landed && seeds.length > 0) {
+              const seedStatus = new Map<Entry, 'apply' | 'skip'>();
+              const canSeed = (entry: Entry): boolean => {
+                const cached = seedStatus.get(entry);
+                if (cached !== undefined) return cached === 'apply';
+                const overlapped =
+                  entry.learned > (write_.sent ?? 0) ||
+                  entry.edits.some(({ write }) => write !== write_ && write.sent !== undefined);
+                if (entry.op.kind === 'seeded' && entry.expired > (write_.sent ?? 0)) {
+                  seedStatus.set(entry, 'skip');
+                  return false;
+                }
+                if (overlapped && entry.op.kind !== 'seeded') {
+                  expire(entry);
+                  seedStatus.set(entry, 'skip');
+                  return false;
+                }
+                if (!overlapped || write_.entries === undefined || !write_.entries.has(entry)) {
+                  seedStatus.set(entry, 'apply');
+                  return true;
+                }
+                seedStatus.set(entry, 'skip');
+                return false;
+              };
               for (const seed of seeds) {
                 if (seed._tag === 'Value') {
                   const entry = entryAt(seed.op, seed.key);
-                  const overlapped =
-                    entry.learned > (write_.sent ?? 0) ||
-                    entry.edits.some(({ write }) => write !== write_ && write.sent !== undefined);
-                  if (entry.op.kind === 'seeded' && entry.expired > (write_.sent ?? 0)) continue;
-                  if (overlapped && entry.op.kind !== 'seeded') expire(entry);
-                  else if (!overlapped || write_.entries === undefined || !write_.entries.has(entry)) {
+                  if (canSeed(entry)) {
                     fill(entry, seed.value, at);
                     if (entry.op.kind === 'seeded') (filled ??= new Set()).add(entry);
                   }
@@ -1085,19 +1170,14 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
                   { id: seed.op.id, label: seed.op.label, key: seed.key },
                   (entry) => {
                     if (Option.isNone(entry.base)) return;
-                    const overlapped =
-                      entry.learned > (write_.sent ?? 0) ||
-                      entry.edits.some(({ write }) => write !== write_ && write.sent !== undefined);
-                    if (entry.op.kind === 'seeded' && entry.expired > (write_.sent ?? 0)) return;
-                    if (overlapped && entry.op.kind !== 'seeded') expire(entry);
-                    else if (
-                      !overlapped ||
-                      write_.entries === undefined ||
-                      !write_.entries.has(entry)
-                    ) {
+                    if (canSeed(entry)) {
                       const ok = patchEntry(entry, seed.change, at);
-                      if (!ok && entry.op.kind !== 'seeded') expire(entry);
-                      else if (ok && entry.op.kind === 'seeded') (filled ??= new Set()).add(entry);
+                      if (!ok) {
+                        seedStatus.set(entry, 'skip');
+                        if (entry.op.kind !== 'seeded') expire(entry);
+                      } else if (entry.op.kind === 'seeded') {
+                        (filled ??= new Set()).add(entry);
+                      }
                     }
                   }
                 );
@@ -1149,6 +1229,7 @@ export const makeEngine = (options: EngineOptions): Effect.Effect<Engine, never,
               pullScopes.push(entry.pull.scope);
               entry.pull = undefined;
               entry.pullChunks = 0;
+              entry.pullExhausted = false;
             }
             const { flight } = entry;
             entry.flight = undefined;

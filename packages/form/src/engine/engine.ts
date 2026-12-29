@@ -8,19 +8,22 @@
 import { Batcher, Observable, type Subscribable } from '@pantrykit/core';
 import {
   Array as Arr,
+  Cause,
   Effect,
   Equal,
   Exit,
+  type Fiber,
   FiberMap,
   Option,
   Queue,
   Result,
-  type Scope,
+  Scope,
   type Schema,
   Stream,
 } from 'effect';
-import { Atom } from 'effect/reactivity';
+import { AsyncResult, Atom } from 'effect/reactivity';
 import type { Invariant } from 'effect/Types';
+import type { FormBound } from '../atoms.ts';
 import {
   type FormAlreadySeeded,
   type FormInvalid,
@@ -158,6 +161,21 @@ export interface DraftApi<I> {
 }
 
 /**
+ * Pre-bound submission handle pairing a `FormBound` instance with its lazy `form.submit(save)` Effect.
+ *
+ * Pass directly to `useSubmit(bound, options?)` in React or yield `bound.run` in Effect code and tests.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.2.0
+ */
+export interface BoundSubmit<A, E, R = never> {
+  readonly '~boundSubmit': true;
+  readonly form: FormBound;
+  readonly run: Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving, R>;
+}
+
+/**
  * Server synchronization methods exposed on `FormApi`.
  *
  * @stability experimental
@@ -167,6 +185,20 @@ export interface DraftApi<I> {
 export interface SyncApi<O> {
   readonly source: (value: O) => Effect.Effect<void>;
   readonly sourceFailed: (error: unknown) => Effect.Effect<void>;
+  /**
+   * Consumes a stream of `AsyncResult<O, unknown>` (such as `query.watch(id)`) or raw domain values `O`
+   * inside the caller's `Scope`, forwarding successes to `source` and failures (including stream errors)
+   * to `sourceFailed`.
+   *
+   * `AsyncResult` instances (detected via `AsyncResult.isAsyncResult`) are always unwrapped as
+   * envelopes (`Initial` ignored, `Success` → `source`, `Failure` → `sourceFailed`), so do not pass
+   * branded `AsyncResult` objects as raw domain values `O`.
+   *
+   * @since 0.2.0
+   */
+  readonly sourceStream: <R = never>(
+    stream: Stream.Stream<AsyncResult.AsyncResult<O, unknown> | O, unknown, R>
+  ) => Effect.Effect<Fiber.Fiber<void>, never, Scope.Scope | R>;
 }
 
 /**
@@ -184,6 +216,14 @@ export interface SubmitApi<O> {
   readonly submit: <A, E, R>(
     save: (value: O) => Effect.Effect<A, E, R>
   ) => Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving, R>;
+  /**
+   * Returns a pre-bound `BoundSubmit` pairing this form with `save` for `useSubmit(bound)` or `yield* bound.run`.
+   *
+   * @since 0.2.0
+   */
+  readonly bindSubmit: <A, E, R = never>(
+    save: (value: O) => Effect.Effect<A, E, R>
+  ) => BoundSubmit<A, E, R>;
   readonly commit: (submitted: O) => Effect.Effect<void>;
   readonly commitAt: <A>(field: FieldApi<A>, next: (initial: A) => A) => Effect.Effect<void>;
   readonly decide: Effect.Effect<O, FormNotReady | FormInvalid | FormSaving>;
@@ -230,6 +270,621 @@ const notifyPlugins = <I, O>(
   }
 };
 
+/** @internal */
+export interface ManagedForm<I, O> {
+  readonly form: FormApi<I, O>;
+  readonly attachChecks: Effect.Effect<void, never, Scope.Scope>;
+  readonly flushPlugins: () => void;
+}
+
+/**
+ * Constructs the synchronous `FormEngine` without forking check fibers or acquiring a `Scope`,
+ * allowing React hooks (`useForm`) to stay pure during render and attach/detach checks on commit.
+ *
+ * @internal
+ */
+export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
+  form: S,
+  options?: FormOptions<S['Encoded'], S['Type']>,
+  internal?: { readonly deferPlugins?: boolean }
+): ManagedForm<S['Encoded'], S['Type']> => {
+  type I = S['Encoded'];
+  type O = S['Type'];
+
+  const spec = FormSpec.make(form, options);
+  const plugins = spec.plugins;
+  const batcher = new Batcher();
+  const notifier = new PathNotifier<I, O>(spec, batcher.guard);
+  const model = new Observable<FormModel<I>>(FormModel.unseeded<I>());
+  const rowsGoneListeners = new Set<(removed: ReadonlyArray<PathKey>) => void>();
+  let pluginsDeferred = internal?.deferPlugins === true;
+  let pendingPluginCalls: Array<(plugin: FormPlugin<I, O>) => void> | undefined;
+  let activeFibers: FiberMap.FiberMap<CheckId> | undefined;
+  const checkSeen = new Map<CheckId, Seen<I>>();
+
+  const emitPlugins = (call: (plugin: FormPlugin<I, O>) => void): void => {
+    if (plugins.length === 0) return;
+    if (pluginsDeferred) {
+      (pendingPluginCalls ??= []).push(call);
+      return;
+    }
+    notifyPlugins(plugins, batcher.guard, call);
+  };
+
+  const flushPlugins = (): void => {
+    if (!pluginsDeferred) return;
+    try {
+      while (pendingPluginCalls !== undefined && pendingPluginCalls.length > 0) {
+        const queued = pendingPluginCalls;
+        pendingPluginCalls = undefined;
+        if (plugins.length > 0) {
+          for (let i = 0; i < queued.length; i++) {
+            notifyPlugins(plugins, batcher.guard, queued[i]!);
+          }
+        }
+      }
+    } finally {
+      pendingPluginCalls = undefined;
+      pluginsDeferred = false;
+    }
+  };
+
+  const publish = (
+    next: FormModel<I>,
+    fact: Option.Option<FormFact>,
+    event?: FormEvent
+  ): void => {
+    const prev = model.current();
+    if (next === prev) return;
+    batcher.guard(() =>
+      Atom.batch(() => {
+        model.set(next);
+        if (rowsGoneListeners.size > 0) {
+          const beforeDraft = Option.getOrUndefined(prev.draft);
+          const afterDraft = Option.getOrUndefined(next.draft);
+          if (
+            beforeDraft !== undefined &&
+            afterDraft !== undefined &&
+            beforeDraft.tree !== afterDraft.tree
+          ) {
+            const removed = Draft.removedRows(beforeDraft, afterDraft);
+            if (removed.length > 0) {
+              for (const listener of Array.from(rowsGoneListeners)) {
+                batcher.guard(() => listener(removed));
+              }
+            }
+          }
+        }
+        notifier.notify(prev, next);
+      })
+    );
+    if (plugins.length > 0) {
+      if (Option.isSome(fact)) {
+        const accepted = fact.value;
+        emitPlugins((p) => p.onFact?.(accepted, prev, next));
+      }
+      if (event !== undefined) {
+        emitPlugins((p) => p.onTransition?.(prev, next, event));
+        if (event._tag === 'Source') {
+          emitPlugins((p) => p.onSource?.(event.value as O));
+        }
+      }
+    }
+  };
+
+  const applyLifecycle = (kind: LifecycleEventKind): void => {
+    const decision = decideLifecycle(model.current(), kind);
+    if (decision.next !== model.current()) publish(decision.next, decision.fact);
+  };
+
+  const dispatchLifecycle = (kind: LifecycleEventKind): void => {
+    if (batcher.isFlushing) {
+      batcher.enqueue(() => applyLifecycle(kind));
+      return;
+    }
+    batcher.run(() => applyLifecycle(kind));
+  };
+
+  const applyEventInner = (
+    event: FormEvent
+  ): Result.Result<FormOutcome, FormAlreadySeeded> => {
+    if (plugins.length > 0) {
+      emitPlugins((p) => p.onEvent?.(event));
+    }
+    const prev = model.current();
+    const decided = decideCommand(spec, prev, event);
+    if (Result.isFailure(decided)) return Result.fail(decided.failure);
+    const { next, fact, outcome } = decided.success;
+    if (next !== prev) publish(next, fact, event);
+    return Result.succeed(outcome);
+  };
+
+  const runQueued = <A, E>(work: () => Result.Result<A, E>): Effect.Effect<A, E> =>
+    Effect.suspend(() => {
+      if (!batcher.isFlushing) {
+        return Effect.fromResult(batcher.run(work));
+      }
+      return Effect.callback<A, E>((resume) => {
+        let cancelled = false;
+        batcher.enqueue(() => {
+          if (cancelled) return;
+          let result: Effect.Effect<A, E>;
+          try {
+            result = Effect.fromResult(work());
+          } catch (error) {
+            result = Effect.die(error);
+          }
+          batcher.afterFlush(() => {
+            if (!cancelled) resume(result);
+          });
+        });
+        return Effect.sync(() => {
+          cancelled = true;
+        });
+      });
+    });
+
+  const dispatchSync = (
+    event: FormEvent,
+    dispatchOpts?: { readonly refuseLater?: boolean }
+  ): Option.Option<FormOutcome> => {
+    if (batcher.isFlushing) {
+      if (dispatchOpts?.refuseLater) return Option.none();
+      batcher.enqueue(() => {
+        const result = applyEventInner(event);
+        if (Result.isFailure(result)) throw result.failure;
+      });
+      return Option.none();
+    }
+    return batcher.run(() => {
+      const result = applyEventInner(event);
+      if (Result.isFailure(result)) throw result.failure;
+      return Option.some(result.success);
+    });
+  };
+
+  const apply = (event: FormEvent): Effect.Effect<FormOutcome, FormAlreadySeeded> =>
+    runQueued(() => applyEventInner(event));
+
+  const dispatchLazy = (
+    build: (current: FormModel<unknown>) => Option.Option<FormEvent>
+  ): void => {
+    const runBuild = () => {
+      const event = build(model.current() as FormModel<unknown>);
+      if (Option.isNone(event)) return;
+      const result = applyEventInner(event.value);
+      if (Result.isFailure(result)) throw result.failure;
+    };
+    if (batcher.isFlushing) {
+      batcher.enqueue(runBuild);
+      return;
+    }
+    batcher.run(runBuild);
+  };
+
+  const onRowsGone = (listener: (removed: ReadonlyArray<PathKey>) => void): (() => void) => {
+    rowsGoneListeners.add(listener);
+    return () => {
+      rowsGoneListeners.delete(listener);
+    };
+  };
+
+  const binding: FieldBinding = {
+    _tag: 'Form',
+    spec: spec as unknown as FormSpec<unknown, unknown>,
+    model: model as unknown as Subscribable<FormModel<unknown>>,
+    current: () => model.current() as FormModel<unknown>,
+    subscribePath: (path, topic, listener) => notifier.subscribe(path, topic, listener),
+    subscribePendingAncestors: (path, listener) =>
+      notifier.subscribePendingAncestors(path, listener),
+    onRowsGone,
+    dispatchSync,
+    dispatchLazy,
+    apply,
+  };
+
+  const run = (event: FormEvent): Effect.Effect<void> =>
+    apply(event).pipe(Effect.asVoid, Effect.orDie);
+
+  const runCheck = (check: AsyncCheck<I, unknown>, value: unknown, input: I) =>
+    run(FormEvent.CheckStarted({ id: check.id, value })).pipe(
+      Effect.andThen(Effect.suspend(() => check.run(value)).pipe(Effect.exit)),
+      Effect.flatMap(
+        Exit.match({
+          onSuccess: (issue) =>
+            run(FormEvent.CheckSettled({ id: check.id, value, issue })).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  checkSeen.set(check.id, { value, input });
+                })
+              )
+            ),
+          onFailure: (cause) =>
+            Effect.logWarning(`Form check ${check.id} could not verify`, cause).pipe(
+              Effect.andThen(run(FormEvent.CheckFailed({ id: check.id, value }))),
+              Effect.andThen(
+                Effect.sync(() => {
+                  checkSeen.set(check.id, { value, input });
+                })
+              )
+            ),
+        })
+      )
+    );
+
+  const triggers = (check: AsyncCheck<I, unknown>) => {
+    let lastTree: Tree | undefined;
+    return model.changes.pipe(
+      Stream.mapEffect((m) =>
+        Option.match(m.draft, {
+          onNone: () => Effect.succeedNone,
+          onSome: (d) => {
+            if (d.tree === lastTree) return Effect.succeedNone;
+            lastTree = d.tree;
+            const input = d.tree.value;
+            return Effect.try({
+              try: () => ({ m, input, value: check.select(input) }),
+              catch: (error) => error,
+            }).pipe(
+              Effect.asSome,
+              Effect.catch((error) =>
+                Effect.logWarning(`Form check ${check.id}: select threw`, error).pipe(
+                  Effect.as(Option.none())
+                )
+              )
+            );
+          },
+        })
+      ),
+      Stream.filterMap((selected) =>
+        Option.isSome(selected) ? Result.succeed(selected.value) : Result.failVoid
+      ),
+      Stream.mapAccum(
+        () => Option.fromUndefinedOr(checkSeen.get(check.id)),
+        (seen, { m, input, value }) => {
+          const next: Seen<I> = { value, input };
+          return [
+            Option.some(next),
+            shouldRun(FormModel.checkState(m, check.id), seen, value, input) ? [next] : [],
+          ] as const;
+        }
+      )
+    );
+  };
+
+  const watch = (check: AsyncCheck<I, unknown>, fibers: FiberMap.FiberMap<CheckId>) =>
+    triggers(check).pipe(
+      Stream.debounce(check.debounce ?? DEFAULT_DEBOUNCE),
+      Stream.runForEach(({ value, input }) =>
+        FiberMap.run(fibers, check.id, runCheck(check, value, input)).pipe(Effect.asVoid)
+      ),
+      Effect.forkScoped
+    );
+
+  const watchRows = (check: RowCheck<I, unknown, unknown>, fibers: FiberMap.FiberMap<CheckId>) =>
+    Effect.gen(function* () {
+      const seen = new Map<CheckId, Seen<I>>();
+      const delay = check.debounce ?? DEFAULT_DEBOUNCE;
+      let lastTree: Tree | undefined;
+
+      const consider = (m: FormModel<I>, input: I, instance: AsyncCheck<I, unknown>) =>
+        Effect.try({
+          try: () => instance.select(input),
+          catch: (error) => error,
+        }).pipe(
+          Effect.flatMap((value) => {
+            const state = FormModel.checkState(m, instance.id);
+            const prev = seen.get(instance.id) ?? checkSeen.get(instance.id);
+            const should = shouldRun(state, Option.fromUndefinedOr(prev), value, input);
+            seen.set(instance.id, { value, input });
+            return should
+              ? FiberMap.run(
+                  fibers,
+                  instance.id,
+                  Effect.sleep(delay).pipe(Effect.andThen(runCheck(instance, value, input)))
+                ).pipe(Effect.asVoid)
+              : Effect.void;
+          }),
+          Effect.catch((error) =>
+            Effect.logWarning(`Form check ${instance.id}: select threw`, error)
+          )
+        );
+
+      yield* model.changes.pipe(
+        Stream.runForEach((m) => {
+          if (Option.isNone(m.draft)) return Effect.void;
+          const d = m.draft.value;
+          if (d.tree === lastTree) return Effect.void;
+          lastTree = d.tree;
+          const instances = FormModel.rowCheckInstances(m, check);
+          const live = new Set<CheckId>();
+          for (let i = 0; i < instances.length; i++) live.add(instances[i]!.id);
+          const gone: Array<CheckId> = [];
+          for (const id of seen.keys()) {
+            if (!live.has(id)) gone.push(id);
+          }
+          for (let i = 0; i < gone.length; i++) {
+            seen.delete(gone[i]!);
+            checkSeen.delete(gone[i]!);
+          }
+          return Effect.forEach(gone, (id) => FiberMap.remove(fibers, id), {
+            discard: true,
+          }).pipe(
+            Effect.andThen(
+              Effect.forEach(instances, (instance) => consider(m, d.tree.value, instance), {
+                discard: true,
+              })
+            )
+          );
+        }),
+        Effect.forkScoped
+      );
+    });
+
+  const pruneSeen = (m: FormModel<I>, map: Map<CheckId, Seen<I>>): void => {
+    for (const [id, seen] of map) {
+      const keep = Option.exists(
+        FormModel.checkState(m, id),
+        (s) => (s._tag === 'Settled' || s._tag === 'Failed') && Equal.equals(s.for, seen.value)
+      );
+      if (!keep) map.delete(id);
+    }
+  };
+
+  const attachChecks: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
+    batcher.run(() => {
+      const prev = model.current();
+      const next = FormModel.resumeChecks(prev);
+      if (next !== prev) publish(next, Option.none());
+      pruneSeen(next, checkSeen);
+    });
+    const fibers = yield* FiberMap.make<CheckId>();
+    activeFibers = fibers;
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        if (activeFibers === fibers) activeFibers = undefined;
+        dispatchLifecycle('ChecksStopped');
+      })
+    );
+    yield* Effect.forEach(spec.checks, (check) => watch(check, fibers), { discard: true });
+    yield* Effect.forEach(spec.rowChecks, (check) => watchRows(check, fibers), { discard: true });
+  });
+
+  const topFields = new Map<PropertyKey, FieldApi<unknown>>();
+  const topField = <K extends keyof I>(key: K): FieldApi<I[K]> => {
+    const found = topFields.get(key);
+    if (found !== undefined) return found as FieldApi<I[K]>;
+    const unbranded = {
+      path: FormPath.of(Segment.Key({ key })),
+      [BindingKey]: binding,
+      [RevealKey]: Option.none<RevealIssues>(),
+    };
+    const made = unbranded as FieldApi<I[K]>;
+    topFields.set(key, made as FieldApi<unknown>);
+    return made;
+  };
+
+  const edit = <A>(field: FieldApi<A>, value: A): Effect.Effect<void> =>
+    field[BindingKey] === binding
+      ? run(
+          FormEvent.Edit({
+            path: field.path,
+            value,
+            touch: false,
+            positional: false,
+            on: variantsOf(field),
+          })
+        )
+      : Effect.die(new Error('Form.edit: the field belongs to another form or to no form'));
+
+  const editMany = (writes: ReadonlyArray<FieldWrite>): Effect.Effect<void> =>
+    Arr.every(writes, ({ field }) => field[BindingKey] === binding)
+      ? run(
+          FormEvent.EditMany({
+            writes: Arr.map(writes, ({ field, value }) => ({
+              path: field.path,
+              value,
+              on: variantsOf(field),
+            })),
+          })
+        )
+      : Effect.die(new Error('Form.editMany: a field belongs to another form or to no form'));
+
+  const commitAt = <A>(field: FieldApi<A>, next: (initial: A) => A): Effect.Effect<void> =>
+    field[BindingKey] === binding
+      ? run(
+          FormEvent.CommitAt({
+            path: field.path,
+            next: (initial) => next(initial as A),
+            on: variantsOf(field),
+          })
+        )
+      : Effect.die(new Error('Form.commitAt: the field belongs to another form or to no form'));
+
+  const untilChecked = batcher.waitUntil(() => !FormModel.isChecking(spec, model.current()));
+
+  const decided = (
+    claiming: boolean
+  ): Effect.Effect<Option.Option<O>, FormNotReady | FormInvalid | FormSaving> =>
+    runQueued(() => {
+      const m = model.current();
+      if (claiming && FormModel.isSaving(m)) {
+        return Result.fail<FormNotReady | FormInvalid | FormSaving>(new FormSaving());
+      }
+      if (FormModel.isChecking(spec, m)) return Result.succeed(Option.none<O>());
+      return Result.match(FormModel.decide(spec, m), {
+        onFailure: (error) => {
+          if (error._tag === 'FormInvalid') applyLifecycle('SubmitRefused');
+          return Result.fail(error);
+        },
+        onSuccess: (value) => {
+          if (claiming) applyLifecycle('SaveClaimed');
+          return Result.succeed(Option.some(value));
+        },
+      });
+    });
+
+  const retryFailedChecks = (claiming: boolean): Effect.Effect<void, FormSaving> =>
+    runQueued(() => {
+      const m = model.current();
+      const fibers = activeFibers;
+      if (claiming && FormModel.isSaving(m)) {
+        return Result.fail(new FormSaving());
+      }
+      if (fibers === undefined || m.checks.stopped || Option.isNone(m.draft)) {
+        return Result.succeed<{
+          readonly failed: ReadonlyArray<readonly [AsyncCheck<I, unknown>, unknown]>;
+          readonly input: I | undefined;
+          readonly fibers: FiberMap.FiberMap<CheckId> | undefined;
+        }>({ failed: [], input: undefined, fibers: undefined });
+      }
+      const failed = Checks.failedChecks(spec, m.checks, m.draft.value);
+      for (let i = 0; i < failed.length; i++) {
+        const [check, value] = failed[i]!;
+        applyEventInner(FormEvent.CheckStarted({ id: check.id, value }));
+      }
+      return Result.succeed({ failed, input: m.draft.value.tree.value, fibers });
+    }).pipe(
+      Effect.flatMap(({ failed, input, fibers }) =>
+        failed.length === 0 || fibers === undefined || input === undefined
+          ? Effect.void
+          : Effect.forEach(
+              failed,
+              ([check, value]) => FiberMap.run(fibers, check.id, runCheck(check, value, input)),
+              { discard: true }
+            )
+      )
+    );
+
+  const whenChecked = (
+    claiming: boolean,
+    restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
+    retried = false
+  ): Effect.Effect<O, FormNotReady | FormInvalid | FormSaving> =>
+    (retried ? Effect.void : retryFailedChecks(claiming)).pipe(
+      Effect.andThen(decided(claiming)),
+      Effect.flatMap(
+        Option.match({
+          onNone: () => restore(untilChecked).pipe(Effect.andThen(whenChecked(claiming, restore, true))),
+          onSome: (value) => Effect.succeed(value),
+        })
+      )
+    );
+
+  const submit = <A, E, R>(
+    save: (value: O) => Effect.Effect<A, E, R>
+  ): Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving, R> =>
+    Effect.uninterruptibleMask((restore) =>
+      whenChecked(true, restore).pipe(
+        Effect.flatMap((value) => {
+          if (plugins.length > 0) {
+            emitPlugins((p) => p.onSubmit?.(value));
+          }
+          return restore(Effect.suspend(() => save(value))).pipe(
+            Effect.onExit(() => Effect.sync(() => dispatchLifecycle('SaveEnded')))
+          );
+        })
+      )
+    );
+
+  const source = (value: O) => run(FormEvent.Source({ value }));
+  const sourceFailed = (error: unknown) => run(FormEvent.SourceFailed({ error }));
+  const sourceStream = <R = never>(
+    stream: Stream.Stream<AsyncResult.AsyncResult<O, unknown> | O, unknown, R>
+  ): Effect.Effect<Fiber.Fiber<void>, never, Scope.Scope | R> =>
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      let closed = false;
+      const isClosed = () => closed || scope.state._tag === 'Closed';
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          closed = true;
+        })
+      );
+      return yield* stream.pipe(
+        Stream.runForEach((item) => {
+          if (isClosed()) return Effect.interrupt;
+          if (AsyncResult.isAsyncResult(item)) {
+            if (AsyncResult.isSuccess(item)) return source(item.value as O);
+            if (AsyncResult.isFailure(item)) return sourceFailed(item.cause);
+            return Effect.void;
+          }
+          return source(item as O);
+        }),
+        Effect.catchCause((cause) =>
+          isClosed() || Cause.hasInterruptsOnly(cause) ? Effect.void : sourceFailed(cause)
+        ),
+        Effect.forkScoped({ startImmediately: true })
+      );
+    });
+  const bindSubmit = <A, E, R = never>(
+    save: (value: O) => Effect.Effect<A, E, R>
+  ): BoundSubmit<A, E, R> => ({
+    '~boundSubmit': true,
+    form: api,
+    run: submit(save),
+  });
+
+  const api: FormApi<I, O> = {
+    model,
+    field: topField,
+    edit,
+    editMany,
+    touch: (field) => {
+      if (field[BindingKey] !== binding) {
+        return Effect.die(
+          new Error('Form.touch: the field belongs to another form or to no form')
+        );
+      }
+      const on = variantsOf(field);
+      return run(FormEvent.Touch(on.length === 0 ? { path: field.path } : { path: field.path, on }));
+    },
+    source,
+    seed: (input) => apply(FormEvent.Seed({ input })).pipe(Effect.asVoid),
+    sourceFailed,
+    sourceStream,
+    serverIssues: (issues, opts) =>
+      Option.match(Option.fromUndefinedOr(opts?.under), {
+        onNone: () => run(FormEvent.ServerIssues({ issues })),
+        onSome: (under) => {
+          if (under[BindingKey] !== binding) {
+            return Effect.die(
+              new Error('Form.serverIssues: the field belongs to another form or to no form')
+            );
+          }
+          const on = variantsOf(under);
+          return run(
+            FormEvent.ServerIssues({
+              issues,
+              under: under.path,
+              ...(on.length === 0 ? {} : { on }),
+            })
+          );
+        },
+      }),
+    submit,
+    bindSubmit,
+    commit: (submitted) => run(FormEvent.Commit({ submitted })),
+    commitAt,
+    reset: apply(FormEvent.Reset()).pipe(
+      Effect.orDie,
+      Effect.flatMap((outcome) =>
+        outcome._tag === 'Refused' ? Effect.fail(outcome.error) : Effect.void
+      )
+    ),
+    decide: whenChecked(false, (effect) => effect),
+    validChanges: model.changes.pipe(
+      Stream.filter((m) => !FormModel.isChecking(spec, m)),
+      Stream.filterMap((m) => FormModel.decide(spec, m)),
+      Stream.changesWith(Equal.equals)
+    ),
+    [FormBindingKey]: binding,
+  };
+
+  return { form: api, attachChecks, flushPlugins };
+};
+
 /**
  * Creates a scoped `FormApi` backed by the synchronous `FormEngine`, `Observable`, `Batcher`,
  * and path-indexed listener registry.
@@ -248,488 +903,9 @@ export const make = <S extends Schema.Codec<unknown, unknown>>(
   options?: FormOptions<S['Encoded'], S['Type']>
 ): Effect.Effect<FormApi<S['Encoded'], S['Type']>, never, Scope.Scope> =>
   Effect.gen(function* () {
-    type I = S['Encoded'];
-    type O = S['Type'];
-
-    const spec = FormSpec.make(form, options);
-    const plugins = spec.plugins;
-    const batcher = new Batcher();
-    const notifier = new PathNotifier<I, O>(spec, batcher.guard);
-    const model = new Observable<FormModel<I>>(FormModel.unseeded<I>());
-    const rowsGoneListeners = new Set<(removed: ReadonlyArray<PathKey>) => void>();
-
-    const publish = (
-      next: FormModel<I>,
-      fact: Option.Option<FormFact>,
-      event?: FormEvent
-    ): void => {
-      const prev = model.current();
-      if (next === prev) return;
-      batcher.guard(() =>
-        Atom.batch(() => {
-          model.set(next);
-          if (rowsGoneListeners.size > 0) {
-            const beforeDraft = Option.getOrUndefined(prev.draft);
-            const afterDraft = Option.getOrUndefined(next.draft);
-            if (
-              beforeDraft !== undefined &&
-              afterDraft !== undefined &&
-              beforeDraft.tree !== afterDraft.tree
-            ) {
-              const removed = Draft.removedRows(beforeDraft, afterDraft);
-              if (removed.length > 0) {
-                for (const listener of Array.from(rowsGoneListeners)) {
-                  batcher.guard(() => listener(removed));
-                }
-              }
-            }
-          }
-          notifier.notify(prev, next);
-        })
-      );
-      if (plugins.length > 0) {
-        if (Option.isSome(fact)) {
-          const accepted = fact.value;
-          notifyPlugins(plugins, batcher.guard, (p) => p.onFact?.(accepted, prev, next));
-        }
-        if (event !== undefined) {
-          notifyPlugins(plugins, batcher.guard, (p) => p.onTransition?.(prev, next, event));
-          if (event._tag === 'Source') {
-            notifyPlugins(plugins, batcher.guard, (p) => p.onSource?.(event.value as O));
-          }
-        }
-      }
-    };
-
-    const applyLifecycle = (kind: LifecycleEventKind): void => {
-      const decision = decideLifecycle(model.current(), kind);
-      if (decision.next !== model.current()) publish(decision.next, decision.fact);
-    };
-
-    const dispatchLifecycle = (kind: LifecycleEventKind): void => {
-      if (batcher.isFlushing) {
-        batcher.enqueue(() => applyLifecycle(kind));
-        return;
-      }
-      batcher.run(() => applyLifecycle(kind));
-    };
-
-    const applyEventInner = (
-      event: FormEvent
-    ): Result.Result<FormOutcome, FormAlreadySeeded> => {
-      if (plugins.length > 0) {
-        notifyPlugins(plugins, batcher.guard, (p) => p.onEvent?.(event));
-      }
-      const prev = model.current();
-      const decided = decideCommand(spec, prev, event);
-      if (Result.isFailure(decided)) return Result.fail(decided.failure);
-      const { next, fact, outcome } = decided.success;
-      if (next !== prev) publish(next, fact, event);
-      return Result.succeed(outcome);
-    };
-
-    const runQueued = <A, E>(work: () => Result.Result<A, E>): Effect.Effect<A, E> =>
-      Effect.suspend(() => {
-        if (!batcher.isFlushing) {
-          return Effect.fromResult(batcher.run(work));
-        }
-        return Effect.callback<A, E>((resume) => {
-          let cancelled = false;
-          batcher.enqueue(() => {
-            if (cancelled) return;
-            let result: Effect.Effect<A, E>;
-            try {
-              result = Effect.fromResult(work());
-            } catch (error) {
-              result = Effect.die(error);
-            }
-            batcher.afterFlush(() => {
-              if (!cancelled) resume(result);
-            });
-          });
-          return Effect.sync(() => {
-            cancelled = true;
-          });
-        });
-      });
-
-    const dispatchSync = (
-      event: FormEvent,
-      dispatchOpts?: { readonly refuseLater?: boolean }
-    ): Option.Option<FormOutcome> => {
-      if (batcher.isFlushing) {
-        if (dispatchOpts?.refuseLater) return Option.none();
-        batcher.enqueue(() => {
-          const result = applyEventInner(event);
-          if (Result.isFailure(result)) throw result.failure;
-        });
-        return Option.none();
-      }
-      return batcher.run(() => {
-        const result = applyEventInner(event);
-        if (Result.isFailure(result)) throw result.failure;
-        return Option.some(result.success);
-      });
-    };
-
-    const apply = (event: FormEvent): Effect.Effect<FormOutcome, FormAlreadySeeded> =>
-      runQueued(() => applyEventInner(event));
-
-    const dispatchLazy = (
-      build: (current: FormModel<unknown>) => Option.Option<FormEvent>
-    ): void => {
-      const runBuild = () => {
-        const event = build(model.current() as FormModel<unknown>);
-        if (Option.isNone(event)) return;
-        const result = applyEventInner(event.value);
-        if (Result.isFailure(result)) throw result.failure;
-      };
-      if (batcher.isFlushing) {
-        batcher.enqueue(runBuild);
-        return;
-      }
-      batcher.run(runBuild);
-    };
-
-    const onRowsGone = (listener: (removed: ReadonlyArray<PathKey>) => void): (() => void) => {
-      rowsGoneListeners.add(listener);
-      return () => {
-        rowsGoneListeners.delete(listener);
-      };
-    };
-
-    const binding: FieldBinding = {
-      _tag: 'Form',
-      spec: spec as unknown as FormSpec<unknown, unknown>,
-      model: model as unknown as Subscribable<FormModel<unknown>>,
-      current: () => model.current() as FormModel<unknown>,
-      subscribePath: (path, topic, listener) => notifier.subscribe(path, topic, listener),
-      subscribePendingAncestors: (path, listener) =>
-        notifier.subscribePendingAncestors(path, listener),
-      onRowsGone,
-      dispatchSync,
-      dispatchLazy,
-      apply,
-    };
-
-    const run = (event: FormEvent): Effect.Effect<void> =>
-      apply(event).pipe(Effect.asVoid, Effect.orDie);
-
-    const runCheck = (check: AsyncCheck<I, unknown>, value: unknown) =>
-      run(FormEvent.CheckStarted({ id: check.id, value })).pipe(
-        Effect.andThen(Effect.suspend(() => check.run(value)).pipe(Effect.exit)),
-        Effect.flatMap(
-          Exit.match({
-            onSuccess: (issue) => run(FormEvent.CheckSettled({ id: check.id, value, issue })),
-            onFailure: (cause) =>
-              Effect.logWarning(`Form check ${check.id} could not verify`, cause).pipe(
-                Effect.andThen(run(FormEvent.CheckFailed({ id: check.id, value })))
-              ),
-          })
-        )
-      );
-
-    const triggers = (check: AsyncCheck<I, unknown>) => {
-      let lastTree: Tree | undefined;
-      return model.changes.pipe(
-        Stream.mapEffect((m) =>
-          Option.match(m.draft, {
-            onNone: () => Effect.succeedNone,
-            onSome: (d) => {
-              if (d.tree === lastTree) return Effect.succeedNone;
-              lastTree = d.tree;
-              const input = d.tree.value;
-              return Effect.try({
-                try: () => ({ m, input, value: check.select(input) }),
-                catch: (error) => error,
-              }).pipe(
-                Effect.asSome,
-                Effect.catch((error) =>
-                  Effect.logWarning(`Form check ${check.id}: select threw`, error).pipe(
-                    Effect.as(Option.none())
-                  )
-                )
-              );
-            },
-          })
-        ),
-        Stream.filterMap((selected) =>
-          Option.isSome(selected) ? Result.succeed(selected.value) : Result.failVoid
-        ),
-        Stream.mapAccum(
-          () => Option.none<Seen<I>>(),
-          (seen, { m, input, value }) =>
-            [
-              Option.some({ value, input }),
-              shouldRun(FormModel.checkState(m, check.id), seen, value, input) ? [value] : [],
-            ] as const
-        )
-      );
-    };
-
-    const checkFibers = yield* FiberMap.make<CheckId>();
-
-    const watch = (check: AsyncCheck<I, unknown>) =>
-      triggers(check).pipe(
-        Stream.debounce(check.debounce ?? DEFAULT_DEBOUNCE),
-        Stream.runForEach((value) =>
-          FiberMap.run(checkFibers, check.id, runCheck(check, value)).pipe(Effect.asVoid)
-        ),
-        Effect.forkScoped
-      );
-
-    yield* Effect.addFinalizer(() => Effect.sync(() => dispatchLifecycle('ChecksStopped')));
-
-    const watchRows = (check: RowCheck<I, unknown, unknown>) =>
-      Effect.gen(function* () {
-        const seen = new Map<CheckId, Seen<I>>();
-        const delay = check.debounce ?? DEFAULT_DEBOUNCE;
-        let lastTree: Tree | undefined;
-
-        const consider = (m: FormModel<I>, input: I, instance: AsyncCheck<I, unknown>) =>
-          Effect.try({
-            try: () => instance.select(input),
-            catch: (error) => error,
-          }).pipe(
-            Effect.flatMap((value) => {
-              const state = FormModel.checkState(m, instance.id);
-              const should = shouldRun(
-                state,
-                Option.fromUndefinedOr(seen.get(instance.id)),
-                value,
-                input
-              );
-              seen.set(instance.id, { value, input });
-              return should
-                ? FiberMap.run(
-                    checkFibers,
-                    instance.id,
-                    Effect.sleep(delay).pipe(Effect.andThen(runCheck(instance, value)))
-                  ).pipe(Effect.asVoid)
-                : Effect.void;
-            }),
-            Effect.catch((error) =>
-              Effect.logWarning(`Form check ${instance.id}: select threw`, error)
-            )
-          );
-
-        yield* model.changes.pipe(
-          Stream.runForEach((m) => {
-            if (Option.isNone(m.draft)) return Effect.void;
-            const d = m.draft.value;
-            if (d.tree === lastTree) return Effect.void;
-            lastTree = d.tree;
-            const instances = FormModel.rowCheckInstances(m, check);
-            const live = new Set<CheckId>();
-            for (let i = 0; i < instances.length; i++) live.add(instances[i]!.id);
-            const gone: Array<CheckId> = [];
-            for (const id of seen.keys()) {
-              if (!live.has(id)) gone.push(id);
-            }
-            for (let i = 0; i < gone.length; i++) seen.delete(gone[i]!);
-            return Effect.forEach(gone, (id) => FiberMap.remove(checkFibers, id), {
-              discard: true,
-            }).pipe(
-              Effect.andThen(
-                Effect.forEach(instances, (instance) => consider(m, d.tree.value, instance), {
-                  discard: true,
-                })
-              )
-            );
-          }),
-          Effect.forkScoped
-        );
-      });
-
-    yield* Effect.forEach(spec.checks, watch, { discard: true });
-    yield* Effect.forEach(spec.rowChecks, watchRows, { discard: true });
-
-    const topFields = new Map<PropertyKey, FieldApi<unknown>>();
-    const topField = <K extends keyof I>(key: K): FieldApi<I[K]> => {
-      const found = topFields.get(key);
-      if (found !== undefined) return found as FieldApi<I[K]>;
-      const unbranded = {
-        path: FormPath.of(Segment.Key({ key })),
-        [BindingKey]: binding,
-        [RevealKey]: Option.none<RevealIssues>(),
-      };
-      const made = unbranded as FieldApi<I[K]>;
-      topFields.set(key, made as FieldApi<unknown>);
-      return made;
-    };
-
-    const edit = <A>(field: FieldApi<A>, value: A): Effect.Effect<void> =>
-      field[BindingKey] === binding
-        ? run(
-            FormEvent.Edit({
-              path: field.path,
-              value,
-              touch: false,
-              positional: false,
-              on: variantsOf(field),
-            })
-          )
-        : Effect.die(new Error('Form.edit: the field belongs to another form or to no form'));
-
-    const editMany = (writes: ReadonlyArray<FieldWrite>): Effect.Effect<void> =>
-      Arr.every(writes, ({ field }) => field[BindingKey] === binding)
-        ? run(
-            FormEvent.EditMany({
-              writes: Arr.map(writes, ({ field, value }) => ({
-                path: field.path,
-                value,
-                on: variantsOf(field),
-              })),
-            })
-          )
-        : Effect.die(new Error('Form.editMany: a field belongs to another form or to no form'));
-
-    const commitAt = <A>(field: FieldApi<A>, next: (initial: A) => A): Effect.Effect<void> =>
-      field[BindingKey] === binding
-        ? run(
-            FormEvent.CommitAt({
-              path: field.path,
-              next: (initial) => next(initial as A),
-              on: variantsOf(field),
-            })
-          )
-        : Effect.die(new Error('Form.commitAt: the field belongs to another form or to no form'));
-
-    const untilChecked = batcher.waitUntil(() => !FormModel.isChecking(spec, model.current()));
-
-    const decided = (
-      claiming: boolean
-    ): Effect.Effect<Option.Option<O>, FormNotReady | FormInvalid | FormSaving> =>
-      runQueued(() => {
-        const m = model.current();
-        if (claiming && FormModel.isSaving(m)) {
-          return Result.fail<FormNotReady | FormInvalid | FormSaving>(new FormSaving());
-        }
-        if (FormModel.isChecking(spec, m)) return Result.succeed(Option.none<O>());
-        return Result.match(FormModel.decide(spec, m), {
-          onFailure: (error) => {
-            if (error._tag === 'FormInvalid') applyLifecycle('SubmitRefused');
-            return Result.fail(error);
-          },
-          onSuccess: (value) => {
-            if (claiming) applyLifecycle('SaveClaimed');
-            return Result.succeed(Option.some(value));
-          },
-        });
-      });
-
-    const retryFailedChecks = (claiming: boolean): Effect.Effect<void, FormSaving> =>
-      runQueued(() => {
-        const m = model.current();
-        if (claiming && FormModel.isSaving(m)) {
-          return Result.fail(new FormSaving());
-        }
-        if (m.checks.stopped || Option.isNone(m.draft)) {
-          return Result.succeed<ReadonlyArray<readonly [AsyncCheck<I, unknown>, unknown]>>([]);
-        }
-        const failed = Checks.failedChecks(spec, m.checks, m.draft.value);
-        for (let i = 0; i < failed.length; i++) {
-          const [check, value] = failed[i]!;
-          applyEventInner(FormEvent.CheckStarted({ id: check.id, value }));
-        }
-        return Result.succeed(failed);
-      }).pipe(
-        Effect.flatMap((failed) =>
-          failed.length === 0
-            ? Effect.void
-            : Effect.forEach(
-                failed,
-                ([check, value]) => FiberMap.run(checkFibers, check.id, runCheck(check, value)),
-                { discard: true }
-              )
-        )
-      );
-
-    const whenChecked = (
-      claiming: boolean,
-      restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>,
-      retried = false
-    ): Effect.Effect<O, FormNotReady | FormInvalid | FormSaving> =>
-      (retried ? Effect.void : retryFailedChecks(claiming)).pipe(
-        Effect.andThen(decided(claiming)),
-        Effect.flatMap(
-          Option.match({
-            onNone: () => restore(untilChecked).pipe(Effect.andThen(whenChecked(claiming, restore, true))),
-            onSome: (value) => Effect.succeed(value),
-          })
-        )
-      );
-
-    const submit = <A, E, R>(
-      save: (value: O) => Effect.Effect<A, E, R>
-    ): Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving, R> =>
-      Effect.uninterruptibleMask((restore) =>
-        whenChecked(true, restore).pipe(
-          Effect.flatMap((value) => {
-            if (plugins.length > 0) {
-              notifyPlugins(plugins, batcher.guard, (p) => p.onSubmit?.(value));
-            }
-            return restore(Effect.suspend(() => save(value))).pipe(
-              Effect.onExit(() => Effect.sync(() => dispatchLifecycle('SaveEnded')))
-            );
-          })
-        )
-      );
-
-    return {
-      model,
-      field: topField,
-      edit,
-      editMany,
-      touch: (field) => {
-        if (field[BindingKey] !== binding) {
-          return Effect.die(
-            new Error('Form.touch: the field belongs to another form or to no form')
-          );
-        }
-        const on = variantsOf(field);
-        return run(FormEvent.Touch(on.length === 0 ? { path: field.path } : { path: field.path, on }));
-      },
-      source: (value) => run(FormEvent.Source({ value })),
-      seed: (input) =>
-        apply(FormEvent.Seed({ input })).pipe(Effect.asVoid),
-      sourceFailed: (error) => run(FormEvent.SourceFailed({ error })),
-      serverIssues: (issues, opts) =>
-        Option.match(Option.fromUndefinedOr(opts?.under), {
-          onNone: () => run(FormEvent.ServerIssues({ issues })),
-          onSome: (under) => {
-            if (under[BindingKey] !== binding) {
-              return Effect.die(
-                new Error('Form.serverIssues: the field belongs to another form or to no form')
-              );
-            }
-            const on = variantsOf(under);
-            return run(
-              FormEvent.ServerIssues({
-                issues,
-                under: under.path,
-                ...(on.length === 0 ? {} : { on }),
-              })
-            );
-          },
-        }),
-      submit,
-      commit: (submitted) => run(FormEvent.Commit({ submitted })),
-      commitAt,
-      reset: apply(FormEvent.Reset()).pipe(
-        Effect.orDie,
-        Effect.flatMap((outcome) =>
-          outcome._tag === 'Refused' ? Effect.fail(outcome.error) : Effect.void
-        )
-      ),
-      decide: whenChecked(false, (effect) => effect),
-      validChanges: model.changes.pipe(
-        Stream.filter((m) => !FormModel.isChecking(spec, m)),
-        Stream.filterMap((m) => FormModel.decide(spec, m)),
-        Stream.changesWith(Equal.equals)
-      ),
-      [FormBindingKey]: binding,
-    };
+    const managed = makeDetached(form, options);
+    yield* managed.attachChecks;
+    return managed.form;
   });
 
 const sameSet = (a: ReadonlySet<number>, b: ReadonlySet<number>): boolean => {

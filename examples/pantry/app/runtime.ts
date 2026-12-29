@@ -43,6 +43,7 @@ export const runtime = Atom.runtime(
 );
 export const {
   useQuery,
+  useRefresh,
   usePull,
   useMutation,
   useRuns,

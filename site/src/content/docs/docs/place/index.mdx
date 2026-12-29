@@ -1,9 +1,9 @@
 ---
 title: Pantry Place
-description: Synchronous UI lifecycle, visibility, close guards, scoped views, React 19 Activity hosts, and @pantrykit/data run presence.
+description: Synchronous UI lifecycle, visibility, close guards, scoped controllers, React 19 Activity hosts, and @pantrykit/data run presence.
 ---
 
-`@pantrykit/place` manages UI openings (windows, drawers, exclusive router pages), visibility, `beforeClose` guards, scoped views, React 19 `<Activity>` hosts, and `@pantrykit/data` mutation run presence.
+`@pantrykit/place` manages UI openings (windows, drawers, exclusive router pages), visibility, `beforeClose` guards, scoped controllers, React 19 `<Activity>` hosts, and `@pantrykit/data` mutation run presence.
 
 ## Install
 
@@ -21,19 +21,20 @@ npm i react@^19.2.0 @effect/atom-react @pantrykit/data
 
 | Import | Exports | Peers |
 | --- | --- | --- |
-| `@pantrykit/place` | `Place`, `CurrentPlace`, `Origin`, `SlotAddress`, `defineGroup`, `defineView`, `goneScope`, `guardClose`, `whenActive` | `@pantrykit/core`, `effect` |
-| `@pantrykit/place/react` | `PlaceContext`, `PlaceHost`, `createHosts`, `usePlaceScope`, `usePlaceScopeOption`, `useView`, `useViewState`, `useBeforeClose`, `usePlaceRunner`, `usePlaceMutation` | `react@^19.2.0`, `@effect/atom-react` |
+| `@pantrykit/place` | `Place`, `CurrentPlace`, `Origin`, `SlotAddress`, `defineGroup`, `defineController`, `goneScope`, `guardClose`, `whenActive` | `@pantrykit/core`, `effect` |
+| `@pantrykit/place/react` | `PlaceContext`, `PlaceHost`, `createHosts`, `usePlaceScope`, `usePlaceScopeOption`, `useController`, `useControllerState`, `useBeforeClose`, `usePlaceRunner`, `usePlaceMutation` | `react@^19.2.0`, `@effect/atom-react` |
 | `@pantrykit/place/data` | `placeRunsPlugin`, `syncPlaceRuns`, `PlaceRunMeta`, `PlaceRunTracker`, `TrackedRun`, `RunMatcher` | `@pantrykit/core`, `effect`, `@pantrykit/data` |
 
 ## Key lifecycle semantics
 
 - **`open` vs `requestOpen`**: calling `open` on a hidden opening with the same `key` reveals it and returns the existing `PlaceScope`. Calling `open` on a slot occupied with a different `key` replaces it (even on non-exclusive groups); `requestOpen` consults close guards first.
-- **`guardClose` vs `useBeforeClose`**: register close guards with `guardClose` inside `defineView` `setup` (or `scope.beforeClose`) when drafts must stay protected while minimized (`hide="unmount"` or `hide="activity"`). `useBeforeClose` stays registered while mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`).
+- **`guardClose` vs `useBeforeClose`**: register close guards with `guardClose` inside `defineController` `setup` (or `scope.beforeClose`) when drafts must stay protected while minimized (`hide="unmount"` or `hide="activity"`). `useBeforeClose` stays registered while mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`).
+- **`AtomRegistry` in `setup`**: `defineController` provides `Scope.Scope`, `CurrentPlace`, and `AtomRegistry.AtomRegistry` in `setup`'s Effect context, so `Atom.get`, `Atom.set`, `Atom.update`, `Atom.refresh`, and `Atom.mount` work natively.
 - **`usePlaceMutation`**: wraps `@pantrykit/data/react`'s `useMutation(...)` to stamp `origin: scope.origin` and apply `cancelOnClose` without coupling `@pantrykit/place/react` to `@pantrykit/data`.
 
 ## Guide sections
 
-- [Groups, Guards & Views](/docs/place/groups-and-views/) — `defineGroup`, `PlaceScope`, `defineView`, and `whenActive`.
+- [Groups, Guards & Controllers](/docs/place/groups-and-controllers/) — `defineGroup`, `PlaceScope`, `defineController`, and `whenActive`.
 - [React 19 Hosts & Hooks](/docs/place/react/) — `createHosts`, `<PlaceHost hide="activity | unmount | keep">`, hooks, and `usePlaceMutation`.
 - [Data Run Presence](/docs/place/data/) — `placeRunsPlugin`, `syncPlaceRuns`, `PlaceRunTracker`, and toast suppression.
 - [Compiled Examples](/docs/place/examples/) — full type-checked examples synced from `packages/place/ai-docs/src/`.

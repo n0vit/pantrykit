@@ -1,6 +1,7 @@
 import { Match, VisibleString, match, nodeId, type MatchSource } from "../test/fixtures.ts";
 import { it } from '@effect/vitest';
-import { Cause, Effect, Exit, Fiber, Option, Ref, Schedule, Schema, Scope, Stream } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Ref, Schedule, Schema, Scope, Stream } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { describe, expect } from 'vitest';
 import { Field } from './field.ts';
@@ -1090,6 +1091,161 @@ describe('commitAt', () => {
 
       const exit = yield* Effect.exit(form.commitAt(other.field('title'), (title) => title));
       expect(Exit.hasDies(exit)).toBe(true);
+    })
+  );
+});
+
+describe('sourceStream and bindSubmit', () => {
+  it.effect('sourceStream syncs AsyncResult Initial/Success/Failure with merge and preserves draft', () =>
+    Effect.gen(function* () {
+      const form = yield* Form.make(MatchForm, { merge: 'keepLocalEdit' });
+      const queue = yield* Queue.unbounded<AsyncResult.AsyncResult<typeof Match.Type, string>>();
+
+      yield* form.sourceStream(Stream.fromQueue(queue));
+
+      // Initial leaves form unseeded.
+      yield* Queue.offer(queue, AsyncResult.initial(true));
+      yield* settle;
+      expect(Option.isNone(FormModel.input(yield* form.model.get))).toBe(true);
+
+      // First Success seeds draft and initial.
+      yield* Queue.offer(queue, AsyncResult.success(match({ label: text('First'), source: 'auto' })));
+      yield* settle;
+      expect(Option.getOrThrow(FormModel.input(yield* form.model.get)).label).toEqual(
+        Option.some(text('First'))
+      );
+
+      // Edit label locally, then receive updated Success: edited field stays, untouched updates.
+      yield* form.edit(form.field('label'), Option.some(text('Local')));
+      yield* Queue.offer(queue, AsyncResult.success(match({ label: text('Second'), source: 'human' })));
+      yield* settle;
+      const merged = Option.getOrThrow(FormModel.input(yield* form.model.get));
+      expect(merged.label).toEqual(Option.some(text('Local')));
+      expect(merged.source).toEqual(Option.some('human'));
+
+      // Failure updates sourceStatus while keeping the draft.
+      yield* Queue.offer(queue, AsyncResult.fail('boom'));
+      yield* settle;
+      const afterFail = yield* form.model.get;
+      expect(Option.getOrThrow(FormModel.input(afterFail)).label).toEqual(
+        Option.some(text('Local'))
+      );
+      expect(FormModel.sourceStatus(afterFail)._tag).toBe('Failed');
+    })
+  );
+
+  it.effect('sourceStream handles raw domain value streams and seeds synchronously cached values immediately', () =>
+    Effect.gen(function* () {
+      const form = yield* Form.make(MatchForm);
+      yield* form.sourceStream(Stream.make(match({ label: text('Sync') })));
+      // startImmediately: true seeds before any extra tick / TestClock advance.
+      expect(Option.getOrThrow(FormModel.input(yield* form.model.get)).label).toEqual(
+        Option.some(text('Sync'))
+      );
+    })
+  );
+
+  it.effect('sourceStream reports stream failures via sourceFailed without dying', () =>
+    Effect.gen(function* () {
+      const form = yield* Form.make(MatchForm);
+      yield* form.sourceStream(Stream.fail('stream-down'));
+      yield* settle;
+      const m = yield* form.model.get;
+      expect(FormModel.sourceStatus(m)._tag).toBe('Failed');
+    })
+  );
+
+  it.effect('closing the Scope interrupts sourceStream cleanly without calling sourceFailed', () =>
+    Effect.gen(function* () {
+      const form = yield* Form.make(MatchForm);
+      const innerScope = yield* Scope.make();
+      yield* form.sourceStream(Stream.never).pipe(Scope.provide(innerScope));
+      yield* settle;
+      yield* Scope.close(innerScope, Exit.void);
+      yield* settle;
+      expect(FormModel.sourceStatus(yield* form.model.get)._tag).not.toBe('Failed');
+    })
+  );
+
+  it.effect('sourceStream stops before emitting subsequent items when a sync observer closes its scope mid-stream', () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const form = yield* Scope.provide(Form.make(MatchForm), scope);
+      const seen: Array<string> = [];
+      const stop = form.model.subscribe((model) => {
+        const input = Option.getOrThrow(FormModel.input(model));
+        const label = Option.getOrThrow(input.label);
+        if (label === seen.at(-1)) return;
+        seen.push(label);
+        if (label === 'First') {
+          Effect.runSync(Scope.close(scope, Exit.void));
+        }
+      });
+      const fiber = yield* Scope.provide(
+        form.sourceStream(Stream.make(match({ label: text('First') }), match({ label: text('Second') }))),
+        scope
+      );
+      yield* Fiber.await(fiber);
+      stop();
+      expect(seen).toStrictEqual(['First']);
+      expect(FormModel.sourceStatus(yield* form.model.get)._tag).not.toBe('Failed');
+    })
+  );
+
+  it.effect('sourceStream ignores late snapshots and failures while an async finalizer keeps closing the scope', () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const form = yield* Scope.provide(Form.make(MatchForm), scope);
+      const queue = yield* Queue.unbounded<typeof Match.Type, string>();
+      const gate = yield* Deferred.make<void>();
+      yield* Scope.provide(form.sourceStream(Stream.fromQueue(queue)), scope);
+      yield* Scope.addFinalizer(scope, Deferred.await(gate));
+      yield* Queue.offer(queue, match({ label: text('Before') }));
+      yield* settle;
+
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
+      yield* settle;
+      expect(scope.state._tag).toBe('Closed');
+
+      yield* Queue.offer(queue, match({ label: text('After') }));
+      yield* settle;
+      expect(Option.getOrThrow(FormModel.input(yield* form.model.get)).label).toEqual(
+        Option.some(text('Before'))
+      );
+
+      yield* Queue.failCause(queue, Cause.fail('late-error'));
+      yield* settle;
+      expect(FormModel.sourceStatus(yield* form.model.get)._tag).not.toBe('Failed');
+
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(closing);
+    })
+  );
+
+  it.effect('bindSubmit reads the latest draft on each run and enforces NotReady/Invalid', () =>
+    Effect.gen(function* () {
+      const form = yield* Form.make(MatchForm);
+      const seen: Array<string> = [];
+      const bound = form.bindSubmit((value) =>
+        Effect.sync(() => {
+          seen.push(String(value.label));
+          return value.label;
+        })
+      );
+
+      expect(yield* Effect.flip(bound.run)).toBeInstanceOf(FormNotReady);
+
+      yield* form.seed(FormSchema.empty(MatchForm));
+      expect(yield* Effect.flip(bound.run)).toBeInstanceOf(FormInvalid);
+
+      yield* form.edit(form.field('nodeId'), Option.some(nodeId(1)));
+      yield* form.edit(form.field('source'), Option.some<MatchSource>('auto'));
+      yield* form.edit(form.field('label'), Option.some(text('First')));
+      expect(yield* bound.run).toBe(text('First'));
+
+      yield* form.edit(form.field('label'), Option.some(text('Second')));
+      expect(yield* bound.run).toBe(text('Second'));
+      expect(seen).toStrictEqual(['First', 'Second']);
     })
   );
 });

@@ -22,7 +22,7 @@ npm install react @effect/atom-react
 | --- | --- |
 | `@pantrykit/data` | `Api` (`service`, `tag`, `http`, `rpc`, `drift`, `fake`, `real`) and `RunResult` (`idle`, `match`, `matchWithError`, guards, `toAsyncResult`) |
 | `@pantrykit/data/plugins` | `retry`, `poll`, `persist` (`PersistStore`), `focusRefetch` (`windowFocus`), `log`, `notices`, `guardUnload`, `reactivityBridge` |
-| `@pantrykit/data/react` | `bind(Data, runtime)` exposing `useQuery`, `usePull`, `useMutation`, `useRuns`, `useActive`, `useEffectRunner`, `useSubscribable`, `atomOf`, `atomFrom`, `replaceLayer` |
+| `@pantrykit/data/react` | `bind(Data, runtime)` exposing `useQuery`, `useRefresh`, `usePull`, `useMutation`, `useRuns`, `useActive`, `useEffectRunner`, `useSubscribable`, `atomOf`, `atomFrom`, `replaceLayer` |
 
 ## Quick start
 

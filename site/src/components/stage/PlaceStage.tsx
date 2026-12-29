@@ -24,12 +24,12 @@ const scenarios: ReadonlyArray<ScenarioDef> = [
   },
   {
     id: 'views',
-    label: 'Scoped views',
+    label: 'Scoped controllers',
     summary: 'props define identity; state updates in place',
     beats: [
-      { label: 'Open doc-1 on serial #1.', apiCall: 'defineView · #1', durationMs: 1400 },
+      { label: 'Open doc-1 on serial #1.', apiCall: 'defineController · #1', durationMs: 1400 },
       { label: 'Tab change keeps scope #1.', apiCall: "state.tab = 'history'", durationMs: 1600 },
-      { label: 'New key opens serial #2.', apiCall: 'DocView.key(params)', durationMs: 1600 },
+      { label: 'New key opens serial #2.', apiCall: 'DocController.key(params)', durationMs: 1600 },
     ],
   },
   {

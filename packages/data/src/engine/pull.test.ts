@@ -958,4 +958,236 @@ describe('Data.pull', () => {
       yield* view.leave;
     }).pipe(Effect.provide(D.layer));
   });
+
+  it.effect('keeps an in-flight pullMore chunk and merges it onto an append-compatible patchAll without reopening', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const g = gates<readonly [ReadonlyArray<number>, Option.Option<number>]>();
+    let opens = 0;
+    let closes = 0;
+    const feed = D.pull('feed', {
+      open: (_key: string) =>
+        Stream.unwrap(
+          Effect.acquireRelease(
+            Effect.sync(() => ++opens),
+            () => Effect.sync(() => void closes++)
+          ).pipe(Effect.as(Stream.paginate(0, () => g.ask)))
+        ),
+    });
+    const prependConfirmed = D.mutation('prependConfirmed', {
+      run: () => Effect.succeed(99),
+      seeds: (n) => [feed.patchAll((d) => ({ ...d, items: [n, ...d.items] }))],
+      invalidates: () => [],
+    });
+    const prependWithOptimistic = D.mutation('prependWithOptimistic', {
+      run: () => Effect.succeed(88),
+      optimistic: () => [feed.editAll((d) => ({ ...d, items: [-1, ...d.items] }))],
+      seeds: (n) => [
+        feed.patchAll((d) => ({ ...d, items: [n, ...d.items] })),
+      ],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const view = yield* screen(feed.watch('all'));
+      yield* g.answer(0, [[0], Option.some(1)]);
+      yield* ticks;
+      expect([opens, closes]).toEqual([1, 0]);
+      expect(valueOf(view.last())).toEqual({ items: [0], done: false });
+
+      // Block chunk 1, patch 99 in place with no invalidation, then release chunk 1.
+      const pendingPull = yield* Effect.forkChild(feed.pull('all'));
+      yield* ticks;
+      yield* prependConfirmed();
+      yield* ticks;
+      expect([opens, closes]).toEqual([1, 0]);
+      expect(valueOf(view.last())).toEqual({ items: [99, 0], done: false });
+
+      yield* g.answer(1, [[1], Option.some(2)]);
+      const merged = yield* Fiber.join(pendingPull);
+      expect(merged).toEqual({ items: [99, 0, 1], done: false });
+      expect([opens, closes]).toEqual([1, 0]);
+      expect(valueOf(view.last())).toEqual({ items: [99, 0, 1], done: false });
+
+      // Same merge behavior when the mutation also carries an optimistic edit.
+      const pendingPull2 = yield* Effect.forkChild(feed.pull('all'));
+      yield* ticks;
+      yield* prependWithOptimistic();
+      yield* ticks;
+      expect([opens, closes]).toEqual([1, 0]);
+      yield* g.answer(2, [[2], Option.some(3)]);
+      const merged2 = yield* Fiber.join(pendingPull2);
+      expect(merged2).toEqual({ items: [88, 99, 0, 1, 2], done: false });
+      expect([opens, closes]).toEqual([1, 0]);
+      yield* view.leave;
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('tracks observed stream exhaustion separately from patched done flag on refresh', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    let maxPage = 2;
+    let pulledPages: Array<number> = [];
+    const feed = D.pull('feed', {
+      open: (_key: string) =>
+        Stream.paginate(0, (page) =>
+          Effect.sync(() => {
+            pulledPages.push(page);
+            return [[page], page < maxPage ? Option.some(page + 1) : Option.none()] as const;
+          })
+        ),
+    });
+    const markDone = D.mutation('markDone', {
+      run: () => Effect.void,
+      seeds: () => [feed.patchAll((d) => ({ ...d, done: true }))],
+      invalidates: () => [],
+    });
+    const renameZero = D.mutation('renameZero', {
+      run: () => Effect.void,
+      seeds: () => [
+        feed.patchAll((d) => ({
+          ...d,
+          items: d.items.map((n) => (n === 0 ? 100 : n)),
+        })),
+      ],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      // Load 1 chunk from a stream with more pages, patch done: true, then refresh -> only 1 chunk.
+      expect(yield* feed.read('k')).toEqual({ items: [0], done: false });
+      yield* markDone();
+      pulledPages = [];
+      const refreshed = yield* feed.refresh('k');
+      expect(pulledPages).toEqual([0]);
+      expect(refreshed).toEqual({ items: [0], done: false });
+
+      // Genuine EOF + in-place item patch still replays chunks + 1 so new server pages appear.
+      maxPage = 1;
+      yield* feed.refresh('eof');
+      yield* feed.pull('eof');
+      const eof = yield* feed.pull('eof');
+      expect(eof).toEqual({ items: [0, 1], done: true });
+      yield* renameZero();
+      maxPage = 2;
+      pulledPages = [];
+      const afterEofRefresh = yield* feed.refresh('eof');
+      expect(pulledPages).toEqual([0, 1, 2]);
+      expect(afterEofRefresh).toEqual({ items: [0, 1, 2], done: false });
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('merges a retried pullMore reset onto an append-compatible patchAll without reopening again', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const retryGate = gates<readonly [ReadonlyArray<number>, Option.Option<number>]>();
+    let opens = 0;
+    let failedOnce = false;
+    const feed = D.pull('feed', {
+      open: (_key: string) =>
+        Stream.unwrap(
+          Effect.sync(() => ++opens).pipe(
+            Effect.map((attempt) =>
+              Stream.paginate(0, (page) => {
+                if (attempt === 1 && page === 1 && !failedOnce) {
+                  failedOnce = true;
+                  return Effect.fail('transient');
+                }
+                if (attempt === 2) {
+                  return retryGate.ask;
+                }
+                return Effect.succeed([[page], Option.some(page + 1)] as const);
+              })
+            )
+          )
+        ),
+      use: [Plugins.retry({ times: 1 })],
+    });
+    const prepend99 = D.mutation('prepend99', {
+      run: () => Effect.succeed(99),
+      seeds: (n) => [feed.patchAll((d) => ({ ...d, items: [n, ...d.items] }))],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      const view = yield* screen(feed.watch('all'));
+      expect(valueOf(view.last())).toEqual({ items: [0], done: false });
+      expect(opens).toBe(1);
+
+      // Chunk 1 fails on stream 1 and retry opens stream 2; patch 99 while stream 2 is blocked.
+      const pulling = yield* Effect.forkChild(feed.pull('all'));
+      yield* ticks;
+      expect(opens).toBe(2);
+      yield* prepend99();
+      yield* ticks;
+      expect(valueOf(view.last())).toEqual({ items: [99, 0], done: false });
+
+      yield* retryGate.answer(0, [[0], Option.some(1)]);
+      yield* ticks;
+      yield* retryGate.answer(1, [[1], Option.some(2)]);
+      const merged = yield* Fiber.join(pulling);
+      expect(merged).toEqual({ items: [99, 0, 1], done: false });
+      expect(opens).toBe(2);
+
+      // Next pull continues on stream 2 without opening a third stream.
+      const nextPull = yield* Effect.forkChild(feed.pull('all'));
+      yield* ticks;
+      yield* retryGate.answer(2, [[2], Option.some(3)]);
+      expect(yield* Fiber.join(nextPull)).toEqual({ items: [99, 0, 1, 2], done: false });
+      expect(opens).toBe(2);
+      yield* view.leave;
+    }).pipe(Effect.provide(D.layer));
+  });
+
+  it.effect('preserves prefix dependency links across a merged pullMore retry', () => {
+    class D extends Api.service<D>()('D', policy) {}
+    const retryGate = gates<readonly [ReadonlyArray<number>, Option.Option<number>]>();
+    let depValue = 0;
+    let opens = 0;
+    let failedOnce = false;
+    const dep = D.query('dep', { fetch: () => Effect.sync(() => depValue) });
+    const feed = D.pull('feed', {
+      open: (_key: string) =>
+        Stream.unwrap(
+          Effect.sync(() => ++opens).pipe(
+            Effect.map((attempt) =>
+              Stream.paginate(0, (page) => {
+                if (attempt === 1 && page === 0) {
+                  return Effect.map(dep.read(), (v) => [[v], Option.some(1)] as const);
+                }
+                if (attempt === 1 && page === 1 && !failedOnce) {
+                  failedOnce = true;
+                  return Effect.fail('transient');
+                }
+                if (attempt === 2) {
+                  return retryGate.ask;
+                }
+                return Effect.succeed([[10, 20], Option.none()] as const);
+              })
+            )
+          )
+        ),
+      use: [Plugins.retry({ times: 1 })],
+    });
+    const prepend99 = D.mutation('prepend99', {
+      run: () => Effect.succeed(99),
+      seeds: (n) => [feed.patchAll((d) => ({ ...d, items: [n, ...d.items] }))],
+      invalidates: () => [],
+    });
+    return Effect.gen(function* () {
+      expect(yield* feed.read('all')).toEqual({ items: [0], done: false });
+      expect(opens).toBe(1);
+
+      const pulling = yield* Effect.forkChild(feed.pull('all'));
+      yield* ticks;
+      expect(opens).toBe(2);
+      yield* prepend99();
+      yield* ticks;
+      yield* retryGate.answer(0, [[10], Option.some(1)]);
+      yield* ticks;
+      yield* retryGate.answer(1, [[20], Option.none()]);
+      expect(yield* Fiber.join(pulling)).toEqual({ items: [99, 0, 20], done: false });
+      expect(opens).toBe(2);
+
+      // Invalidating `dep` (read only by stream 1's retained prefix) must invalidate the feed.
+      depValue = 5;
+      yield* D.invalidate([dep]);
+      expect(yield* feed.read('all')).toEqual({ items: [10, 20], done: true });
+      expect(opens).toBe(3);
+    }).pipe(Effect.provide(D.layer));
+  });
 });

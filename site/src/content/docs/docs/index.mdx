@@ -38,14 +38,14 @@ Prefer subpath imports so bundlers tree-shake unused modules and preserve `'use 
 | `pantrykit/core` | `@pantrykit/core` | No | `Subscribable`, `Observable`, `notify`, `Batcher`, `KeyMap` |
 | `pantrykit/data` | `@pantrykit/data` | No | `Api`, `RunResult` |
 | `pantrykit/data/plugins` | `@pantrykit/data/plugins` | No | `retry`, `poll`, `persist`, `focusRefetch`, `log`, `notices`, `guardUnload`, `reactivityBridge` |
-| `pantrykit/data/react` | `@pantrykit/data/react` | Yes (`'use client'`) | `bind(Data, runtime)` and React hooks / atom helpers |
-| `pantrykit/form` | `@pantrykit/form` | No | `Form`, `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Field`, `FormPlugin`, atoms, errors |
+| `pantrykit/data/react` | `@pantrykit/data/react` | Yes (`'use client'`) | `bind(Data, runtime)` and React hooks (`useQuery`, `useRefresh`, `useMutation`) / atom helpers |
+| `pantrykit/form` | `@pantrykit/form` | No | `Form` (`sourceStream`, `bindSubmit`), `FormSchema`, `FormModel`, `FormSpec`, `FormPath`, `Field`, `FormPlugin`, atoms, errors |
 | `pantrykit/form/persist` | `@pantrykit/form/persist` | No | `Persist` (`diff`, `list`, `field`), `Runner`, `makeRunner` |
-| `pantrykit/form/react` | `@pantrykit/form/react` | Yes (`'use client'`) | Field/row/form hooks and text codecs |
+| `pantrykit/form/react` | `@pantrykit/form/react` | Yes (`'use client'`) | `useForm`, `useSubmit` (inline or bound), field/row/form hooks and text codecs |
 | `pantrykit/form/testing` | `@pantrykit/form/testing` | No | `FormTest`, gated checks, notification tracker, fact replay |
-| `pantrykit/place` | `@pantrykit/place` | No | `Place`, `CurrentPlace`, `defineGroup`, `defineView`, `guardClose`, `whenActive` |
+| `pantrykit/place` | `@pantrykit/place` | No | `Place`, `CurrentPlace`, `defineGroup`, `defineController`, `guardClose`, `whenActive` |
 | `pantrykit/place/data` | `@pantrykit/place/data` | No | `placeRunsPlugin`, `syncPlaceRuns`, `PlaceRunMeta`, `PlaceRunTracker` |
-| `pantrykit/place/react` | `@pantrykit/place/react` | Yes (`'use client'`) | `createHosts`, `PlaceHost`, `usePlaceScope`, `useView`, `useBeforeClose`, `usePlaceMutation` |
+| `pantrykit/place/react` | `@pantrykit/place/react` | Yes (`'use client'`) | `createHosts`, `PlaceHost`, `usePlaceScope`, `useController`, `useControllerState`, `useBeforeClose`, `usePlaceMutation` |
 
 ## Full-stack quick start
 
@@ -112,6 +112,7 @@ On this site, the **Compiled Examples** pages and every fenced block wrapped wit
 
 ## Where to go next
 
+- [Architecture: Hooks vs. Controllers](/docs/architecture/) — MVVM mental model combining `defineController`, `form.sourceStream`, `form.bindSubmit`, `useSubmit(ctrl.submit)`, and `useRefresh`.
 - [Comparisons & FAQ](/docs/comparisons/) — side-by-side comparisons with TanStack Query, `@effect/atom-react`, React Hook Form, and TanStack Form.
 
 - [Pantry Data](/docs/data/) — cached reads, contracts, runs, serial lanes, and plugins.

@@ -98,7 +98,8 @@ export const renameDish = Data.mutation('renameDish', {
       items: feed.items.map((row) => (row.id === id ? { ...row, name } : row)),
     })),
   ],
-  // The answer is a row, so the row and loaded feeds need no refetch to be right.
+  // The answer is a row, so the row and unfiltered feeds update in place with no refetch.
+  // Filtered search feeds and paginated lists invalidate because renaming can change membership.
   seeds: (row) => [
     dishRow.entry(row.id, row),
     dishFeed.patchAll((feed) => ({
@@ -106,7 +107,11 @@ export const renameDish = Data.mutation('renameDish', {
       items: feed.items.map((item) => (item.id === row.id ? row : item)),
     })),
   ],
-  invalidates: ({ id }) => [getDish.at(id), DishList],
+  invalidates: ({ id }) => [
+    getDish.at(id),
+    listDishes,
+    dishFeed.where((search) => search.length > 0),
+  ],
   meta: { toast: { doing: 'Renaming…', done: 'Renamed' } },
 });
 

@@ -32,9 +32,9 @@ const features: ReadonlyArray<{
     visual: 'place-guards',
   },
   {
-    kicker: 'Scoped views',
+    kicker: 'Scoped controllers',
     title: 'React 19 Activity & props/state split',
-    text: 'Separate immutable identity props from mutable state and keep hidden views alive via Activity.',
+    text: 'Separate immutable identity props from mutable state and keep hidden controllers alive via Activity.',
     visual: 'place-views',
   },
   {
@@ -47,7 +47,7 @@ const features: ReadonlyArray<{
 
 const tabs: ReadonlyArray<CodeTab> = [
   { id: 'react', label: 'React 19 Host', file: 'WindowFrame.tsx', lang: 'tsx', code: placeReactTab },
-  { id: 'views', label: 'Scoped Views', file: 'doc-view.ts', code: placeViewsTab },
+  { id: 'views', label: 'Scoped Controllers', file: 'doc-controller.ts', code: placeViewsTab },
   { id: 'groups', label: 'Groups & Guards', file: 'groups.ts', code: placeGroupsTab },
   { id: 'data', label: 'Data Bridge', file: 'bridge.ts', code: placeDataTab },
 ];
@@ -84,7 +84,7 @@ const tabs: ReadonlyArray<CodeTab> = [
       <div class="section-head">
         <span class="eyebrow">Interactive flow</span>
         <h2>Minimize the draft. Keep the guard alive.</h2>
-        <p>Shrinking via Activity, vetoing close while hidden, scoped views, and Data run presence.</p>
+        <p>Shrinking via Activity, vetoing close while hidden, scoped controllers, and Data run presence.</p>
       </div>
       <PlaceStage client:visible />
     </div>

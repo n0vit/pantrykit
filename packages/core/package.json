@@ -1,6 +1,6 @@
 {
   "name": "@pantrykit/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Shared synchronous reactive primitives (Subscribable, Observable, Batcher, KeyMap) for PantryKit packages",
   "type": "module",
   "license": "MIT",

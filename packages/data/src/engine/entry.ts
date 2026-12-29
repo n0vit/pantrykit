@@ -54,6 +54,7 @@ export interface Flight {
   readonly entry: Entry;
   readonly pullMore?: boolean | undefined;
   readonly pullExtend?: boolean | undefined;
+  pullMergedAsOf?: number | undefined;
   waiters: number;
   fiber?: Fiber.Fiber<unknown, unknown>;
 }
@@ -85,6 +86,8 @@ export class Entry implements EntryView {
   /** Open pull-stream handle and number of chunks pulled in the current session. */
   pull: PullSession | undefined = undefined;
   pullChunks = 0;
+  /** True only when the underlying stream actually reported end-of-stream. */
+  pullExhausted = false;
   reads: ReadonlyMap<Entry, number> = EMPTY_MAP;
   /** The entries made from this one, or being made. */
   readonly readers = new Set<Entry>();

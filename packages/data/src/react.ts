@@ -88,6 +88,12 @@ interface Startable<S, I, A, E, P, Meta> {
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
+const useIsomorphicInsertionEffect =
+  typeof window !== 'undefined' ? React.useInsertionEffect : React.useEffect;
+
+interface Refreshable<S, K, V, E> extends Source<S, K, V, E> {
+  readonly refresh: (key: K) => Effect.Effect<V, E, S>;
+}
 
 /** One stay of a component on screen, and what ends with it. */
 interface Mount {
@@ -258,6 +264,34 @@ export const bind = <Self, Meta, RR, RE>(
     });
     return shown;
   };
+
+  /** Returns a stable callback forcing a refresh of `source` at `key`. Always resolves with `Exit` and never rejects. */
+  function useRefresh<V, E>(
+    source: Refreshable<Self, void, V, E>
+  ): () => Promise<Exit.Exit<V, E | RE>>;
+  function useRefresh<K, V, E>(
+    source: Refreshable<Self, K, V, E>,
+    key: K
+  ): () => Promise<Exit.Exit<V, E | RE>>;
+  function useRefresh<K, V, E>(
+    source: Refreshable<Self, K, V, E>,
+    key?: K
+  ): () => Promise<Exit.Exit<V, E | RE>> {
+    const registry = React.useContext(RegistryContext);
+    const keyRef = React.useRef<K | undefined>(key);
+    useIsomorphicInsertionEffect(() => {
+      keyRef.current = key;
+    });
+    return React.useCallback((): Promise<Exit.Exit<V, E | RE>> => {
+      const capturedKey = keyRef.current as K;
+      return Effect.runPromiseExit(
+        inRuntime(
+          registry,
+          Effect.suspend(() => source.refresh(capturedKey))
+        )
+      );
+    }, [registry, source]);
+  }
 
   /** Subscribes to a `Data.pull` entry and exposes `items`, `done`, `pulling`, `pull`, and `refresh`. */
   const usePull = <K, A, E>(
@@ -517,6 +551,7 @@ export const bind = <Self, Meta, RR, RE>(
 
   return {
     useQuery,
+    useRefresh,
     usePull,
     useMutation,
     useRuns,

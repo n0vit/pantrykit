@@ -42,7 +42,7 @@ Standard routers and modal booleans (`const [open, setOpen] = useState(false)`) 
 | --- | --- | --- |
 | Lifecycle states | Explicit `open` (visible), `hidden` (`<Activity>` or unmounted), `closed` (disposed `Scope`) | Usually binary mounted / unmounted |
 | Close guards when minimized | `guardClose` lives on `PlaceScope` and stays active even when hidden | Lost once component unmounts |
-| Identity vs. UI state | `defineView` separates immutable `props` (re-key to change) from mutable `state` (e.g. active tab) | Mixed together in component props/state |
+| Identity vs. UI state | `defineController` separates immutable `props` (re-key to change) from mutable `state` (e.g. active tab) | Mixed together in component props/state |
 | Background mutation presence | `placeRunsPlugin` + `syncPlaceRuns(Data)` stamp origin, cancel on close, and quiet toasts while visible | Manual tracking per modal |
 
 ## FAQ

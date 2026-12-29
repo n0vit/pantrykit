@@ -1,5 +1,5 @@
 /**
- * Synchronous UI lifecycle, visibility, close guards, and scoped views built on `@pantrykit/core`.
+ * Synchronous UI lifecycle, visibility, close guards, and scoped controllers built on `@pantrykit/core`.
  *
  * **Example** (Opening, hiding, guarding, and closing a placed slot)
  *
@@ -44,10 +44,10 @@ export {
   type PlaceStore,
 } from './place.ts';
 export {
-  defineView,
-  type ViewDef,
-  type ViewInstance,
-  type ViewOptions,
-  type ViewSetupContext,
-} from './view.ts';
+  type ControllerDef,
+  type ControllerInstance,
+  type ControllerOptions,
+  type ControllerSetupContext,
+  defineController,
+} from './controller.ts';
 export { whenActive } from './whenActive.ts';

@@ -45,6 +45,7 @@ export default defineConfig({
           label: 'Getting Started',
           items: [
             { label: 'Overview & Install', link: '/docs/' },
+            { label: 'Architecture: Hooks vs. Controllers', link: '/docs/architecture/' },
             { label: 'Comparisons & FAQ', link: '/docs/comparisons/' },
             { label: 'Full-Stack Example', link: '/docs/pantrykit/examples/' },
           ],
@@ -77,7 +78,7 @@ export default defineConfig({
           label: 'Pantry Place',
           items: [
             { label: 'Quick Start', link: '/docs/place/' },
-            { label: 'Groups, Guards & Views', link: '/docs/place/groups-and-views/' },
+            { label: 'Groups, Guards & Controllers', link: '/docs/place/groups-and-controllers/' },
             { label: 'React 19 Hosts & Hooks', link: '/docs/place/react/' },
             { label: 'Data Run Presence', link: '/docs/place/data/' },
             { label: 'Compiled Examples', link: '/docs/place/examples/' },
@@ -117,6 +118,7 @@ export default defineConfig({
         '/data/docs/**',
         '/forms',
         '/places',
+        '/docs/place/groups-and-views',
       ],
       removeSelectors: [
         '.sl-anchor-link',

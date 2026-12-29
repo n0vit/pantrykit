@@ -818,4 +818,165 @@ describe('react', () => {
     expect(view.getByTestId('val').textContent).toBe('val-1');
     view.unmount();
   });
+
+  it('useRefresh handles void keys, keyed queries, object Option keys, sync throws, Data.pull, stable identity, and descendant layout effects', async () => {
+    class Data extends Api.service<Data>()('RefreshData', policy) {}
+    const counts = new Map<string, number>();
+    let allCount = 0;
+    const all = Data.query('all', {
+      fetch: () => Effect.sync(() => ++allCount),
+    });
+    const get = Data.query('get', {
+      fetch: (id: string) =>
+        Effect.sync(() => {
+          const next = (counts.get(id) ?? 0) + 1;
+          counts.set(id, next);
+          return `${id}#${next}`;
+        }),
+    });
+    const objectQuery = Data.query('object', {
+      fetch: (key: object) =>
+        Effect.succeed(Option.isOption(key) ? 'option received intact' : 'wrong key'),
+    });
+    const syncBoom = new Error('sync refresh boom');
+    const throwingSource = {
+      ...get,
+      refresh: (_id: string) => {
+        throw syncBoom;
+      },
+    };
+    let feedOpens = 0;
+    const feed = Data.pull('feed', {
+      open: (prefix: string) => {
+        const open = ++feedOpens;
+        return Stream.make(`${prefix}-open${open}`);
+      },
+    });
+
+    const runtime = Atom.runtime(Data.layer);
+    const hooks = bind(Data, runtime);
+    const registry = AtomRegistry.make();
+
+    let refreshAll!: () => Promise<Exit.Exit<number, never>>;
+    let refreshKeyed!: () => Promise<Exit.Exit<string, never>>;
+    let refreshObj!: () => Promise<Exit.Exit<string, never>>;
+    let refreshThrow!: () => Promise<Exit.Exit<string, never>>;
+    let refreshFeed!: () => Promise<Exit.Exit<{ readonly items: ReadonlyArray<string>; readonly done: boolean }, never>>;
+    const seenKeyed: Array<() => Promise<unknown>> = [];
+    const layoutResults: Array<Exit.Exit<string, never>> = [];
+
+    const Child = ({ id, trigger }: { readonly id: string; readonly trigger: boolean }) => {
+      React.useLayoutEffect(() => {
+        if (trigger) {
+          void refreshKeyed().then((exit) => layoutResults.push(exit));
+        }
+      }, [id, trigger]);
+      return null;
+    };
+
+    const View = ({
+      id,
+      objKey,
+      trigger = false,
+    }: {
+      readonly id: string;
+      readonly objKey: object;
+      readonly trigger?: boolean;
+    }) => {
+      hooks.useQuery(get, id);
+      refreshAll = hooks.useRefresh(all);
+      refreshKeyed = hooks.useRefresh(get, id);
+      refreshObj = hooks.useRefresh(objectQuery, objKey);
+      refreshThrow = hooks.useRefresh(throwingSource, id);
+      refreshFeed = hooks.useRefresh(feed, 'p');
+      seenKeyed.push(refreshKeyed);
+      return (
+        <>
+          <button data-testid="refresh-btn" onClick={refreshKeyed}>
+            Refresh
+          </button>
+          <Child id={id} trigger={trigger} />
+        </>
+      );
+    };
+
+    const view = render(
+      <RegistryContext.Provider value={registry}>
+        <View id="a" objKey={Option.some('raw')} />
+      </RegistryContext.Provider>
+    );
+    await settle();
+
+    expect(await refreshAll()).toEqual(Exit.succeed(1));
+    expect(await refreshAll()).toEqual(Exit.succeed(2));
+    expect(await refreshKeyed()).toEqual(Exit.succeed('a#2'));
+    expect(await refreshObj()).toEqual(Exit.succeed('option received intact'));
+    expect(await refreshThrow()).toEqual(Exit.die(syncBoom));
+
+    // Button click calls refresh directly without type mismatch.
+    await act(async () => {
+      view.getByTestId('refresh-btn').click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(counts.get('a')).toBe(3);
+
+    // Changing key keeps callback identity stable and updates before descendant useLayoutEffect.
+    await act(async () => {
+      view.rerender(
+        <RegistryContext.Provider value={registry}>
+          <View id="b" objKey={Option.none()} trigger={true} />
+        </RegistryContext.Provider>
+      );
+    });
+    await settle();
+    expect(seenKeyed.every((fn) => fn === seenKeyed[0])).toBe(true);
+    expect(layoutResults).toHaveLength(1);
+    expect(Exit.isSuccess(layoutResults[0]!) && layoutResults[0]!.value).toMatch(/^b#/);
+    expect(await refreshObj()).toEqual(Exit.succeed('option received intact'));
+
+    // Works on Data.pull as well.
+    expect(await refreshFeed()).toEqual(Exit.succeed({ items: ['p-open1'], done: false }));
+    expect(await refreshFeed()).toEqual(Exit.succeed({ items: ['p-open2'], done: false }));
+    view.unmount();
+  });
+
+  it('useRefresh captures key at call time while runtime is still booting', async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    class Data extends Api.service<Data>()('RefreshBootData', policy) {}
+    const fetched: Array<string> = [];
+    const get = Data.query('get', {
+      fetch: (id: string) =>
+        Effect.sync(() => {
+          fetched.push(id);
+          return `val-${id}`;
+        }),
+    });
+    const runtime = Atom.runtime(Layer.unwrap(Effect.as(Deferred.await(gate), Data.layer)));
+    const hooks = bind(Data, runtime);
+    const registry = AtomRegistry.make();
+
+    let refresh!: () => Promise<Exit.Exit<string, never>>;
+    const View = ({ id }: { readonly id: string }) => {
+      refresh = hooks.useRefresh(get, id);
+      return null;
+    };
+
+    const view = render(
+      <RegistryContext.Provider value={registry}>
+        <View id="A" />
+      </RegistryContext.Provider>
+    );
+
+    const pending = refresh();
+    view.rerender(
+      <RegistryContext.Provider value={registry}>
+        <View id="B" />
+      </RegistryContext.Provider>
+    );
+    Deferred.doneUnsafe(gate, Exit.void);
+
+    expect(await pending).toEqual(Exit.succeed('val-A'));
+    expect(fetched).toEqual(['A']);
+    view.unmount();
+  });
 });

@@ -4,17 +4,17 @@ import { Deferred, Effect, Exit, Option, Schema } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
 import * as React from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { CurrentPlace, defineGroup, defineView, guardClose, type Origin, Place } from './index.ts';
+import { CurrentPlace, defineController, defineGroup, guardClose, type Origin, Place } from './index.ts';
 import {
   createHosts,
   PlaceHost,
   type PlaceHosts,
   useBeforeClose,
+  useController,
+  useControllerState,
   usePlaceMutation,
   usePlaceRunner,
   usePlaceScope,
-  useView,
-  useViewState,
 } from './react.tsx';
 
 afterEach(cleanup);
@@ -32,7 +32,7 @@ const makeTestEnv = () => {
 };
 
 const DocParams = Schema.Struct({ id: Schema.String, tab: Schema.String });
-const DocView = defineView('DocView', {
+const DocController = defineController('DocController', {
   params: DocParams,
   props: ['id'],
   setup: () => Effect.succeed({ ok: true }),
@@ -47,13 +47,13 @@ describe('@pantrykit/place/react', () => {
     const hosts = createHosts(runtime, (address, scope) =>
       Effect.gen(function* () {
         seenResolverSlot = (yield* CurrentPlace).origin.slot;
-        return Option.some(yield* DocView.open(scope, { id: address.slot, tab: 'details' }));
+        return Option.some(yield* DocController.open(scope, { id: address.slot, tab: 'details' }));
       })
     );
 
     let mounts = 0;
     const Child = () => {
-      const tab = useViewState(DocView, (s) => s.tab);
+      const tab = useControllerState(DocController, (s) => s.tab);
       const scope = usePlaceScope();
       React.useEffect(() => {
         mounts++;
@@ -236,10 +236,10 @@ describe('@pantrykit/place/react', () => {
     expect(await runWithPlace(Windows.requestClose('form'))).toBe(true);
   });
 
-  it('removes useBeforeClose on hide="activity" while guardClose in view setup survives minimizing, and supports hide="keep"', async () => {
+  it('removes useBeforeClose on hide="activity" while guardClose in controller setup survives minimizing, and supports hide="keep"', async () => {
     const Windows = defineGroup('window');
     const { runtime, registry, runWithPlace } = makeTestEnv();
-    const GuardedView = defineView('GuardedView', {
+    const GuardedController = defineController('GuardedController', {
       params: DocParams,
       props: ['id'],
       setup: () =>
@@ -251,7 +251,7 @@ describe('@pantrykit/place/react', () => {
     });
     await runWithPlace(Windows.open('a'));
     const hosts = createHosts(runtime, (address, scope) =>
-      Effect.map(GuardedView.open(scope, { id: address.slot, tab: 'details' }), Option.some)
+      Effect.map(GuardedController.open(scope, { id: address.slot, tab: 'details' }), Option.some)
     );
 
     const OnlyHook = () => {
@@ -273,11 +273,11 @@ describe('@pantrykit/place/react', () => {
     expect(await runWithPlace(Windows.requestClose('a'))).toBe(true);
     unmount();
 
-    // Opening-lifetime guardClose inside view setup survives hide="activity" and hide="keep".
+    // Opening-lifetime guardClose inside controller setup survives hide="activity" and hide="keep".
     await runWithPlace(Windows.open('b'));
     const Scoped = () => {
-      const view = useView(GuardedView);
-      return <div data-testid="scoped">{view.value.dirty ? 'dirty' : 'clean'}</div>;
+      const ctrl = useController(GuardedController);
+      return <div data-testid="scoped">{ctrl.value.dirty ? 'dirty' : 'clean'}</div>;
     };
     render(
       <RegistryContext.Provider value={registry}>
@@ -310,7 +310,7 @@ describe('@pantrykit/place/react', () => {
     expect(screen.getByTestId('kept').textContent).toBe('kept');
   });
 
-  it('supports StrictMode double-mount, throws in useView when closed, handles reopen during pending resolver, and stamps usePlaceMutation', async () => {
+  it('supports StrictMode double-mount, throws in useController when closed, handles reopen during pending resolver, and stamps usePlaceMutation', async () => {
     const Windows = defineGroup('window');
     const { runtime, registry, runWithPlace } = makeTestEnv();
 
@@ -319,16 +319,16 @@ describe('@pantrykit/place/react', () => {
     const _badHosts: PlaceHosts = { runtime };
     void _badHosts;
 
-    // useView throws when view is not open in scope.
-    await runWithPlace(Windows.open('no-view'));
+    // useController throws when controller is not open in scope.
+    await runWithPlace(Windows.open('no-controller'));
     const Missing = () => {
-      useView(DocView);
+      useController(DocController);
       return null;
     };
     expect(() =>
       render(
         <RegistryContext.Provider value={registry}>
-          <PlaceHost hosts={createHosts(runtime)} group={Windows} slot="no-view">
+          <PlaceHost hosts={createHosts(runtime)} group={Windows} slot="no-controller">
             <Missing />
           </PlaceHost>
         </RegistryContext.Provider>

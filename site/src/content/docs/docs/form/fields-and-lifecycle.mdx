@@ -28,9 +28,11 @@ description: Form lifecycle, server merges, Field path navigation, debounced asy
 
 - `form.seed(input)`: initializes both `input` and `initial` from a form-encoded value (fails with `FormAlreadySeeded` if already seeded).
 - `form.source(value)`: adopts a domain snapshot from the server, preserving local edits under `merge: 'keepLocalEdit'`.
+- `form.sourceStream(stream)`: consumes a `Stream` of `AsyncResult<O, unknown>` (such as `query.watch(id)`) or raw domain values `O` inside the caller's `Scope`, forwarding successes to `source` and failures (including stream errors) to `sourceFailed`.
 - `form.edit(field, value)` / `form.editMany(writes)`: updates one or many fields in one revision.
 - `form.serverIssues(issues)`: attaches backend validation objections without blocking retries.
 - `form.submit(save)`: waits for running async checks, decodes against the domain schema, marks submit state `Saving`, and runs `save(domainValue)`.
+- `form.bindSubmit(save)`: returns a pre-bound `BoundSubmit` handle (`{ form, run }`) that can be passed directly to `useSubmit(bound)` in React or yielded via `bound.run` in Effect tests.
 - `form.commit(saved)` / `form.commitAt(field, next)`: updates `initial` after accepted writes so saved edits read clean while unsubmitted edits stay dirty.
 - `form.decide`: resolves checks and validates without executing a save handler.
 - `form.reset`: reverts edits back to `initial` (fails with `FormSaving` while saving).
