@@ -795,6 +795,7 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
     Effect.gen(function* () {
       const scope = yield* Effect.scope;
       let closed = false;
+      const isClosed = () => closed || scope.state._tag === 'Closed';
       yield* Scope.addFinalizer(
         scope,
         Effect.sync(() => {
@@ -803,7 +804,7 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
       );
       return yield* stream.pipe(
         Stream.runForEach((item) => {
-          if (closed) return Effect.interrupt;
+          if (isClosed()) return Effect.interrupt;
           if (AsyncResult.isAsyncResult(item)) {
             if (AsyncResult.isSuccess(item)) return source(item.value as O);
             if (AsyncResult.isFailure(item)) return sourceFailed(item.cause);
@@ -812,7 +813,7 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
           return source(item as O);
         }),
         Effect.catchCause((cause) =>
-          closed || Cause.hasInterruptsOnly(cause) ? Effect.void : sourceFailed(cause)
+          isClosed() || Cause.hasInterruptsOnly(cause) ? Effect.void : sourceFailed(cause)
         ),
         Effect.forkScoped({ startImmediately: true })
       );

@@ -282,16 +282,15 @@ export const bind = <Self, Meta, RR, RE>(
     useIsomorphicInsertionEffect(() => {
       keyRef.current = key;
     });
-    return React.useCallback(
-      (): Promise<Exit.Exit<V, E | RE>> =>
-        Effect.runPromiseExit(
-          inRuntime(
-            registry,
-            Effect.suspend(() => source.refresh(keyRef.current as K))
-          )
-        ),
-      [registry, source]
-    );
+    return React.useCallback((): Promise<Exit.Exit<V, E | RE>> => {
+      const capturedKey = keyRef.current as K;
+      return Effect.runPromiseExit(
+        inRuntime(
+          registry,
+          Effect.suspend(() => source.refresh(capturedKey))
+        )
+      );
+    }, [registry, source]);
   }
 
   /** Subscribes to a `Data.pull` entry and exposes `items`, `done`, `pulling`, `pull`, and `refresh`. */

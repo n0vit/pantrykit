@@ -1,6 +1,6 @@
 import { Match, VisibleString, match, nodeId, type MatchSource } from "../test/fixtures.ts";
 import { it } from '@effect/vitest';
-import { Cause, Effect, Exit, Fiber, Option, Queue, Ref, Schedule, Schema, Scope, Stream } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, Option, Queue, Ref, Schedule, Schema, Scope, Stream } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { TestClock } from 'effect/testing';
 import { describe, expect } from 'vitest';
@@ -1189,6 +1189,36 @@ describe('sourceStream and bindSubmit', () => {
       stop();
       expect(seen).toStrictEqual(['First']);
       expect(FormModel.sourceStatus(yield* form.model.get)._tag).not.toBe('Failed');
+    })
+  );
+
+  it.effect('sourceStream ignores late snapshots and failures while an async finalizer keeps closing the scope', () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const form = yield* Scope.provide(Form.make(MatchForm), scope);
+      const queue = yield* Queue.unbounded<typeof Match.Type, string>();
+      const gate = yield* Deferred.make<void>();
+      yield* Scope.provide(form.sourceStream(Stream.fromQueue(queue)), scope);
+      yield* Scope.addFinalizer(scope, Deferred.await(gate));
+      yield* Queue.offer(queue, match({ label: text('Before') }));
+      yield* settle;
+
+      const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
+      yield* settle;
+      expect(scope.state._tag).toBe('Closed');
+
+      yield* Queue.offer(queue, match({ label: text('After') }));
+      yield* settle;
+      expect(Option.getOrThrow(FormModel.input(yield* form.model.get)).label).toEqual(
+        Option.some(text('Before'))
+      );
+
+      yield* Queue.failCause(queue, Cause.fail('late-error'));
+      yield* settle;
+      expect(FormModel.sourceStatus(yield* form.model.get)._tag).not.toBe('Failed');
+
+      yield* Deferred.succeed(gate, undefined);
+      yield* Fiber.join(closing);
     })
   );
 

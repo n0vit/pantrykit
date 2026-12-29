@@ -24,7 +24,6 @@ export default defineConfig({
     '/data/docs/testing': '/docs/data/testing/',
     '/forms': '/form/',
     '/places': '/place/',
-    '/docs/place/groups-and-views': '/docs/place/groups-and-controllers/',
   },
   integrations: [
     starlight({

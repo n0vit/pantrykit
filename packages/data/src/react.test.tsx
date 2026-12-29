@@ -939,4 +939,44 @@ describe('react', () => {
     expect(await refreshFeed()).toEqual(Exit.succeed({ items: ['p-open2'], done: false }));
     view.unmount();
   });
+
+  it('useRefresh captures key at call time while runtime is still booting', async () => {
+    const gate = Deferred.makeUnsafe<void>();
+    class Data extends Api.service<Data>()('RefreshBootData', policy) {}
+    const fetched: Array<string> = [];
+    const get = Data.query('get', {
+      fetch: (id: string) =>
+        Effect.sync(() => {
+          fetched.push(id);
+          return `val-${id}`;
+        }),
+    });
+    const runtime = Atom.runtime(Layer.unwrap(Effect.as(Deferred.await(gate), Data.layer)));
+    const hooks = bind(Data, runtime);
+    const registry = AtomRegistry.make();
+
+    let refresh!: () => Promise<Exit.Exit<string, never>>;
+    const View = ({ id }: { readonly id: string }) => {
+      refresh = hooks.useRefresh(get, id);
+      return null;
+    };
+
+    const view = render(
+      <RegistryContext.Provider value={registry}>
+        <View id="A" />
+      </RegistryContext.Provider>
+    );
+
+    const pending = refresh();
+    view.rerender(
+      <RegistryContext.Provider value={registry}>
+        <View id="B" />
+      </RegistryContext.Provider>
+    );
+    Deferred.doneUnsafe(gate, Exit.void);
+
+    expect(await pending).toEqual(Exit.succeed('val-A'));
+    expect(fetched).toEqual(['A']);
+    view.unmount();
+  });
 });

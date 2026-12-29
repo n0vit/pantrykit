@@ -118,6 +118,17 @@ export default {
     const url = new URL(request.url);
     const { pathname, origin } = url;
 
+    // 0. Legacy path redirects (301 preserves URL fragments in browsers)
+    if (pathname === '/docs/place/groups-and-views' || pathname === '/docs/place/groups-and-views/') {
+      return Response.redirect(new URL(`/docs/place/groups-and-controllers/${url.search}`, origin), 301);
+    }
+    if (
+      pathname === '/docs/place/groups-and-views.md' ||
+      pathname === '/docs/place/groups-and-views/index.md'
+    ) {
+      return Response.redirect(new URL(`/docs/place/groups-and-controllers.md${url.search}`, origin), 301);
+    }
+
     // 1. Direct .md requests (supports both /page.md and /page/index.md)
     if (pathname.endsWith('.md')) {
       const lookupPath =
