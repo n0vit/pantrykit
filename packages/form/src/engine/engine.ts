@@ -17,7 +17,7 @@ import {
   Option,
   Queue,
   Result,
-  type Scope,
+  Scope,
   type Schema,
   Stream,
 } from 'effect';
@@ -189,6 +189,10 @@ export interface SyncApi<O> {
    * Consumes a stream of `AsyncResult<O, unknown>` (such as `query.watch(id)`) or raw domain values `O`
    * inside the caller's `Scope`, forwarding successes to `source` and failures (including stream errors)
    * to `sourceFailed`.
+   *
+   * `AsyncResult` instances (detected via `AsyncResult.isAsyncResult`) are always unwrapped as
+   * envelopes (`Initial` ignored, `Success` → `source`, `Failure` → `sourceFailed`), so do not pass
+   * branded `AsyncResult` objects as raw domain values `O`.
    *
    * @since 0.2.0
    */
@@ -788,20 +792,31 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
   const sourceStream = <R = never>(
     stream: Stream.Stream<AsyncResult.AsyncResult<O, unknown> | O, unknown, R>
   ): Effect.Effect<Fiber.Fiber<void>, never, Scope.Scope | R> =>
-    stream.pipe(
-      Stream.runForEach((item) => {
-        if (AsyncResult.isAsyncResult(item)) {
-          if (AsyncResult.isSuccess(item)) return source(item.value as O);
-          if (AsyncResult.isFailure(item)) return sourceFailed(item.cause);
-          return Effect.void;
-        }
-        return source(item as O);
-      }),
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause) ? Effect.void : sourceFailed(cause)
-      ),
-      Effect.forkScoped({ startImmediately: true })
-    );
+    Effect.gen(function* () {
+      const scope = yield* Effect.scope;
+      let closed = false;
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          closed = true;
+        })
+      );
+      return yield* stream.pipe(
+        Stream.runForEach((item) => {
+          if (closed) return Effect.interrupt;
+          if (AsyncResult.isAsyncResult(item)) {
+            if (AsyncResult.isSuccess(item)) return source(item.value as O);
+            if (AsyncResult.isFailure(item)) return sourceFailed(item.cause);
+            return Effect.void;
+          }
+          return source(item as O);
+        }),
+        Effect.catchCause((cause) =>
+          closed || Cause.hasInterruptsOnly(cause) ? Effect.void : sourceFailed(cause)
+        ),
+        Effect.forkScoped({ startImmediately: true })
+      );
+    });
   const bindSubmit = <A, E, R = never>(
     save: (value: O) => Effect.Effect<A, E, R>
   ): BoundSubmit<A, E, R> => ({

@@ -76,6 +76,8 @@ Every opening receives a `PlaceScope` containing:
 | `isClosed()` / `onClose(fn)` | Checks or listens synchronously for opening disposal. |
 | `beforeClose(guard)` | Registers a `CloseGuard` (`() => boolean \| Effect<boolean>`). Returning `false` vetoes `requestClose` and exclusive `requestOpen`. |
 
+<span id="scoped-views-defineview" />
+
 ## Scoped controllers (`defineController`)
 
 `defineController(name, { params, props, key?, setup })` separates immutable identity `props` from mutable `state` (backed by an `Atom.Writable<State>` — either local or synced with a URL atom):

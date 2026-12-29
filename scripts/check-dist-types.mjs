@@ -228,13 +228,13 @@ const Inner = () => {
   const refreshVoid = placeDataHooks.useRefresh(
     PlaceData.query('placeVoid', { fetch: () => Effect.succeed(1) })
   );
-  const refreshOpt = placeDataHooks.useRefresh(
-    PlaceData.query('placeOpt', { fetch: (id: string) => Effect.succeed(id) }),
-    Option.some('1')
-  );
+  const placeOptQuery = PlaceData.query('placeOpt', { fetch: (id: string) => Effect.succeed(id) });
+  // @ts-expect-error useRefresh must reject Option keys for string-keyed queries
+  placeDataHooks.useRefresh(placeOptQuery, Option.some('1'));
+  // @ts-expect-error useRefresh must reject plain structural objects without Source
+  placeDataHooks.useRefresh({ refresh: (id: string) => Effect.succeed(id) }, '1');
   void refreshPlace;
   void refreshVoid;
-  void refreshOpt;
   void ctrl.value.id;
   void tab;
   // @ts-expect-error usePlaceRunner must reject unprovided service requirements

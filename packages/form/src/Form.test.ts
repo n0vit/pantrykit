@@ -1167,6 +1167,31 @@ describe('sourceStream and bindSubmit', () => {
     })
   );
 
+  it.effect('sourceStream stops before emitting subsequent items when a sync observer closes its scope mid-stream', () =>
+    Effect.gen(function* () {
+      const scope = yield* Scope.make();
+      const form = yield* Scope.provide(Form.make(MatchForm), scope);
+      const seen: Array<string> = [];
+      const stop = form.model.subscribe((model) => {
+        const input = Option.getOrThrow(FormModel.input(model));
+        const label = Option.getOrThrow(input.label);
+        if (label === seen.at(-1)) return;
+        seen.push(label);
+        if (label === 'First') {
+          Effect.runSync(Scope.close(scope, Exit.void));
+        }
+      });
+      const fiber = yield* Scope.provide(
+        form.sourceStream(Stream.make(match({ label: text('First') }), match({ label: text('Second') }))),
+        scope
+      );
+      yield* Fiber.await(fiber);
+      stop();
+      expect(seen).toStrictEqual(['First']);
+      expect(FormModel.sourceStatus(yield* form.model.get)._tag).not.toBe('Failed');
+    })
+  );
+
   it.effect('bindSubmit reads the latest draft on each run and enforces NotReady/Invalid', () =>
     Effect.gen(function* () {
       const form = yield* Form.make(MatchForm);

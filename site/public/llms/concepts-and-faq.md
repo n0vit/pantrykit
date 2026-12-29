@@ -371,7 +371,7 @@ Call `bind(Data, runtime)` once per app to build typed React hooks and atom buil
 | Helper | Signature & notes |
 | --- | --- |
 | `useQuery(op, key?, opts?)` | Subscribes to `query`, `seeded`, or `live`. Pass `Option.none()` to pause fetching; `{ keepPrevious?: boolean, onNone?: 'reset' \| 'keep' }` bridges key switches (`keepPrevious` keeps prior data with `waiting: true`) and controls `Option.none()` handling (`onNone: 'keep'` preserves the last settled `Success` or `Failure` result with `waiting: false`). |
-| `useRefresh(op, key?)` | Returns a stable callback forcing a refresh of a `query` or `pull` at `key` (supports `void`, plain `K`, or `Option.Option<K>` — `None` returns `Exit.succeed(Option.none())`). Always resolves with `Exit` and never rejects. |
+| `useRefresh(op, key?)` | Returns a stable callback forcing a refresh of a `query` or `pull` at `key` (`void` or `K`, matching the operation's key type without unwrapping `Option`). Always resolves with `Exit` and never rejects. |
 | `usePull(op, key?, opts?)` | Subscribes to `Data.pull` and returns `{ result, items, done, pulling, pull, refresh }`. |
 | `useMutation(op, opts?)` | Starts detached runs by default (`cancelOnUnmount?: boolean`, `showsRun?: boolean`). Returns `{ start, run, state, pending }`. `start` resolves with `Effect.Exit` and never rejects. |
 | `atomOf(op, key?)` | Stable Effect Atom backed by a fixed cache entry. |
@@ -650,6 +650,8 @@ Every opening receives a `PlaceScope` containing:
 | `visible` | `Subscribable<boolean>` tracking visibility. |
 | `isClosed()` / `onClose(fn)` | Checks or listens synchronously for opening disposal. |
 | `beforeClose(guard)` | Registers a `CloseGuard` (`() => boolean \| Effect<boolean>`). Returning `false` vetoes `requestClose` and exclusive `requestOpen`. |
+
+<span id="scoped-views-defineview" />
 
 ### Scoped controllers (`defineController`)
 

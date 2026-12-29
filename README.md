@@ -57,7 +57,7 @@ npm install react@^19.2.0 @effect/atom-react
 | [`@pantrykit/core`](./packages/core) | [![npm](https://img.shields.io/npm/v/@pantrykit/core?color=245B4A&label=)](https://www.npmjs.com/package/@pantrykit/core) | Shared synchronous reactive primitives (`Subscribable`, `Observable`, `notify`, `Batcher`, `KeyMap`). |
 | [`@pantrykit/data`](./packages/data) | [![npm](https://img.shields.io/npm/v/@pantrykit/data?color=245B4A&label=)](https://www.npmjs.com/package/@pantrykit/data) | Effect-first data core, tracked runs (`Run` / `RunResult`), FIFO `serial` lanes, opt-in `dedupe`, plugins, and React bindings. |
 | [`@pantrykit/form`](./packages/form) | [![npm](https://img.shields.io/npm/v/@pantrykit/form?color=245B4A&label=)](https://www.npmjs.com/package/@pantrykit/form) | Effect-first schema-driven form engine, fine-grained atoms, incremental persistence, and React hooks. |
-| [`@pantrykit/place`](./packages/place) | [![npm](https://img.shields.io/npm/v/@pantrykit/place?color=245B4A&label=)](https://www.npmjs.com/package/@pantrykit/place) | Synchronous UI lifecycle, visibility, `beforeClose` guards, scoped views, React 19 `<Activity>` hosts, and `@pantrykit/data` run presence. |
+| [`@pantrykit/place`](./packages/place) | [![npm](https://img.shields.io/npm/v/@pantrykit/place?color=245B4A&label=)](https://www.npmjs.com/package/@pantrykit/place) | Synchronous UI lifecycle, visibility, `beforeClose` guards, scoped controllers, React 19 `<Activity>` hosts, and `@pantrykit/data` run presence. |
 | [`pantrykit`](./packages/pantrykit) | [![npm](https://img.shields.io/npm/v/pantrykit?color=CA8951&label=)](https://www.npmjs.com/package/pantrykit) | Thin umbrella package re-exporting all four `@pantrykit/*` packages via subpath exports. |
 
 ## Quick Start

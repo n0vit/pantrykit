@@ -91,7 +91,7 @@ const useIsomorphicLayoutEffect =
 const useIsomorphicInsertionEffect =
   typeof window !== 'undefined' ? React.useInsertionEffect : React.useEffect;
 
-interface Refreshable<S, K, V, E> {
+interface Refreshable<S, K, V, E> extends Source<S, K, V, E> {
   readonly refresh: (key: K) => Effect.Effect<V, E, S>;
 }
 
@@ -271,36 +271,27 @@ export const bind = <Self, Meta, RR, RE>(
   ): () => Promise<Exit.Exit<V, E | RE>>;
   function useRefresh<K, V, E>(
     source: Refreshable<Self, K, V, E>,
-    key: Option.Option<K>
-  ): () => Promise<Exit.Exit<Option.Option<V>, E | RE>>;
-  function useRefresh<K, V, E>(
-    source: Refreshable<Self, K, V, E>,
     key: K
   ): () => Promise<Exit.Exit<V, E | RE>>;
   function useRefresh<K, V, E>(
     source: Refreshable<Self, K, V, E>,
-    key?: KeyOf<K>
-  ): () => Promise<Exit.Exit<V | Option.Option<V>, E | RE>> {
+    key?: K
+  ): () => Promise<Exit.Exit<V, E | RE>> {
     const registry = React.useContext(RegistryContext);
-    const isOption = Option.isOption(key);
-    const keyRef = React.useRef<{ readonly isOption: boolean; readonly key: unknown }>({
-      isOption,
-      key,
-    });
+    const keyRef = React.useRef<K | undefined>(key);
     useIsomorphicInsertionEffect(() => {
-      keyRef.current = { isOption, key };
+      keyRef.current = key;
     });
-    return React.useCallback((): Promise<Exit.Exit<V | Option.Option<V>, E | RE>> => {
-      const current = keyRef.current;
-      if (current.isOption) {
-        const opt = current.key as Option.Option<K>;
-        if (Option.isNone(opt)) return Promise.resolve(Exit.succeed(Option.none()));
-        return Effect.runPromiseExit(
-          inRuntime(registry, Effect.map(source.refresh(opt.value), Option.some))
-        );
-      }
-      return Effect.runPromiseExit(inRuntime(registry, source.refresh(current.key as K)));
-    }, [registry, source]);
+    return React.useCallback(
+      (): Promise<Exit.Exit<V, E | RE>> =>
+        Effect.runPromiseExit(
+          inRuntime(
+            registry,
+            Effect.suspend(() => source.refresh(keyRef.current as K))
+          )
+        ),
+      [registry, source]
+    );
   }
 
   /** Subscribes to a `Data.pull` entry and exposes `items`, `done`, `pulling`, `pull`, and `refresh`. */

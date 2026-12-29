@@ -4,7 +4,7 @@
  * and service-bound submission (`form.bindSubmit`) inside `defineController`, then bind the UI with
  * `useController`, `useQuery`, `useRefresh`, and `useSubmit(ctrl.submit)`.
  */
-import { Effect, Layer, Option, Schema } from 'effect';
+import { Effect, Layer, Option, Schema, Stream } from 'effect';
 import { AsyncResult, Atom, AtomRegistry } from 'effect/reactivity';
 import { Api } from 'pantrykit/data';
 import { bind } from 'pantrykit/data/react';
@@ -24,13 +24,19 @@ export class TodoData extends Api.service<TodoData>()('ControllerTodos', {
   plugins: [placeRunsPlugin<PlaceRunMeta>()],
 }) {}
 
+const todoStore = new Map<string, string>([['1', 'Buy milk']]);
+
 export const getTodo = TodoData.query('getTodo', {
-  fetch: (id: string) => Effect.succeed({ id, title: 'Buy milk' }),
+  fetch: (id: string) => Effect.succeed({ id, title: todoStore.get(id) ?? 'Buy milk' }),
   tags: (id) => [Todo.at(id)],
 });
 
 export const saveTodo = TodoData.mutation('saveTodo', {
-  run: (todo: { readonly id: string; readonly title: string }) => Effect.succeed(todo),
+  run: (todo: { readonly id: string; readonly title: string }) =>
+    Effect.sync(() => {
+      todoStore.set(todo.id, todo.title);
+      return todo;
+    }),
   invalidates: (todo) => [Todo.at(todo.id)],
 });
 
@@ -63,7 +69,7 @@ export const TodoController = defineController('TodoController', {
       const submit = form.bindSubmit((values) =>
         Effect.flatMap(
           saveTodo.start({ id: props.id, title: values.title }, { cancelOnClose: true }),
-          (run) => run.join
+          (run) => Effect.tap(run.join, (saved) => form.commit(saved))
         ).pipe(Effect.provideContext(services))
       );
 
@@ -123,7 +129,12 @@ export const runHeadless = (id: string, nextTitle: string) =>
       const inst = yield* TodoController.open(scope, { id, tab: 'edit' }).pipe(
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
       );
+      yield* Stream.runHead(
+        Stream.filter(inst.value.form.model.changes, (m) => Option.isSome(FormModel.input(m)))
+      );
       yield* inst.value.form.edit(inst.value.form.field('title'), Option.some(nextTitle));
-      return yield* inst.value.submit.run;
+      const saved = yield* inst.value.submit.run;
+      const closed = yield* Windows.requestClose(id);
+      return { saved, closed };
     })
   ).pipe(Effect.provide(Layer.mergeAll(Place.layer, TodoData.layer)));

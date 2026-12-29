@@ -819,7 +819,7 @@ describe('react', () => {
     view.unmount();
   });
 
-  it('useRefresh handles void keys, keyed queries, Option keys, Data.pull, stable identity, and descendant layout effects', async () => {
+  it('useRefresh handles void keys, keyed queries, object Option keys, sync throws, Data.pull, stable identity, and descendant layout effects', async () => {
     class Data extends Api.service<Data>()('RefreshData', policy) {}
     const counts = new Map<string, number>();
     let allCount = 0;
@@ -834,6 +834,17 @@ describe('react', () => {
           return `${id}#${next}`;
         }),
     });
+    const objectQuery = Data.query('object', {
+      fetch: (key: object) =>
+        Effect.succeed(Option.isOption(key) ? 'option received intact' : 'wrong key'),
+    });
+    const syncBoom = new Error('sync refresh boom');
+    const throwingSource = {
+      ...get,
+      refresh: (_id: string) => {
+        throw syncBoom;
+      },
+    };
     let feedOpens = 0;
     const feed = Data.pull('feed', {
       open: (prefix: string) => {
@@ -848,7 +859,8 @@ describe('react', () => {
 
     let refreshAll!: () => Promise<Exit.Exit<number, never>>;
     let refreshKeyed!: () => Promise<Exit.Exit<string, never>>;
-    let refreshOpt!: () => Promise<Exit.Exit<Option.Option<string>, never>>;
+    let refreshObj!: () => Promise<Exit.Exit<string, never>>;
+    let refreshThrow!: () => Promise<Exit.Exit<string, never>>;
     let refreshFeed!: () => Promise<Exit.Exit<{ readonly items: ReadonlyArray<string>; readonly done: boolean }, never>>;
     const seenKeyed: Array<() => Promise<unknown>> = [];
     const layoutResults: Array<Exit.Exit<string, never>> = [];
@@ -864,17 +876,18 @@ describe('react', () => {
 
     const View = ({
       id,
-      optId,
+      objKey,
       trigger = false,
     }: {
       readonly id: string;
-      readonly optId: Option.Option<string>;
+      readonly objKey: object;
       readonly trigger?: boolean;
     }) => {
       hooks.useQuery(get, id);
       refreshAll = hooks.useRefresh(all);
       refreshKeyed = hooks.useRefresh(get, id);
-      refreshOpt = hooks.useRefresh(get, optId);
+      refreshObj = hooks.useRefresh(objectQuery, objKey);
+      refreshThrow = hooks.useRefresh(throwingSource, id);
       refreshFeed = hooks.useRefresh(feed, 'p');
       seenKeyed.push(refreshKeyed);
       return (
@@ -889,7 +902,7 @@ describe('react', () => {
 
     const view = render(
       <RegistryContext.Provider value={registry}>
-        <View id="a" optId={Option.none()} />
+        <View id="a" objKey={Option.some('raw')} />
       </RegistryContext.Provider>
     );
     await settle();
@@ -897,8 +910,8 @@ describe('react', () => {
     expect(await refreshAll()).toEqual(Exit.succeed(1));
     expect(await refreshAll()).toEqual(Exit.succeed(2));
     expect(await refreshKeyed()).toEqual(Exit.succeed('a#2'));
-    expect(await refreshOpt()).toEqual(Exit.succeed(Option.none()));
-    expect(counts.get('b')).toBeUndefined();
+    expect(await refreshObj()).toEqual(Exit.succeed('option received intact'));
+    expect(await refreshThrow()).toEqual(Exit.die(syncBoom));
 
     // Button click calls refresh directly without type mismatch.
     await act(async () => {
@@ -911,7 +924,7 @@ describe('react', () => {
     await act(async () => {
       view.rerender(
         <RegistryContext.Provider value={registry}>
-          <View id="b" optId={Option.some('c')} trigger={true} />
+          <View id="b" objKey={Option.none()} trigger={true} />
         </RegistryContext.Provider>
       );
     });
@@ -919,7 +932,7 @@ describe('react', () => {
     expect(seenKeyed.every((fn) => fn === seenKeyed[0])).toBe(true);
     expect(layoutResults).toHaveLength(1);
     expect(Exit.isSuccess(layoutResults[0]!) && layoutResults[0]!.value).toMatch(/^b#/);
-    expect(await refreshOpt()).toEqual(Exit.succeed(Option.some('c#1')));
+    expect(await refreshObj()).toEqual(Exit.succeed('option received intact'));
 
     // Works on Data.pull as well.
     expect(await refreshFeed()).toEqual(Exit.succeed({ items: ['p-open1'], done: false }));
