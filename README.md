@@ -1,6 +1,10 @@
 # PantryKit
 
-Effect-first building blocks for application state, data fetching, and forms.
+Effect-first building blocks for application state, data fetching, forms, and UI lifecycles on React 19.
+
+- **Website:** https://pantrykit.novlabs.cc
+- **Documentation:** https://pantrykit.novlabs.cc/docs/
+- **AI Agent Docs (`llms.txt`):** https://pantrykit.novlabs.cc/llms.txt · [`llms-full.txt`](https://pantrykit.novlabs.cc/llms-full.txt)
 
 ## Packages
 

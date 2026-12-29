@@ -7,7 +7,7 @@
   "engines": {
     "node": ">=24"
   },
-  "homepage": "https://pantrykit-357.pages.dev/form/",
+  "homepage": "https://pantrykit.novlabs.cc/form/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/n0vit/pantrykit.git",
@@ -19,11 +19,16 @@
   "keywords": [
     "effect",
     "effect-ts",
+    "pantrykit",
     "form",
+    "forms",
     "schema",
+    "effect-schema",
     "validation",
     "state",
-    "react"
+    "react",
+    "react-19",
+    "incremental-persistence"
   ],
   "sideEffects": false,
   "exports": {

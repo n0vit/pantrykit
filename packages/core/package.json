@@ -7,7 +7,7 @@
   "engines": {
     "node": ">=24"
   },
-  "homepage": "https://pantrykit-357.pages.dev/",
+  "homepage": "https://pantrykit.novlabs.cc/docs/core/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/n0vit/pantrykit.git",
@@ -19,11 +19,13 @@
   "keywords": [
     "effect",
     "effect-ts",
+    "pantrykit",
     "observable",
     "subscribable",
     "batcher",
     "keymap",
-    "reactive"
+    "reactive",
+    "synchronous-reactive"
   ],
   "sideEffects": false,
   "exports": {
