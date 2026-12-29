@@ -13,12 +13,13 @@ Every page on this site is also available as Markdown: append `.md` (or `/index.
 - [@pantrykit/core](https://pantrykit.novlabs.cc/llms/core.md): `Observable`, `Subscribable`, `notify`, `Batcher`, and `KeyMap`.
 - [@pantrykit/data](https://pantrykit.novlabs.cc/llms/data.md): Caching, contracts, optimistic edits, serial lanes, plugins, and React bindings.
 - [@pantrykit/form](https://pantrykit.novlabs.cc/llms/form.md): Schema-derived forms, keyed rows, `useField` / slice hooks, persistence, and testing.
-- [@pantrykit/place](https://pantrykit.novlabs.cc/llms/place.md): Groups, close guards, scoped views, React 19 `<Activity>` hosts, and Data presence.
-- [Concepts, Comparisons & FAQ](https://pantrykit.novlabs.cc/llms/concepts-and-faq.md): Mental models (`staleTime`, `gcTime`, tags, `Option` drafts, `open`/`hidden`/`closed`), comparisons, and FAQ.
+- [@pantrykit/place](https://pantrykit.novlabs.cc/llms/place.md): Groups, close guards, scoped controllers, React 19 `<Activity>` hosts, and Data presence.
+- [Concepts, Comparisons & FAQ](https://pantrykit.novlabs.cc/llms/concepts-and-faq.md): Mental models (`staleTime`, `gcTime`, tags, `Option` drafts, `open`/`hidden`/`closed`), architecture, comparisons, and FAQ.
 
 ## Documentation
 
 - [Overview & Install](https://pantrykit.novlabs.cc/docs/): Package matrix, install commands, and entry points.
+- [Architecture: Hooks vs. Controllers](https://pantrykit.novlabs.cc/docs/architecture/): MVVM mental model, `defineController`, `AtomRegistry` in `setup`, `AtomRef`, `form.sourceStream`, `form.bindSubmit`, and `useRefresh`.
 - [Comparisons & FAQ](https://pantrykit.novlabs.cc/docs/comparisons/): Pantry Data vs TanStack Query / `@effect/atom-react`, Pantry Form vs React Hook Form / TanStack Form, and FAQ.
 - [Full-Stack Example](https://pantrykit.novlabs.cc/docs/pantrykit/examples/): End-to-end example combining Core, Data, Form, and Place.
 - [Data: Quick Start](https://pantrykit.novlabs.cc/docs/data/): Mental model (`staleTime`, `gcTime`, tags, runs) and quick start.
@@ -36,7 +37,7 @@ Every page on this site is also available as Markdown: append `.md` (or `/index.
 - [Form: Testing & Fact Replay](https://pantrykit.novlabs.cc/docs/form/testing/): Pure `FormModel` tests, `FormTest`, and fact replay.
 - [Form: Compiled Examples](https://pantrykit.novlabs.cc/docs/form/examples/): Type-checked examples synced from `packages/form/ai-docs/src/`.
 - [Place: Quick Start](https://pantrykit.novlabs.cc/docs/place/): Entry points and overview.
-- [Place: Groups, Guards & Views](https://pantrykit.novlabs.cc/docs/place/groups-and-views/): `open` / `hidden` / `closed` model, `PlaceScope`, `defineView`, and `whenActive`.
+- [Place: Groups, Guards & Controllers](https://pantrykit.novlabs.cc/docs/place/groups-and-controllers/): `open` / `hidden` / `closed` model, `PlaceScope`, `defineController`, and `whenActive`.
 - [Place: React 19 Hosts & Hooks](https://pantrykit.novlabs.cc/docs/place/react/): `createHosts`, `<PlaceHost>` hide modes, `useBeforeClose`, and `usePlaceMutation`.
 - [Place: Data Run Presence](https://pantrykit.novlabs.cc/docs/place/data/): `placeRunsPlugin`, `syncPlaceRuns`, and origin-scoped run tracking.
 - [Place: Compiled Examples](https://pantrykit.novlabs.cc/docs/place/examples/): Type-checked examples synced from `packages/place/ai-docs/src/`.

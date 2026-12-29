@@ -1,24 +1,27 @@
 /**
- * @title Groups, close guards, scoped views, and whenActive
+ * @title Groups, close guards, scoped controllers, and whenActive
  *
- * Defines multi-slot windows and exclusive pages, guards close transitions, and scopes state with `defineView`.
+ * Defines multi-slot windows and exclusive pages, guards close transitions, and scopes state with `defineController` (with `AtomRegistry` provided natively in `setup`).
  */
 import { Effect, Schema } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { defineGroup, defineView, Place, whenActive } from '@pantrykit/place';
+import { defineController, defineGroup, Place, whenActive } from '@pantrykit/place';
 
 export const Windows = defineGroup('window');
 export const Pages = defineGroup('page', { exclusive: true });
 
-export const DocView = defineView('DocView', {
+export const DocController = defineController('DocController', {
   params: Schema.Struct({
     id: Schema.String,
     tab: Schema.Literals(['details', 'history']),
   }),
   props: ['id'],
-  setup: ({ props }) =>
-    Effect.succeed({
-      heading: `Document ${props.id}`,
+  setup: ({ props, state }) =>
+    Effect.gen(function* () {
+      const initialState = yield* Atom.get(state);
+      return {
+        heading: `Document ${props.id} (${initialState.tab})`,
+      };
     }),
 });
 

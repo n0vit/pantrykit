@@ -20,7 +20,7 @@ import {
   type PlaceScope,
   type PlaceShape,
 } from './place.ts';
-import type { ViewDef, ViewInstance } from './view.ts';
+import type { ControllerDef, ControllerInstance } from './controller.ts';
 
 const useIsomorphicLayoutEffect =
   typeof window !== 'undefined' ? React.useLayoutEffect : React.useEffect;
@@ -60,39 +60,39 @@ export const usePlaceScopeOption = (): Option.Option<PlaceScope> =>
   Option.fromUndefinedOr(React.useContext(PlaceContext));
 
 /**
- * Reads a materialized `ViewInstance` from the nearest `PlaceScope`.
+ * Reads a materialized `ControllerInstance` from the nearest `PlaceScope`.
  *
  * @stability experimental
  * @category hooks
- * @since 0.1.0
+ * @since 0.2.0
  */
-export const useView = <Params, Props, State, Value, R>(
-  view: ViewDef<Params, Props, State, Value, R>
-): ViewInstance<Props, State, Value> => {
+export const useController = <Params, Props, State, Value, R>(
+  controller: ControllerDef<Params, Props, State, Value, R>
+): ControllerInstance<Props, State, Value> => {
   const scope = usePlaceScope();
   return Option.getOrThrowWith(
-    scope.store.peek<ViewInstance<Props, State, Value>>(view.id),
-    () => new Error(`${view.name}: view is not open in the current place`)
+    scope.store.peek<ControllerInstance<Props, State, Value>>(controller.id),
+    () => new Error(`${controller.name}: controller is not open in the current place`)
   );
 };
 
 /**
- * Subscribes to a slice of the nearest view's `state` atom.
+ * Subscribes to a slice of the nearest controller's `state` atom.
  *
  * @stability experimental
  * @category hooks
- * @since 0.1.0
+ * @since 0.2.0
  */
-export const useViewState = <Params, Props, State, Value, R, A>(
-  view: ViewDef<Params, Props, State, Value, R>,
+export const useControllerState = <Params, Props, State, Value, R, A>(
+  controller: ControllerDef<Params, Props, State, Value, R>,
   selector: (state: State) => A
-): A => useAtomValue(useView(view).state, selector);
+): A => useAtomValue(useController(controller).state, selector);
 
 /**
  * Registers a `beforeClose` guard on the nearest `PlaceScope` ONLY while this component is
  * mounted and visible. Unmounting or hiding via `hide="unmount"` / React 19 `<Activity mode="hidden">`
  * removes the guard. For drafts or forms that must survive minimizing/hiding, register the guard
- * via `guardClose` in `defineView` `setup` (or `scope.beforeClose` directly on the `PlaceScope`).
+ * via `guardClose` in `defineController` `setup` (or `scope.beforeClose` directly on the `PlaceScope`).
  * The latest `guard` callback is invoked via a ref updated in a layout effect so changing closures
  * never re-registers.
  *
@@ -392,7 +392,7 @@ export interface PlaceHosts {
  */
 export const createHosts = <R, ER>(
   runtime: Atom.AtomRuntime<R, ER> & ([Place] extends [R] ? unknown : never),
-  resolve?: Resolver<R | AtomRegistry.AtomRegistry | CurrentPlace>
+  resolve?: Resolver<NoInfer<R> | AtomRegistry.AtomRegistry | CurrentPlace>
 ): PlaceHosts => {
   const byRegistry = new WeakMap<AtomRegistry.AtomRegistry, ReturnType<typeof createController>>();
   return {
@@ -528,7 +528,7 @@ const ActivePlaceHost = ({
 
 /**
  * Renders `children` inside the current opening of `(group, slot)` without a blank frame for
- * synchronous view setup. Changing `entry.serial` remounts the subtree cleanly.
+ * synchronous controller setup. Changing `entry.serial` remounts the subtree cleanly.
  *
  * @stability experimental
  * @category components

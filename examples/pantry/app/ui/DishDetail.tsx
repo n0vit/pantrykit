@@ -15,15 +15,16 @@ import {
   timesCooked,
 } from '../data/dishes.ts';
 import { Planner } from '../planner.ts';
-import { chosenDish, useEffectRunner, useMutation, useQuery } from '../runtime.ts';
+import { chosenDish, useEffectRunner, useMutation, useQuery, useRefresh } from '../runtime.ts';
 import { explain, Show } from './Show.tsx';
 
 export const DishDetail = ({ id }: { readonly id: DishId }) => {
   const dish = useQuery(getDish, id);
+  const refreshDish = useRefresh(getDish, id);
   const run = useEffectRunner();
   return (
     <section className="card detail" aria-label="Dish">
-      <Show result={dish} loading={<Outline id={id} />} onRetry={() => run(getDish.refresh(id))}>
+      <Show result={dish} loading={<Outline id={id} />} onRetry={refreshDish}>
         {(dish) => (
           <>
             <div className="title">

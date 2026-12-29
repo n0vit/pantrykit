@@ -1807,4 +1807,292 @@ describe('useForm & useSubmit (StrictMode)', () => {
     expect(decided2.name).toBe('Grace');
     expect(regCalls).toBe(4);
   });
+
+  it('useSubmit(bound) supports service-free saves, runners, typed options, inline bindSubmit stability, handle switches, and StrictMode/Activity', async () => {
+    class SaveSvc extends Context.Service<SaveSvc, { readonly prefix: string }>()('BoundSaveSvc') {}
+
+    // 1. R = never without run, with onSuccess / onFailure, and typed UseSubmitOptions preserving RE.
+    const successes: Array<string> = [];
+    const failures: Array<string> = [];
+    let submitRef!: ReturnType<typeof useSubmit<string, 'bad'>>;
+    let formRef!: FormApi<typeof Profile.Encoded, typeof Profile.Type>;
+
+    function Basic({ mode }: { readonly mode: 'ok' | 'fail' }) {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+      });
+      formRef = form;
+      // Inline bindSubmit on each render must keep submit identity stable.
+      const bound = form.bindSubmit((values) =>
+        mode === 'ok'
+          ? Effect.succeed(`saved:${values.name}`)
+          : Effect.fail('bad' as const)
+      );
+      const submit = useSubmit(bound, {
+        onSuccess: (v) => successes.push(v),
+        onFailure: (c) => failures.push(String(c)),
+      });
+      submitRef = submit;
+
+      // Type-level check: typed UseSubmitOptions<A, E, never, RE> retains RE.
+      const typedOpts: UseSubmitOptions<string, 'bad', never, 'RunnerErr'> = {
+        run: async () => Exit.fail('RunnerErr' as const),
+      };
+      const typedResult = useSubmit(bound, typedOpts);
+      expectTypeOf(typedResult.submit).returns.toEqualTypeOf<
+        Promise<
+          Exit.Exit<
+            string,
+            | 'bad'
+            | 'RunnerErr'
+            | import('./errors.ts').FormNotReady
+            | import('./errors.ts').FormInvalid
+            | import('./errors.ts').FormSaving
+          >
+        >
+      >();
+
+      return (
+        <button data-testid="go" onClick={submit.onSubmit}>
+          {submit.isSaving ? 'saving' : 'save'}
+        </button>
+      );
+    }
+
+    const basicView = render(
+      <RegistryProvider>
+        <Basic mode="ok" />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      const exit = await submitRef.submit();
+      expect(exit).toEqual(Exit.succeed('saved:Ada'));
+    });
+    expect(successes).toEqual(['saved:Ada']);
+
+    basicView.rerender(
+      <RegistryProvider>
+        <Basic mode="fail" />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      const exit = await submitRef.submit();
+      expect(Exit.isFailure(exit)).toBe(true);
+    });
+    expect(failures).toHaveLength(1);
+    void formRef;
+    basicView.unmount();
+
+    // 2. Service-requiring BoundSubmit accepts { run } and rejects omitting run.
+    const svcRunner: FormEffectRunner<SaveSvc, 'svc-runner-err'> = (eff) =>
+      Effect.runPromiseExit(Effect.provideService(eff, SaveSvc, { prefix: 'p:' }));
+    let svcResult!: string;
+    function WithSvc() {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Grace'), nickname: Option.some('Hopper') },
+      });
+      const bound = form.bindSubmit((v) =>
+        Effect.map(SaveSvc, (svc) => `${svc.prefix}${v.name}`)
+      );
+      const submit = useSubmit(bound, { run: svcRunner });
+      svcResult = submit.state._tag;
+      return (
+        <button
+          data-testid="svc-go"
+          onClick={() => {
+            void submit.submit().then((exit) => {
+              if (Exit.isSuccess(exit)) svcResult = exit.value;
+            });
+          }}
+        >
+          go
+        </button>
+      );
+    }
+    const svcView = render(
+      <RegistryProvider>
+        <WithSvc />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      screen.getByTestId('svc-go').click();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(svcResult).toBe('p:Grace');
+    svcView.unmount();
+
+    // 3. Inline form.bindSubmit + descendant useLayoutEffect([submit]) runs only once (no loop).
+    let loopCalls = 0;
+    function ChildTrigger({ submit }: { readonly submit: () => Promise<unknown> }) {
+      React.useLayoutEffect(() => {
+        void submit();
+      }, [submit]);
+      return null;
+    }
+    function InlineStable() {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+      });
+      const submit = useSubmit(
+        form.bindSubmit((v) =>
+          Effect.sync(() => {
+            loopCalls++;
+            return v.name;
+          })
+        )
+      );
+      return <ChildTrigger submit={submit.submit} />;
+    }
+    const stableView = render(
+      <RegistryProvider>
+        <InlineStable />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(loopCalls).toBe(1);
+    stableView.unmount();
+
+    // 4. Switching between two BoundSubmit handles on the same form uses the latest (even from descendant layout effect).
+    const events: Array<string> = [];
+    let switchSubmit!: () => Promise<unknown>;
+    function SwitchChild({
+      which,
+      fire,
+    }: {
+      readonly which: 'draft' | 'publish';
+      readonly fire: boolean;
+    }) {
+      React.useLayoutEffect(() => {
+        if (fire) void switchSubmit();
+      }, [which, fire]);
+      return null;
+    }
+    function Switcher({ which, fire = false }: { readonly which: 'draft' | 'publish'; readonly fire?: boolean }) {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+      });
+      const saveDraft = React.useMemo(
+        () => form.bindSubmit((v) => Effect.sync(() => events.push(`draft:${v.name}`))),
+        [form]
+      );
+      const publish = React.useMemo(
+        () => form.bindSubmit((v) => Effect.sync(() => events.push(`publish:${v.name}`))),
+        [form]
+      );
+      const { submit } = useSubmit(which === 'draft' ? saveDraft : publish);
+      switchSubmit = submit;
+      return <SwitchChild which={which} fire={fire} />;
+    }
+    const swView = render(
+      <RegistryProvider>
+        <Switcher which="draft" />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      swView.rerender(
+        <RegistryProvider>
+          <Switcher which="publish" fire={true} />
+        </RegistryProvider>
+      );
+    });
+    expect(events).toEqual(['publish:Ada']);
+    swView.unmount();
+
+    // 5. Switching between two different forms isolates lifetimes (old callback suppressed after switch).
+    const formA = Effect.runSync(
+      Form.make(Profile).pipe(
+        Effect.tap((f) =>
+          f.seed({ name: Option.some('AAA'), nickname: Option.some('aaa') })
+        ),
+        Effect.scoped
+      )
+    );
+    const formB = Effect.runSync(
+      Form.make(Profile).pipe(
+        Effect.tap((f) =>
+          f.seed({ name: Option.some('BBB'), nickname: Option.some('bbb') })
+        ),
+        Effect.scoped
+      )
+    );
+    const gateA = Deferred.makeUnsafe<string>();
+    const lifeEvents: Array<string> = [];
+    let activeSubmit!: () => Promise<unknown>;
+    function TwoForms({ target }: { readonly target: 'A' | 'B' }) {
+      const bound =
+        target === 'A'
+          ? formA.bindSubmit(() => Deferred.await(gateA))
+          : formB.bindSubmit(() => Effect.succeed('from-B'));
+      const { submit } = useSubmit(bound, {
+        onSuccess: (v) => lifeEvents.push(`${target}:${v}`),
+      });
+      activeSubmit = submit;
+      return null;
+    }
+    const twoView = render(
+      <RegistryProvider>
+        <TwoForms target="A" />
+      </RegistryProvider>
+    );
+    let pendingA!: Promise<unknown>;
+    act(() => {
+      pendingA = activeSubmit();
+    });
+    twoView.rerender(
+      <RegistryProvider>
+        <TwoForms target="B" />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      Deferred.doneUnsafe(gateA, Exit.succeed('from-A'));
+      await pendingA;
+    });
+    expect(lifeEvents).toEqual([]);
+    await act(async () => {
+      await activeSubmit();
+    });
+    expect(lifeEvents).toEqual(['B:from-B']);
+    twoView.unmount();
+
+    // 6. StrictMode replay + Activity hide/reveal suppresses stale callbacks from hidden stays.
+    const actGate = Deferred.makeUnsafe<string>();
+    const actEvents: Array<string> = [];
+    let actSubmit!: () => Promise<unknown>;
+    function ActEditor() {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Act'), nickname: Option.some('One') },
+      });
+      const { submit } = useSubmit(
+        form.bindSubmit(() => Deferred.await(actGate)),
+        { onSuccess: (v) => actEvents.push(v) }
+      );
+      actSubmit = submit;
+      return null;
+    }
+    function ActHost({ visible }: { readonly visible: boolean }) {
+      return (
+        <React.StrictMode>
+          <RegistryProvider>
+            <React.Activity mode={visible ? 'visible' : 'hidden'}>
+              <ActEditor />
+            </React.Activity>
+          </RegistryProvider>
+        </React.StrictMode>
+      );
+    }
+    const actView = render(<ActHost visible={true} />);
+    let hiddenCall!: Promise<unknown>;
+    act(() => {
+      hiddenCall = actSubmit();
+    });
+    actView.rerender(<ActHost visible={false} />);
+    await act(async () => {
+      Deferred.doneUnsafe(actGate, Exit.succeed('late'));
+      await hiddenCall;
+    });
+    expect(actEvents).toEqual([]);
+    actView.unmount();
+  });
 });

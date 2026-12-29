@@ -28,6 +28,7 @@ import {
   submitStateOf,
 } from './atoms.ts';
 import {
+  type BoundSubmit,
   type FieldApi,
   type FieldRef,
   type FormApi,
@@ -498,14 +499,33 @@ interface PendingLifetime {
   lifetime: SubmitLifetime;
 }
 
+const isBoundSubmit = (value: unknown): value is BoundSubmit<any, any, any> =>
+  typeof value === 'object' &&
+  value !== null &&
+  '~boundSubmit' in value &&
+  (value as { readonly '~boundSubmit'?: unknown })['~boundSubmit'] === true;
+
 /**
- * Binds `form.submit(save)` and `useSubmitState(form)` into a single React hook for `<form onSubmit={...}>`
- * and button handlers. Always resolves with an `Exit` and never rejects.
+ * Binds `form.submit(save)` (or a pre-bound `form.bindSubmit(save)` handle) and `useSubmitState(form)`
+ * into a single React hook for `<form onSubmit={...}>` and button handlers. Always resolves with an
+ * `Exit` and never rejects.
  *
  * @stability experimental
  * @category hooks
  * @since 0.2.0
  */
+export function useSubmit<A, E>(
+  bound: BoundSubmit<A, E, never>,
+  options?: Omit<UseSubmitOptions<A, E, never, never>, 'run'> & { readonly run?: never }
+): UseSubmitResult<A, E>;
+export function useSubmit<A, E, RE = never>(
+  bound: BoundSubmit<A, E, never>,
+  options: UseSubmitOptions<A, E, never, RE>
+): UseSubmitResult<A, E | RE>;
+export function useSubmit<A, E, R, RE = never>(
+  bound: BoundSubmit<A, E, R>,
+  options: UseSubmitOptions<A, E, R, RE> & { readonly run: FormEffectRunner<R, RE> }
+): UseSubmitResult<A, E | RE>;
 export function useSubmit<O, A, E>(
   form: FormBound & SubmitApi<O>,
   save: (value: O) => Effect.Effect<A, E, never>,
@@ -522,14 +542,32 @@ export function useSubmit<O, A, E, R, RE = never>(
   options: UseSubmitOptions<A, E, R, RE> & { readonly run: FormEffectRunner<R, RE> }
 ): UseSubmitResult<A, E | RE>;
 export function useSubmit<O, A, E, R = never, RE = never>(
-  form: FormBound & SubmitApi<O>,
-  save: (value: O) => Effect.Effect<A, E, R>,
-  options?: UseSubmitOptions<A, E, never, RE> | UseSubmitOptions<A, E, R, RE>
+  formOrBound: (FormBound & SubmitApi<O>) | BoundSubmit<A, E, R>,
+  saveOrOptions?:
+    | ((value: O) => Effect.Effect<A, E, R>)
+    | UseSubmitOptions<A, E, never, RE>
+    | UseSubmitOptions<A, E, R, RE>,
+  maybeOptions?: UseSubmitOptions<A, E, never, RE> | UseSubmitOptions<A, E, R, RE>
 ): UseSubmitResult<A, E | RE> {
+  const bound = isBoundSubmit(formOrBound)
+    ? (formOrBound as BoundSubmit<A, E, R>)
+    : undefined;
+  const form = bound !== undefined ? bound.form : (formOrBound as FormBound & SubmitApi<O>);
+  const save =
+    bound !== undefined ? undefined : (saveOrOptions as (value: O) => Effect.Effect<A, E, R>);
+  const options =
+    bound !== undefined
+      ? (saveOrOptions as
+          | UseSubmitOptions<A, E, never, RE>
+          | UseSubmitOptions<A, E, R, RE>
+          | undefined)
+      : maybeOptions;
+
   const state = useSubmitState(form);
   const slot = useMemo(
     () => ({
       form,
+      bound,
       lifetime: { active: true } as SubmitLifetime,
       pending: undefined as Array<PendingLifetime> | undefined,
       save,
@@ -540,6 +578,7 @@ export function useSubmit<O, A, E, R = never, RE = never>(
     [form]
   );
   useIsomorphicInsertionEffect(() => {
+    slot.bound = bound;
     slot.save = save;
     slot.run = options?.run;
     slot.onSuccess = options?.onSuccess;
@@ -565,6 +604,7 @@ export function useSubmit<O, A, E, R = never, RE = never>(
   > => {
     const {
       form: capturedForm,
+      bound: capturedBound,
       save: capturedSave,
       run: capturedRun,
       onSuccess: capturedOnSuccess,
@@ -585,7 +625,10 @@ export function useSubmit<O, A, E, R = never, RE = never>(
     type SubmitExit = Exit.Exit<A, E | RE | FormNotReady | FormInvalid | FormSaving>;
     let promise: Promise<SubmitExit>;
     try {
-      const eff = capturedForm.submit((value) => capturedSave(value));
+      const eff =
+        capturedBound !== undefined
+          ? capturedBound.run
+          : (capturedForm as FormBound & SubmitApi<O>).submit((value) => capturedSave!(value));
       const raw =
         capturedRun !== undefined
           ? (capturedRun as FormEffectRunner<R, RE>)(eff)

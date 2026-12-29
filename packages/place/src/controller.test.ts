@@ -1,19 +1,19 @@
 import { describe, expect, it } from '@effect/vitest';
 import { BigDecimal, Data, DateTime, Effect, Exit, HashMap, HashSet, Option, Schema, Scope } from 'effect';
 import { Atom, AtomRegistry } from 'effect/reactivity';
-import { defineGroup, defineView, guardClose, Place, whenActive } from './index.ts';
+import { defineController, defineGroup, guardClose, Place, whenActive } from './index.ts';
 
 const DocParams = Schema.Struct({
   id: Schema.String,
   tab: Schema.Literals(['details', 'history']),
 });
 
-describe('defineView and whenActive', () => {
+describe('defineController and whenActive', () => {
   it.effect('splits props/state locally, preserves state while hidden, and cleans up setup scope on close', () => {
     const Windows = defineGroup('window');
     let setupRuns = 0;
     let cleanedUp = false;
-    const DocView = defineView('DocView', {
+    const DocController = defineController('DocController', {
       params: DocParams,
       props: ['id'],
       setup: ({ props }) =>
@@ -31,18 +31,18 @@ describe('defineView and whenActive', () => {
 
     const registry = AtomRegistry.make();
     return Effect.gen(function* () {
-      expect(DocView.key({ id: '7', tab: 'details' })).toBe(
-        DocView.key({ id: '7', tab: 'history' })
+      expect(DocController.key({ id: '7', tab: 'details' })).toBe(
+        DocController.key({ id: '7', tab: 'history' })
       );
-      expect(DocView.key({ id: '7', tab: 'details' })).not.toBe(
-        DocView.key({ id: '9', tab: 'details' })
+      expect(DocController.key({ id: '7', tab: 'details' })).not.toBe(
+        DocController.key({ id: '9', tab: 'details' })
       );
 
       const scope = yield* Windows.open('doc-7', '7');
-      const inst1 = yield* DocView.open(scope, { id: '7', tab: 'details' }).pipe(
+      const inst1 = yield* DocController.open(scope, { id: '7', tab: 'details' }).pipe(
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
       );
-      const inst2 = yield* DocView.open(scope, { id: '7', tab: 'history' }).pipe(
+      const inst2 = yield* DocController.open(scope, { id: '7', tab: 'history' }).pipe(
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
       );
       expect(inst2).toBe(inst1);
@@ -62,7 +62,7 @@ describe('defineView and whenActive', () => {
 
   it.effect('keeps urlState synced with URL atom and drops stale writes after navigation or close', () => {
     const Pages = defineGroup('page', { exclusive: true });
-    const DocView = defineView('DocView', {
+    const DocController = defineController('DocController', {
       params: DocParams,
       props: ['id'],
       setup: () => Effect.succeed('ok'),
@@ -80,7 +80,7 @@ describe('defineView and whenActive', () => {
 
     return Effect.gen(function* () {
       const scope1 = yield* Pages.open('doc', '1');
-      const inst1 = yield* DocView.open(
+      const inst1 = yield* DocController.open(
         scope1,
         { id: '1', tab: 'details' },
         Option.some(trackedUrl)
@@ -140,7 +140,7 @@ describe('defineView and whenActive', () => {
   it.effect('Scope finalizers inside setup run even if scope closes immediately', () => {
     const Windows = defineGroup('window');
     let released = false;
-    const DocView = defineView('Immediate', {
+    const DocController = defineController('Immediate', {
       params: DocParams,
       props: ['id'],
       setup: ({ scope }) =>
@@ -154,7 +154,7 @@ describe('defineView and whenActive', () => {
     const registry = AtomRegistry.make();
     return Effect.gen(function* () {
       const scope = yield* Windows.open('x');
-      yield* DocView.open(scope, { id: 'x', tab: 'details' }).pipe(
+      yield* DocController.open(scope, { id: 'x', tab: 'details' }).pipe(
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
       );
       yield* Windows.close('x');
@@ -162,18 +162,18 @@ describe('defineView and whenActive', () => {
     }).pipe(Effect.provide(Place.layer));
   });
 
-  it.effect('rejects ViewDef.open on key mismatch and encodes undefined, null, bigint, and custom keys', () => {
+  it.effect('rejects ControllerDef.open on key mismatch and encodes undefined, null, bigint, and custom keys', () => {
     const Windows = defineGroup('window');
     const MixedParams = Schema.Struct({
       id: Schema.Any,
       tab: Schema.String,
     });
-    const MixedView = defineView('MixedView', {
+    const MixedController = defineController('MixedController', {
       params: MixedParams,
       props: ['id'],
       setup: ({ props }) => Effect.succeed(props.id),
     });
-    const CustomKeyView = defineView('CustomKeyView', {
+    const CustomKeyController = defineController('CustomKeyController', {
       params: DocParams,
       props: ['id'],
       key: (props) => `custom:${props.id}`,
@@ -181,20 +181,20 @@ describe('defineView and whenActive', () => {
     });
     const registry = AtomRegistry.make();
     return Effect.gen(function* () {
-      expect(MixedView.key({ id: undefined, tab: 'a' })).not.toBe(
-        MixedView.key({ id: null, tab: 'a' })
+      expect(MixedController.key({ id: undefined, tab: 'a' })).not.toBe(
+        MixedController.key({ id: null, tab: 'a' })
       );
-      expect(MixedView.key({ id: 123n, tab: 'a' })).not.toBe(
-        MixedView.key({ id: '123', tab: 'a' })
+      expect(MixedController.key({ id: 123n, tab: 'a' })).not.toBe(
+        MixedController.key({ id: '123', tab: 'a' })
       );
-      expect(CustomKeyView.key({ id: '7', tab: 'details' })).toBe('custom:7');
+      expect(CustomKeyController.key({ id: '7', tab: 'details' })).toBe('custom:7');
 
       const scope = yield* Windows.open('doc-1', '1');
-      yield* CustomKeyView.open(scope, { id: '1', tab: 'details' }).pipe(
+      yield* CustomKeyController.open(scope, { id: '1', tab: 'details' }).pipe(
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
       );
       const mismatch = yield* Effect.exit(
-        CustomKeyView.open(scope, { id: '2', tab: 'details' }).pipe(
+        CustomKeyController.open(scope, { id: '2', tab: 'details' }).pipe(
           Effect.provideService(AtomRegistry.AtomRegistry, registry)
         )
       );
@@ -207,12 +207,12 @@ describe('defineView and whenActive', () => {
       id: Schema.Any,
       tab: Schema.String,
     });
-    const MixedView = defineView('MixedKeyView', {
+    const MixedController = defineController('MixedKeyController', {
       params: MixedParams,
       props: ['id'],
       setup: ({ props }) => Effect.succeed(props.id),
     });
-    const keyOf = (id: unknown) => MixedView.key({ id, tab: 'a' });
+    const keyOf = (id: unknown) => MixedController.key({ id, tab: 'a' });
 
     expect(keyOf(new Set([1]))).not.toBe(keyOf(new Set([2])));
     expect(keyOf(new Set([1, 2]))).toBe(keyOf(new Set([2, 1])));
@@ -304,10 +304,10 @@ describe('defineView and whenActive', () => {
     stop();
   });
 
-  it.effect('setup mount keeps view-scoped atoms alive across unmounted readers and unmounts on close', () => {
+  it.effect('setup mount keeps controller-scoped atoms alive across unmounted readers and unmounts on close', () => {
     const Windows = defineGroup('window');
     let finalizers = 0;
-    const LangView = defineView('LangView', {
+    const LangController = defineController('LangController', {
       params: DocParams,
       props: ['id'],
       setup: ({ mount }) =>
@@ -331,7 +331,7 @@ describe('defineView and whenActive', () => {
     );
     return Effect.gen(function* () {
       const scope = yield* Windows.open('doc-1');
-      const inst = yield* LangView.open(scope, { id: '1', tab: 'details' }).pipe(
+      const inst = yield* LangController.open(scope, { id: '1', tab: 'details' }).pipe(
         Effect.provideService(AtomRegistry.AtomRegistry, registry)
       );
 
@@ -356,10 +356,87 @@ describe('defineView and whenActive', () => {
     }).pipe(Effect.provide(Place.layer));
   });
 
+  it.effect('setup provides AtomRegistry natively for Atom.get/set/update/refresh/mount without leaking R', () => {
+    const Windows = defineGroup('window');
+    let derivedRuns = 0;
+    let finalizers = 0;
+    const NativeAtomController = defineController('NativeAtomController', {
+      params: DocParams,
+      props: ['id'],
+      setup: ({ state }) =>
+        Effect.gen(function* () {
+          const initialState = yield* Atom.get(state);
+          const localAtom = Atom.make('initial');
+          yield* Atom.mount(localAtom);
+          yield* Atom.set(localAtom, 'updated');
+          yield* Atom.update((s: string) => `${s}!`)(localAtom);
+          const derivedAtom = Atom.readable((get) => {
+            derivedRuns++;
+            get.addFinalizer(() => {
+              finalizers++;
+            });
+            return `${get(localAtom)}#${derivedRuns}`;
+          });
+          yield* Atom.mount(derivedAtom);
+          const beforeRefresh = yield* Atom.get(derivedAtom);
+          const finalizersBeforeRefresh = finalizers;
+          yield* Atom.refresh(derivedAtom);
+          const afterRefresh = yield* Atom.get(derivedAtom);
+          return {
+            initialState,
+            localAtom,
+            derivedAtom,
+            beforeRefresh,
+            afterRefresh,
+            finalizersBeforeRefresh,
+          };
+        }),
+    });
+    // Type-level check: AtomRegistry is satisfied inside setup, so ControllerDef R is never.
+    const _noRegistryReq: typeof NativeAtomController extends import('./controller.ts').ControllerDef<
+      any,
+      any,
+      any,
+      any,
+      never
+    >
+      ? true
+      : never = true;
+    void _noRegistryReq;
+
+    const registry = AtomRegistry.make();
+    const flushMicrotasks = Effect.promise(
+      () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+    );
+    return Effect.gen(function* () {
+      const scope = yield* Windows.open('doc-native');
+      const inst = yield* NativeAtomController.open(scope, { id: '1', tab: 'history' }).pipe(
+        Effect.provideService(AtomRegistry.AtomRegistry, registry)
+      );
+      expect(inst.value.initialState).toEqual({ tab: 'history' });
+      expect(registry.get(inst.value.localAtom)).toBe('updated!');
+      expect(inst.value.beforeRefresh).toBe('updated!#1');
+      expect(inst.value.afterRefresh).toBe('updated!#2');
+      expect(inst.value.finalizersBeforeRefresh).toBe(0);
+      expect(finalizers).toBe(1);
+
+      // Stays mounted across unmounted readers until the place closes.
+      const stop = registry.subscribe(inst.value.localAtom, () => {}, { immediate: true });
+      stop();
+      yield* flushMicrotasks;
+      expect(registry.get(inst.value.localAtom)).toBe('updated!');
+
+      yield* Windows.close('doc-native');
+      yield* flushMicrotasks;
+      expect(finalizers).toBe(2);
+      expect(registry.get(inst.value.localAtom)).toBe('initial');
+    }).pipe(Effect.provide(Place.layer));
+  });
+
   it.effect('setup mount cleans up already-mounted atoms when setup fails midway', () => {
     const Windows = defineGroup('window');
     let cleanedUp = 0;
-    const FailingView = defineView('FailingView', {
+    const FailingController = defineController('FailingController', {
       params: DocParams,
       props: ['id'],
       setup: ({ mount }) =>
@@ -382,7 +459,7 @@ describe('defineView and whenActive', () => {
     return Effect.gen(function* () {
       const scope = yield* Windows.open('doc-fail');
       const exit = yield* Effect.exit(
-        FailingView.open(scope, { id: '1', tab: 'details' }).pipe(
+        FailingController.open(scope, { id: '1', tab: 'details' }).pipe(
           Effect.provideService(AtomRegistry.AtomRegistry, registry)
         )
       );

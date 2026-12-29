@@ -4,6 +4,45 @@
 
 ---
 
+## Architecture: Hooks vs. Controllers
+
+Source: https://pantrykit.novlabs.cc/docs/architecture/
+
+PantryKit follows an **Effect-first, UI-flexible** architecture. Whether you write a single-file React CRUD screen or separate orchestration into a headless controller, both styles run on the exact same React-free Effect engines (`@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, `@pantrykit/place`).
+
+### MVVM / Controller mental model
+
+| Layer | PantryKit primitive | Responsibility |
+| --- | --- | --- |
+| **Model** | `Api.service` (`Data.query` / `Data.mutation`), `FormSchema` / `FormModel`, domain services | Caching, invalidation tags, serial lanes, validation schemas, and business rules |
+| **Controller** | `defineController` (`@pantrykit/place`) | Opening-scoped orchestration: `Form.make`, `form.sourceStream`, `guardClose`, service-bound `form.bindSubmit`, and derived reactive graphs |
+| **View** | React components + hooks (`useQuery`, `useRefresh`, `useSubmit`, `useTextField`, `useController`) | Rendering, loading/error states, inline form readiness, and DOM event handling |
+
+### Two styles, one engine
+
+| Aspect | Component-driven (Hooks) | Controller-driven (`defineController` + `useController`) |
+| --- | --- | --- |
+| Best for | Fast CRUD screens, standalone components without `@pantrykit/place` | Windows, drawers, wizards, multi-step editors, screens using `<Activity>` hide/reveal |
+| Form lifecycle | `useForm(schema, { source })` tied to component lifetime | `Form.make(schema)` + `form.sourceStream(query.watch(id))` tied to `PlaceScope` |
+| Close guards | `useBeforeClose(guard)` (mounted/visible-only) | `guardClose(guard)` in `setup` (stays active when minimized) |
+| Submitting | `useSubmit(form, save, { run: useEffectRunner() })` | `form.bindSubmit(saveWithServices)` in `setup` → `useSubmit(ctrl.submit)` in React |
+| Reads & retries | `useQuery(op, key)` + `useRefresh(op, key)` | Same direct `useQuery(op, key)` + `useRefresh(op, key)` (cache deduplicates automatically) |
+| Headless testing | Requires React / Testing Library | Test `inst.value.form` and `yield* inst.value.submit.run` directly in Effect |
+
+### Canonical controller + hooks example
+
+`defineController` provides `Scope.Scope`, `CurrentPlace`, and `AtomRegistry.AtomRegistry` in `setup`'s Effect context. Bind services once in `setup`, stream server snapshots into the form via `form.sourceStream`, protect drafts with `guardClose`, and pass `ctrl.submit` directly to `useSubmit(ctrl.submit)` in React.
+
+### Choosing state primitives inside `setup`
+
+- **URL or shared screen parameters (`tab`, `filter`)** → use the built-in `state` `Atom.Writable<State>` managed by `defineController`.
+- **Private local UI state in a controller** → use `AtomRef.make(...)` (no `AtomRegistry` needed) and read it in React with `useAtomRef` / `useAtomRefPropValue`.
+- **Derived reactive graphs (`Atom.readable`, `atomFrom`, `whenActive`)** → `AtomRegistry` is already in `setup`'s Effect context, so `Atom.get`, `Atom.set`, `Atom.update`, `Atom.refresh`, and `Atom.mount` work natively (and the synchronous `mount(atom)` helper remains available when you prefer not to yield).
+- **Server reads & inline retries** → call `useQuery(query, id)` and `useRefresh(query, id)` directly in React instead of mirroring server data into an extra atom.
+- **Submit readiness vs. run progress** → `SubmitState` (`NotReady | Clean | Checking | Invalid | Ready | Saving`) covers most forms, including while a mutation waits in a `serial` queue. Reach for `RunResult` (`useActive` / `syncPlaceRuns`) only when you need inline queue/progress/error UI beyond `Saving`.
+
+---
+
 ## Comparisons & FAQ
 
 Source: https://pantrykit.novlabs.cc/docs/comparisons/
@@ -47,7 +86,7 @@ Standard routers and modal booleans (`const [open, setOpen] = useState(false)`) 
 | --- | --- | --- |
 | Lifecycle states | Explicit `open` (visible), `hidden` (`<Activity>` or unmounted), `closed` (disposed `Scope`) | Usually binary mounted / unmounted |
 | Close guards when minimized | `guardClose` lives on `PlaceScope` and stays active even when hidden | Lost once component unmounts |
-| Identity vs. UI state | `defineView` separates immutable `props` (re-key to change) from mutable `state` (e.g. active tab) | Mixed together in component props/state |
+| Identity vs. UI state | `defineController` separates immutable `props` (re-key to change) from mutable `state` (e.g. active tab) | Mixed together in component props/state |
 | Background mutation presence | `placeRunsPlugin` + `syncPlaceRuns(Data)` stamp origin, cancel on close, and quiet toasts while visible | Manual tracking per modal |
 
 ### FAQ
@@ -332,6 +371,7 @@ Call `bind(Data, runtime)` once per app to build typed React hooks and atom buil
 | Helper | Signature & notes |
 | --- | --- |
 | `useQuery(op, key?, opts?)` | Subscribes to `query`, `seeded`, or `live`. Pass `Option.none()` to pause fetching; `{ keepPrevious?: boolean, onNone?: 'reset' \| 'keep' }` bridges key switches (`keepPrevious` keeps prior data with `waiting: true`) and controls `Option.none()` handling (`onNone: 'keep'` preserves the last settled `Success` or `Failure` result with `waiting: false`). |
+| `useRefresh(op, key?)` | Returns a stable callback forcing a refresh of a `query` or `pull` at `key` (supports `void`, plain `K`, or `Option.Option<K>` — `None` returns `Exit.succeed(Option.none())`). Always resolves with `Exit` and never rejects. |
 | `usePull(op, key?, opts?)` | Subscribes to `Data.pull` and returns `{ result, items, done, pulling, pull, refresh }`. |
 | `useMutation(op, opts?)` | Starts detached runs by default (`cancelOnUnmount?: boolean`, `showsRun?: boolean`). Returns `{ start, run, state, pending }`. `start` resolves with `Effect.Exit` and never rejects. |
 | `atomOf(op, key?)` | Stable Effect Atom backed by a fixed cache entry. |
@@ -445,9 +485,11 @@ Source: https://pantrykit.novlabs.cc/docs/form/fields-and-lifecycle/
 
 - `form.seed(input)`: initializes both `input` and `initial` from a form-encoded value (fails with `FormAlreadySeeded` if already seeded).
 - `form.source(value)`: adopts a domain snapshot from the server, preserving local edits under `merge: 'keepLocalEdit'`.
+- `form.sourceStream(stream)`: consumes a `Stream` of `AsyncResult<O, unknown>` (such as `query.watch(id)`) or raw domain values `O` inside the caller's `Scope`, forwarding successes to `source` and failures (including stream errors) to `sourceFailed`.
 - `form.edit(field, value)` / `form.editMany(writes)`: updates one or many fields in one revision.
 - `form.serverIssues(issues)`: attaches backend validation objections without blocking retries.
 - `form.submit(save)`: waits for running async checks, decodes against the domain schema, marks submit state `Saving`, and runs `save(domainValue)`.
+- `form.bindSubmit(save)`: returns a pre-bound `BoundSubmit` handle (`{ form, run }`) that can be passed directly to `useSubmit(bound)` in React or yielded via `bound.run` in Effect tests.
 - `form.commit(saved)` / `form.commitAt(field, next)`: updates `initial` after accepted writes so saved edits read clean while unsubmitted edits stay dirty.
 - `form.decide`: resolves checks and validates without executing a save handler.
 - `form.reset`: reverts edits back to `initial` (fails with `FormSaving` while saving).
@@ -488,7 +530,7 @@ React bindings subscribe to individual path topics (`value`, `initial`, `rejecte
 | Hook | Purpose |
 | --- | --- |
 | `useForm(schema, options?)` | Creates and manages a scoped `FormApi` inside a React component, safe under React 19 `StrictMode` and `<Activity>` hide/reveal cycles. Auto-seeds `FormSchema.empty(schema)` unless `initial` (`I \| 'unseeded'`) or `source` (`AsyncResult<O, unknown> \| Option<O>`) is passed. |
-| `useSubmit(form, save, options?)` | Binds `form.submit(save)` and `useSubmitState(form)` into `{ state, isSaving, canSubmit, submit, onSubmit }`. Accepts optional `{ run, onSuccess, onFailure }` (`run` matches `useEffectRunner()` / `usePlaceRunner()`). Always resolves with `Exit` and never rejects. |
+| `useSubmit(form, save, options?)` / `useSubmit(bound, options?)` | Binds `form.submit(save)` (or a pre-bound `form.bindSubmit(save)` handle) and `useSubmitState(form)` into `{ state, isSaving, canSubmit, submit, onSubmit }`. Accepts optional `{ run, onSuccess, onFailure }` (`run` matches `useEffectRunner()` / `usePlaceRunner()`). Always resolves with `Exit` and never rejects. |
 | `useField(field)` | Combined convenience hook returning `UseFieldResult<A>`: grouped slices (`result`, `status`, `meta`, `actions`) plus flat properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`, `set`, `update`, `blur`, `reset`). Re-renders whenever value, visible issues, or status changes. |
 | `useFieldValue(field)` | Returns `[value: Option<A>, isLoading: boolean]`. |
 | `useFieldResult(field)` | Returns `AsyncResult<A, unknown>` for the field. |
@@ -572,9 +614,9 @@ Full-form submit forces users to finish every row before anything can be saved, 
 
 ---
 
-## Groups, Guards & Views
+## Groups, Guards & Controllers
 
-Source: https://pantrykit.novlabs.cc/docs/place/groups-and-views/
+Source: https://pantrykit.novlabs.cc/docs/place/groups-and-controllers/
 
 ### Mental model: open, hidden, closed
 
@@ -584,7 +626,7 @@ Every UI opening (window, drawer, modal, or exclusive page) moves through three 
 - **Hidden (minimized / inactive):** UI is hidden via React 19 `<Activity mode="hidden">` (preserving DOM and state) or unmounted (`hide="unmount"`), **but the `PlaceScope` stays alive** — `PlaceStore` data and `guardClose` protections continue working in the background.
 - **Closed:** `owner` `Scope` is disposed, resources clean up, and any `@pantrykit/data` runs started with `cancelOnClose: true` are interrupted.
 
-Inside `defineView`, split **immutable identity `props`** (e.g. document `id` — changing it means opening a different view) from **mutable `state`** (e.g. active `tab` — updating it keeps the same `PlaceScope` and `serial`).
+Inside `defineController`, split **immutable identity `props`** (e.g. document `id` — changing it means opening a different controller) from **mutable `state`** (e.g. active `tab` — updating it keeps the same `PlaceScope` and `serial`).
 
 ### Canonical example
 
@@ -609,18 +651,19 @@ Every opening receives a `PlaceScope` containing:
 | `isClosed()` / `onClose(fn)` | Checks or listens synchronously for opening disposal. |
 | `beforeClose(guard)` | Registers a `CloseGuard` (`() => boolean \| Effect<boolean>`). Returning `false` vetoes `requestClose` and exclusive `requestOpen`. |
 
-### Scoped views (`defineView`)
+### Scoped controllers (`defineController`)
 
-`defineView(name, { params, props, key?, setup })` separates immutable identity `props` from mutable `state` (backed by an `Atom.Writable<State>` — either local or synced with a URL atom):
+`defineController(name, { params, props, key?, setup })` separates immutable identity `props` from mutable `state` (backed by an `Atom.Writable<State>` — either local or synced with a URL atom):
 
-- Update mutable `state` (such as switching `tab` from `'details'` to `'history'`) through `AtomRegistry` (`registry.set(view.state, next)`) or a React atom setter; the `PlaceScope` and `serial` stay unchanged.
-- To switch identity `props` (such as opening a different `id`), open a new slot or replace the existing opening keyed by `DocView.key(params)` (`Windows.open(slot, DocView.key(params))`) before calling `DocView.open(scope, params)`. Reusing the same `PlaceScope` with a different identity defects loudly.
+- `setup` receives `Scope.Scope`, `CurrentPlace`, and `AtomRegistry.AtomRegistry` in its Effect context, so `Atom.get`, `Atom.set`, `Atom.update`, `Atom.refresh`, and `Atom.mount` work natively without passing `registry` manually.
+- Update mutable `state` (such as switching `tab` from `'details'` to `'history'`) through `Atom.set` / `AtomRegistry` (`registry.set(ctrl.state, next)`) or a React atom setter; the `PlaceScope` and `serial` stay unchanged.
+- To switch identity `props` (such as opening a different `id`), open a new slot or replace the existing opening keyed by `DocController.key(params)` (`Windows.open(slot, DocController.key(params))`) before calling `DocController.open(scope, params)`. Reusing the same `PlaceScope` with a different identity defects loudly.
 - Use `guardClose(guard)` inside `setup` so close guards live for the entire opening lifetime, even when minimized.
-- Use `mount(atom)` inside `setup({ props, state, scope, registry, mount })` to mount a view-scoped atom in `registry` synchronously for the lifetime of `PlaceScope` and unmount it automatically on close, so view state survives tab switches or unmounted readers without leaking.
+- For private non-URL local state inside a controller, prefer `AtomRef.make(...)` (with `useAtomRef` in React). For derived atom graphs (`Atom.readable`, `atomFrom`, `whenActive`), use `Atom.mount(atom)` or `mount(atom)` inside `setup({ props, state, scope, registry, mount })` so they stay mounted for the `PlaceScope` lifetime and unmount automatically on close.
 
 ### Gating reactive atoms (`whenActive`)
 
-`whenActive(active, source, fallback)` gates an `Atom` by a boolean activity atom so hidden views stop recomputing expensive derived atoms until revealed again.
+`whenActive(active, source, fallback)` gates an `Atom` by a boolean activity atom so hidden controllers stop recomputing expensive derived atoms until revealed again.
 
 When gating a key-driven `@pantrykit/data` `atomFrom` whose key can change in the same update that deactivates a section, gate the key atom before passing it to `atomFrom` instead:
 
@@ -654,11 +697,11 @@ If `createHosts`'s resolver fails (`died`), `<PlaceHost>` clears the failed reso
 
 | Hook / helper | Purpose |
 | --- | --- |
-| `createHosts(runtime, openView)` | Creates host manager binding `Place.layer` and view opening effects synchronously. |
+| `createHosts(runtime, openController)` | Creates host manager binding `Place.layer` and controller opening effects synchronously. |
 | `usePlaceScope()` / `usePlaceScopeOption()` | Reads the nearest `<PlaceHost>`'s `PlaceScope`. |
-| `useView(viewDef)` | Reads the materialized `ViewInstance` (`props`, `state`, `value`) from the nearest scope. |
-| `useViewState(viewDef, selector)` | Subscribes to a slice of the view's `state` atom. |
-| `useBeforeClose(guard)` | Registers a close guard while the component stays mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`). For drafts that must survive minimizing, use `guardClose` in `defineView` `setup`. |
+| `useController(controllerDef)` | Reads the materialized `ControllerInstance` (`props`, `state`, `value`) from the nearest scope. |
+| `useControllerState(controllerDef, selector)` | Subscribes to a slice of the controller's `state` atom. |
+| `useBeforeClose(guard)` | Registers a close guard while the component stays mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`). For drafts that must survive minimizing, use `guardClose` in `defineController` `setup`. |
 | `usePlaceRunner(runner)` | Runs Effects inside `CurrentPlace` for the nearest opening. |
 | `usePlaceMutation(mutation, opts?)` | Wraps `@pantrykit/data/react`'s `useMutation(...)` to stamp `origin: scope.origin` and apply `cancelOnClose` without coupling `@pantrykit/place/react` to `@pantrykit/data`. |
 

@@ -818,4 +818,112 @@ describe('react', () => {
     expect(view.getByTestId('val').textContent).toBe('val-1');
     view.unmount();
   });
+
+  it('useRefresh handles void keys, keyed queries, Option keys, Data.pull, stable identity, and descendant layout effects', async () => {
+    class Data extends Api.service<Data>()('RefreshData', policy) {}
+    const counts = new Map<string, number>();
+    let allCount = 0;
+    const all = Data.query('all', {
+      fetch: () => Effect.sync(() => ++allCount),
+    });
+    const get = Data.query('get', {
+      fetch: (id: string) =>
+        Effect.sync(() => {
+          const next = (counts.get(id) ?? 0) + 1;
+          counts.set(id, next);
+          return `${id}#${next}`;
+        }),
+    });
+    let feedOpens = 0;
+    const feed = Data.pull('feed', {
+      open: (prefix: string) => {
+        const open = ++feedOpens;
+        return Stream.make(`${prefix}-open${open}`);
+      },
+    });
+
+    const runtime = Atom.runtime(Data.layer);
+    const hooks = bind(Data, runtime);
+    const registry = AtomRegistry.make();
+
+    let refreshAll!: () => Promise<Exit.Exit<number, never>>;
+    let refreshKeyed!: () => Promise<Exit.Exit<string, never>>;
+    let refreshOpt!: () => Promise<Exit.Exit<Option.Option<string>, never>>;
+    let refreshFeed!: () => Promise<Exit.Exit<{ readonly items: ReadonlyArray<string>; readonly done: boolean }, never>>;
+    const seenKeyed: Array<() => Promise<unknown>> = [];
+    const layoutResults: Array<Exit.Exit<string, never>> = [];
+
+    const Child = ({ id, trigger }: { readonly id: string; readonly trigger: boolean }) => {
+      React.useLayoutEffect(() => {
+        if (trigger) {
+          void refreshKeyed().then((exit) => layoutResults.push(exit));
+        }
+      }, [id, trigger]);
+      return null;
+    };
+
+    const View = ({
+      id,
+      optId,
+      trigger = false,
+    }: {
+      readonly id: string;
+      readonly optId: Option.Option<string>;
+      readonly trigger?: boolean;
+    }) => {
+      hooks.useQuery(get, id);
+      refreshAll = hooks.useRefresh(all);
+      refreshKeyed = hooks.useRefresh(get, id);
+      refreshOpt = hooks.useRefresh(get, optId);
+      refreshFeed = hooks.useRefresh(feed, 'p');
+      seenKeyed.push(refreshKeyed);
+      return (
+        <>
+          <button data-testid="refresh-btn" onClick={refreshKeyed}>
+            Refresh
+          </button>
+          <Child id={id} trigger={trigger} />
+        </>
+      );
+    };
+
+    const view = render(
+      <RegistryContext.Provider value={registry}>
+        <View id="a" optId={Option.none()} />
+      </RegistryContext.Provider>
+    );
+    await settle();
+
+    expect(await refreshAll()).toEqual(Exit.succeed(1));
+    expect(await refreshAll()).toEqual(Exit.succeed(2));
+    expect(await refreshKeyed()).toEqual(Exit.succeed('a#2'));
+    expect(await refreshOpt()).toEqual(Exit.succeed(Option.none()));
+    expect(counts.get('b')).toBeUndefined();
+
+    // Button click calls refresh directly without type mismatch.
+    await act(async () => {
+      view.getByTestId('refresh-btn').click();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(counts.get('a')).toBe(3);
+
+    // Changing key keeps callback identity stable and updates before descendant useLayoutEffect.
+    await act(async () => {
+      view.rerender(
+        <RegistryContext.Provider value={registry}>
+          <View id="b" optId={Option.some('c')} trigger={true} />
+        </RegistryContext.Provider>
+      );
+    });
+    await settle();
+    expect(seenKeyed.every((fn) => fn === seenKeyed[0])).toBe(true);
+    expect(layoutResults).toHaveLength(1);
+    expect(Exit.isSuccess(layoutResults[0]!) && layoutResults[0]!.value).toMatch(/^b#/);
+    expect(await refreshOpt()).toEqual(Exit.succeed(Option.some('c#1')));
+
+    // Works on Data.pull as well.
+    expect(await refreshFeed()).toEqual(Exit.succeed({ items: ['p-open1'], done: false }));
+    expect(await refreshFeed()).toEqual(Exit.succeed({ items: ['p-open2'], done: false }));
+    view.unmount();
+  });
 });

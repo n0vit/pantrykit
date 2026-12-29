@@ -51,6 +51,7 @@ export {
 export {
   applyFact,
   BindingKey,
+  type BoundSubmit,
   type DraftApi,
   type ExternalBinding,
   type FieldApi,

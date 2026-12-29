@@ -30,20 +30,22 @@ export const lifecycle = Effect.gen(function* () {
 }).pipe(Effect.provide(Place.layer));`;
 
 export const placeViewsTab = `import { Effect, Schema } from 'effect';
-import { defineView, guardClose } from '@pantrykit/place';
+import { Atom } from 'effect/reactivity';
+import { defineController, guardClose } from '@pantrykit/place';
 
-export const DocView = defineView('DocView', {
+export const DocController = defineController('DocController', {
   params: Schema.Struct({
     id: Schema.String,
     tab: Schema.Literals(['details', 'history']),
   }),
   props: ['id'], // identity: changing tab reuses the same scope
-  setup: ({ props }) =>
+  setup: ({ props, state }) =>
     Effect.gen(function* () {
+      const initial = yield* Atom.get(state); // AtomRegistry is in setup's context
       const dirty = { current: false };
       // Scoped to opening lifetime (survives hide="unmount" and "activity")
       yield* guardClose(() => !dirty.current);
-      return { heading: \`Document \${props.id}\`, dirty };
+      return { heading: \`Document \${props.id} (\${initial.tab})\`, dirty };
     }),
 });`;
 
@@ -52,14 +54,14 @@ import { Atom } from 'effect/reactivity';
 import { bind } from '@pantrykit/data/react';
 import { Place } from '@pantrykit/place';
 import {
-  createHosts, PlaceHost, usePlaceMutation, usePlaceScope, useView,
+  createHosts, PlaceHost, useController, usePlaceMutation, usePlaceScope,
 } from '@pantrykit/place/react';
-import { Data, DocView, saveDoc, Windows } from './doc-place.ts';
+import { Data, DocController, saveDoc, Windows } from './doc-place.ts';
 
 const runtime = Atom.runtime(Layer.mergeAll(Place.layer, Data.layer));
 const dataHooks = bind(Data, runtime);
 const hosts = createHosts(runtime, (addr, scope) =>
-  Effect.map(DocView.open(scope, { id: addr.slot, tab: 'details' }), Option.some)
+  Effect.map(DocController.open(scope, { id: addr.slot, tab: 'details' }), Option.some)
 );
 
 export function WindowFrame() {
@@ -72,9 +74,9 @@ export function WindowFrame() {
 
 function Editor() {
   const scope = usePlaceScope();
-  const view = useView(DocView);
+  const ctrl = useController(DocController);
   const save = usePlaceMutation(dataHooks.useMutation(saveDoc), { cancelOnClose: true });
-  return <button onClick={() => void save.start(scope.origin.slot)}>{view.value.heading}</button>;
+  return <button onClick={() => void save.start(scope.origin.slot)}>{ctrl.value.heading}</button>;
 }`;
 
 export const placeDataTab = `import { Effect, Layer } from 'effect';

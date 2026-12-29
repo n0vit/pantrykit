@@ -2,33 +2,36 @@
 
 > **Status:** `@stability experimental` (`0.2.x`). Every public export carries JSDoc `@stability`, `@category`, and `@since` tags.
 
-`@pantrykit/place` manages UI openings (windows, drawers, exclusive router pages), visibility, `beforeClose` guards, scoped views, and `@pantrykit/data` run presence:
+`@pantrykit/place` manages UI openings (windows, drawers, exclusive router pages), visibility, `beforeClose` guards, scoped controllers, and `@pantrykit/data` run presence:
 
-- **`@pantrykit/place`** (React-free): `Place`, `CurrentPlace`, `Origin`, `SlotAddress`, `defineGroup`, `defineView`, `goneScope`, `guardClose`, `whenActive`.
-- **`@pantrykit/place/react`**: `createHosts`, `PlaceHost` (`hide="unmount" | "activity" | "keep"`), `usePlaceScope`, `useView`, `useViewState`, `useBeforeClose` (mounted/visible-only), `usePlaceRunner`, `usePlaceMutation`.
+- **`@pantrykit/place`** (React-free): `Place`, `CurrentPlace`, `Origin`, `SlotAddress`, `defineGroup`, `defineController`, `goneScope`, `guardClose`, `whenActive`.
+- **`@pantrykit/place/react`**: `createHosts`, `PlaceHost` (`hide="unmount" | "activity" | "keep"`), `usePlaceScope`, `useController`, `useControllerState`, `useBeforeClose` (mounted/visible-only), `usePlaceRunner`, `usePlaceMutation`.
 - **`@pantrykit/place/data`** (React-free): `placeRunsPlugin` and `syncPlaceRuns` connecting `Place` visibility/closing with `@pantrykit/data` runs and `Plugins.notices`.
 
-### Groups, close guards, scoped views, and whenActive
+### Groups, close guards, scoped controllers, and whenActive
 
-Defines multi-slot windows and exclusive pages, guards close transitions, and scopes state with `defineView`.
+Defines multi-slot windows and exclusive pages, guards close transitions, and scopes state with `defineController` (with `AtomRegistry` provided natively in `setup`).
 
 ```ts
 import { Effect, Schema } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { defineGroup, defineView, Place, whenActive } from '@pantrykit/place';
+import { defineController, defineGroup, Place, whenActive } from '@pantrykit/place';
 
 export const Windows = defineGroup('window');
 export const Pages = defineGroup('page', { exclusive: true });
 
-export const DocView = defineView('DocView', {
+export const DocController = defineController('DocController', {
   params: Schema.Struct({
     id: Schema.String,
     tab: Schema.Literals(['details', 'history']),
   }),
   props: ['id'],
-  setup: ({ props }) =>
-    Effect.succeed({
-      heading: `Document ${props.id}`,
+  setup: ({ props, state }) =>
+    Effect.gen(function* () {
+      const initialState = yield* Atom.get(state);
+      return {
+        heading: `Document ${props.id} (${initialState.tab})`,
+      };
     }),
 });
 
@@ -49,21 +52,21 @@ export const lifecycleDemo = Effect.gen(function* () {
 
 ### PlaceHost with React 19 Activity, scoped guardClose, and usePlaceMutation
 
-Mounts a placed slot synchronously with `createHosts`, preserves DOM/React state when hidden via `<Activity>`, registers a dirty-close guard in `defineView` `setup` so it survives minimizing, and stamps `origin` via `usePlaceMutation`. (`useBeforeClose` is mounted/visible-only.)
+Mounts a placed slot synchronously with `createHosts`, preserves DOM/React state when hidden via `<Activity>`, registers a dirty-close guard in `defineController` `setup` so it survives minimizing, and stamps `origin` via `usePlaceMutation`. (`useBeforeClose` is mounted/visible-only.)
 
 ```tsx
 import { Api } from '@pantrykit/data';
 import { bind } from '@pantrykit/data/react';
 import { Effect, Layer, Option, Schema } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { defineGroup, defineView, guardClose, Place } from '@pantrykit/place';
+import { defineController, defineGroup, guardClose, Place } from '@pantrykit/place';
 import { placeRunsPlugin, type PlaceRunMeta } from '@pantrykit/place/data';
 import {
   createHosts,
   PlaceHost,
+  useController,
   usePlaceMutation,
   usePlaceScope,
-  useView,
 } from '@pantrykit/place/react';
 
 class AppData extends Api.service<AppData>()('DocsPlaceAppData', {
@@ -82,7 +85,7 @@ const Windows = defineGroup('window');
 const runtime = Atom.runtime(Layer.mergeAll(Place.layer, AppData.layer));
 const dataHooks = bind(AppData, runtime);
 
-const EditorView = defineView('EditorView', {
+const EditorController = defineController('EditorController', {
   params: Schema.Struct({ id: Schema.String }),
   props: ['id'],
   setup: () =>
@@ -95,17 +98,17 @@ const EditorView = defineView('EditorView', {
 });
 
 const hosts = createHosts(runtime, (address, scope) =>
-  Effect.map(EditorView.open(scope, { id: address.slot }), Option.some)
+  Effect.map(EditorController.open(scope, { id: address.slot }), Option.some)
 );
 
 function Editor() {
   const scope = usePlaceScope();
-  const view = useView(EditorView);
+  const ctrl = useController(EditorController);
   const save = usePlaceMutation(dataHooks.useMutation(saveDoc), { cancelOnClose: true });
   return (
     <button
       onClick={() => {
-        view.value.dirty.current = false;
+        ctrl.value.dirty.current = false;
         void save.start(scope.origin.slot);
       }}
     >

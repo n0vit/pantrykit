@@ -8,9 +8,11 @@
 import { Batcher, Observable, type Subscribable } from '@pantrykit/core';
 import {
   Array as Arr,
+  Cause,
   Effect,
   Equal,
   Exit,
+  type Fiber,
   FiberMap,
   Option,
   Queue,
@@ -19,8 +21,9 @@ import {
   type Schema,
   Stream,
 } from 'effect';
-import { Atom } from 'effect/reactivity';
+import { AsyncResult, Atom } from 'effect/reactivity';
 import type { Invariant } from 'effect/Types';
+import type { FormBound } from '../atoms.ts';
 import {
   type FormAlreadySeeded,
   type FormInvalid,
@@ -158,6 +161,21 @@ export interface DraftApi<I> {
 }
 
 /**
+ * Pre-bound submission handle pairing a `FormBound` instance with its lazy `form.submit(save)` Effect.
+ *
+ * Pass directly to `useSubmit(bound, options?)` in React or yield `bound.run` in Effect code and tests.
+ *
+ * @stability experimental
+ * @category models
+ * @since 0.2.0
+ */
+export interface BoundSubmit<A, E, R = never> {
+  readonly '~boundSubmit': true;
+  readonly form: FormBound;
+  readonly run: Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving, R>;
+}
+
+/**
  * Server synchronization methods exposed on `FormApi`.
  *
  * @stability experimental
@@ -167,6 +185,16 @@ export interface DraftApi<I> {
 export interface SyncApi<O> {
   readonly source: (value: O) => Effect.Effect<void>;
   readonly sourceFailed: (error: unknown) => Effect.Effect<void>;
+  /**
+   * Consumes a stream of `AsyncResult<O, unknown>` (such as `query.watch(id)`) or raw domain values `O`
+   * inside the caller's `Scope`, forwarding successes to `source` and failures (including stream errors)
+   * to `sourceFailed`.
+   *
+   * @since 0.2.0
+   */
+  readonly sourceStream: <R = never>(
+    stream: Stream.Stream<AsyncResult.AsyncResult<O, unknown> | O, unknown, R>
+  ) => Effect.Effect<Fiber.Fiber<void>, never, Scope.Scope | R>;
 }
 
 /**
@@ -184,6 +212,14 @@ export interface SubmitApi<O> {
   readonly submit: <A, E, R>(
     save: (value: O) => Effect.Effect<A, E, R>
   ) => Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving, R>;
+  /**
+   * Returns a pre-bound `BoundSubmit` pairing this form with `save` for `useSubmit(bound)` or `yield* bound.run`.
+   *
+   * @since 0.2.0
+   */
+  readonly bindSubmit: <A, E, R = never>(
+    save: (value: O) => Effect.Effect<A, E, R>
+  ) => BoundSubmit<A, E, R>;
   readonly commit: (submitted: O) => Effect.Effect<void>;
   readonly commitAt: <A>(field: FieldApi<A>, next: (initial: A) => A) => Effect.Effect<void>;
   readonly decide: Effect.Effect<O, FormNotReady | FormInvalid | FormSaving>;
@@ -747,6 +783,33 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
       )
     );
 
+  const source = (value: O) => run(FormEvent.Source({ value }));
+  const sourceFailed = (error: unknown) => run(FormEvent.SourceFailed({ error }));
+  const sourceStream = <R = never>(
+    stream: Stream.Stream<AsyncResult.AsyncResult<O, unknown> | O, unknown, R>
+  ): Effect.Effect<Fiber.Fiber<void>, never, Scope.Scope | R> =>
+    stream.pipe(
+      Stream.runForEach((item) => {
+        if (AsyncResult.isAsyncResult(item)) {
+          if (AsyncResult.isSuccess(item)) return source(item.value as O);
+          if (AsyncResult.isFailure(item)) return sourceFailed(item.cause);
+          return Effect.void;
+        }
+        return source(item as O);
+      }),
+      Effect.catchCause((cause) =>
+        Cause.hasInterruptsOnly(cause) ? Effect.void : sourceFailed(cause)
+      ),
+      Effect.forkScoped({ startImmediately: true })
+    );
+  const bindSubmit = <A, E, R = never>(
+    save: (value: O) => Effect.Effect<A, E, R>
+  ): BoundSubmit<A, E, R> => ({
+    '~boundSubmit': true,
+    form: api,
+    run: submit(save),
+  });
+
   const api: FormApi<I, O> = {
     model,
     field: topField,
@@ -761,9 +824,10 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
       const on = variantsOf(field);
       return run(FormEvent.Touch(on.length === 0 ? { path: field.path } : { path: field.path, on }));
     },
-    source: (value) => run(FormEvent.Source({ value })),
+    source,
     seed: (input) => apply(FormEvent.Seed({ input })).pipe(Effect.asVoid),
-    sourceFailed: (error) => run(FormEvent.SourceFailed({ error })),
+    sourceFailed,
+    sourceStream,
     serverIssues: (issues, opts) =>
       Option.match(Option.fromUndefinedOr(opts?.under), {
         onNone: () => run(FormEvent.ServerIssues({ issues })),
@@ -784,6 +848,7 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
         },
       }),
     submit,
+    bindSubmit,
     commit: (submitted) => run(FormEvent.Commit({ submitted })),
     commitAt,
     reset: apply(FormEvent.Reset()).pipe(

@@ -17,6 +17,7 @@
  * @since 0.1.0
  */
 'use client';
+export { type BoundSubmit } from './engine/engine.ts';
 export {
   type FieldActions,
   type FieldRow,

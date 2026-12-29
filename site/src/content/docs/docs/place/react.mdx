@@ -11,14 +11,14 @@ import { Api } from '@pantrykit/data';
 import { bind } from '@pantrykit/data/react';
 import { Effect, Layer, Option, Schema } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { defineGroup, defineView, guardClose, Place } from '@pantrykit/place';
+import { defineController, defineGroup, guardClose, Place } from '@pantrykit/place';
 import { placeRunsPlugin, type PlaceRunMeta } from '@pantrykit/place/data';
 import {
   createHosts,
   PlaceHost,
+  useController,
   usePlaceMutation,
   usePlaceScope,
-  useView,
 } from '@pantrykit/place/react';
 
 class AppData extends Api.service<AppData>()('DocsPlaceAppData', {
@@ -37,7 +37,7 @@ const Windows = defineGroup('window');
 const runtime = Atom.runtime(Layer.mergeAll(Place.layer, AppData.layer));
 const dataHooks = bind(AppData, runtime);
 
-const EditorView = defineView('EditorView', {
+const EditorController = defineController('EditorController', {
   params: Schema.Struct({ id: Schema.String }),
   props: ['id'],
   setup: () =>
@@ -50,17 +50,17 @@ const EditorView = defineView('EditorView', {
 });
 
 const hosts = createHosts(runtime, (address, scope) =>
-  Effect.map(EditorView.open(scope, { id: address.slot }), Option.some)
+  Effect.map(EditorController.open(scope, { id: address.slot }), Option.some)
 );
 
 function Editor() {
   const scope = usePlaceScope();
-  const view = useView(EditorView);
+  const ctrl = useController(EditorController);
   const save = usePlaceMutation(dataHooks.useMutation(saveDoc), { cancelOnClose: true });
   return (
     <button
       onClick={() => {
-        view.value.dirty.current = false;
+        ctrl.value.dirty.current = false;
         void save.start(scope.origin.slot);
       }}
     >
@@ -93,10 +93,10 @@ If `createHosts`'s resolver fails (`died`), `<PlaceHost>` clears the failed reso
 
 | Hook / helper | Purpose |
 | --- | --- |
-| `createHosts(runtime, openView)` | Creates host manager binding `Place.layer` and view opening effects synchronously. |
+| `createHosts(runtime, openController)` | Creates host manager binding `Place.layer` and controller opening effects synchronously. |
 | `usePlaceScope()` / `usePlaceScopeOption()` | Reads the nearest `<PlaceHost>`'s `PlaceScope`. |
-| `useView(viewDef)` | Reads the materialized `ViewInstance` (`props`, `state`, `value`) from the nearest scope. |
-| `useViewState(viewDef, selector)` | Subscribes to a slice of the view's `state` atom. |
-| `useBeforeClose(guard)` | Registers a close guard while the component stays mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`). For drafts that must survive minimizing, use `guardClose` in `defineView` `setup`. |
+| `useController(controllerDef)` | Reads the materialized `ControllerInstance` (`props`, `state`, `value`) from the nearest scope. |
+| `useControllerState(controllerDef, selector)` | Subscribes to a slice of the controller's `state` atom. |
+| `useBeforeClose(guard)` | Registers a close guard while the component stays mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`). For drafts that must survive minimizing, use `guardClose` in `defineController` `setup`. |
 | `usePlaceRunner(runner)` | Runs Effects inside `CurrentPlace` for the nearest opening. |
 | `usePlaceMutation(mutation, opts?)` | Wraps `@pantrykit/data/react`'s `useMutation(...)` to stamp `origin: scope.origin` and apply `cancelOnClose` without coupling `@pantrykit/place/react` to `@pantrykit/data`. |

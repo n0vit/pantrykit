@@ -97,7 +97,7 @@ export const RecipeEditor = () => {
 | Hook | Purpose |
 | --- | --- |
 | `useForm(schema, options?)` | Creates and manages a scoped `FormApi` inside a React component, safe under React 19 `StrictMode` and `<Activity>` hide/reveal cycles. Auto-seeds `FormSchema.empty(schema)` unless `initial` (`I \| 'unseeded'`) or `source` (`AsyncResult<O, unknown> \| Option<O>`) is passed. |
-| `useSubmit(form, save, options?)` | Binds `form.submit(save)` and `useSubmitState(form)` into `{ state, isSaving, canSubmit, submit, onSubmit }`. Accepts optional `{ run, onSuccess, onFailure }` (`run` matches `useEffectRunner()` / `usePlaceRunner()`). Always resolves with `Exit` and never rejects. |
+| `useSubmit(form, save, options?)` / `useSubmit(bound, options?)` | Binds `form.submit(save)` (or a pre-bound `form.bindSubmit(save)` handle) and `useSubmitState(form)` into `{ state, isSaving, canSubmit, submit, onSubmit }`. Accepts optional `{ run, onSuccess, onFailure }` (`run` matches `useEffectRunner()` / `usePlaceRunner()`). Always resolves with `Exit` and never rejects. |
 | `useField(field)` | Combined convenience hook returning `UseFieldResult<A>`: grouped slices (`result`, `status`, `meta`, `actions`) plus flat properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`, `set`, `update`, `blur`, `reset`). Re-renders whenever value, visible issues, or status changes. |
 | `useFieldValue(field)` | Returns `[value: Option<A>, isLoading: boolean]`. |
 | `useFieldResult(field)` | Returns `AsyncResult<A, unknown>` for the field. |

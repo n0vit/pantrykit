@@ -1,6 +1,6 @@
 ---
-title: Groups, Guards & Views
-description: Define multi-slot windows and exclusive pages, guard close transitions on PlaceScope, and split view identity props from mutable state.
+title: Groups, Guards & Controllers
+description: Define multi-slot windows and exclusive pages, guard close transitions on PlaceScope, and split controller identity props from mutable state.
 ---
 
 ## Mental model: open, hidden, closed
@@ -11,28 +11,31 @@ Every UI opening (window, drawer, modal, or exclusive page) moves through three 
 - **Hidden (minimized / inactive):** UI is hidden via React 19 `<Activity mode="hidden">` (preserving DOM and state) or unmounted (`hide="unmount"`), **but the `PlaceScope` stays alive** — `PlaceStore` data and `guardClose` protections continue working in the background.
 - **Closed:** `owner` `Scope` is disposed, resources clean up, and any `@pantrykit/data` runs started with `cancelOnClose: true` are interrupted.
 
-Inside `defineView`, split **immutable identity `props`** (e.g. document `id` — changing it means opening a different view) from **mutable `state`** (e.g. active `tab` — updating it keeps the same `PlaceScope` and `serial`).
+Inside `defineController`, split **immutable identity `props`** (e.g. document `id` — changing it means opening a different controller) from **mutable `state`** (e.g. active `tab` — updating it keeps the same `PlaceScope` and `serial`).
 
 ## Canonical example
 
-{/* sync:start packages/place/ai-docs/src/01_basics/01_groups-and-views.ts */}
-```ts title="01_groups-and-views.ts"
+{/* sync:start packages/place/ai-docs/src/01_basics/01_groups-and-controllers.ts */}
+```ts title="01_groups-and-controllers.ts"
 import { Effect, Schema } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { defineGroup, defineView, Place, whenActive } from '@pantrykit/place';
+import { defineController, defineGroup, Place, whenActive } from '@pantrykit/place';
 
 export const Windows = defineGroup('window');
 export const Pages = defineGroup('page', { exclusive: true });
 
-export const DocView = defineView('DocView', {
+export const DocController = defineController('DocController', {
   params: Schema.Struct({
     id: Schema.String,
     tab: Schema.Literals(['details', 'history']),
   }),
   props: ['id'],
-  setup: ({ props }) =>
-    Effect.succeed({
-      heading: `Document ${props.id}`,
+  setup: ({ props, state }) =>
+    Effect.gen(function* () {
+      const initialState = yield* Atom.get(state);
+      return {
+        heading: `Document ${props.id} (${initialState.tab})`,
+      };
     }),
 });
 
@@ -73,18 +76,19 @@ Every opening receives a `PlaceScope` containing:
 | `isClosed()` / `onClose(fn)` | Checks or listens synchronously for opening disposal. |
 | `beforeClose(guard)` | Registers a `CloseGuard` (`() => boolean \| Effect<boolean>`). Returning `false` vetoes `requestClose` and exclusive `requestOpen`. |
 
-## Scoped views (`defineView`)
+## Scoped controllers (`defineController`)
 
-`defineView(name, { params, props, key?, setup })` separates immutable identity `props` from mutable `state` (backed by an `Atom.Writable<State>` — either local or synced with a URL atom):
+`defineController(name, { params, props, key?, setup })` separates immutable identity `props` from mutable `state` (backed by an `Atom.Writable<State>` — either local or synced with a URL atom):
 
-- Update mutable `state` (such as switching `tab` from `'details'` to `'history'`) through `AtomRegistry` (`registry.set(view.state, next)`) or a React atom setter; the `PlaceScope` and `serial` stay unchanged.
-- To switch identity `props` (such as opening a different `id`), open a new slot or replace the existing opening keyed by `DocView.key(params)` (`Windows.open(slot, DocView.key(params))`) before calling `DocView.open(scope, params)`. Reusing the same `PlaceScope` with a different identity defects loudly.
+- `setup` receives `Scope.Scope`, `CurrentPlace`, and `AtomRegistry.AtomRegistry` in its Effect context, so `Atom.get`, `Atom.set`, `Atom.update`, `Atom.refresh`, and `Atom.mount` work natively without passing `registry` manually.
+- Update mutable `state` (such as switching `tab` from `'details'` to `'history'`) through `Atom.set` / `AtomRegistry` (`registry.set(ctrl.state, next)`) or a React atom setter; the `PlaceScope` and `serial` stay unchanged.
+- To switch identity `props` (such as opening a different `id`), open a new slot or replace the existing opening keyed by `DocController.key(params)` (`Windows.open(slot, DocController.key(params))`) before calling `DocController.open(scope, params)`. Reusing the same `PlaceScope` with a different identity defects loudly.
 - Use `guardClose(guard)` inside `setup` so close guards live for the entire opening lifetime, even when minimized.
-- Use `mount(atom)` inside `setup({ props, state, scope, registry, mount })` to mount a view-scoped atom in `registry` synchronously for the lifetime of `PlaceScope` and unmount it automatically on close, so view state survives tab switches or unmounted readers without leaking.
+- For private non-URL local state inside a controller, prefer `AtomRef.make(...)` (with `useAtomRef` in React). For derived atom graphs (`Atom.readable`, `atomFrom`, `whenActive`), use `Atom.mount(atom)` or `mount(atom)` inside `setup({ props, state, scope, registry, mount })` so they stay mounted for the `PlaceScope` lifetime and unmount automatically on close.
 
 ## Gating reactive atoms (`whenActive`)
 
-`whenActive(active, source, fallback)` gates an `Atom` by a boolean activity atom so hidden views stop recomputing expensive derived atoms until revealed again.
+`whenActive(active, source, fallback)` gates an `Atom` by a boolean activity atom so hidden controllers stop recomputing expensive derived atoms until revealed again.
 
 When gating a key-driven `@pantrykit/data` `atomFrom` whose key can change in the same update that deactivates a section, gate the key atom before passing it to `atomFrom` instead:
 

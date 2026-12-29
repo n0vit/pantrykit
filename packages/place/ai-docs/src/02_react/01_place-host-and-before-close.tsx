@@ -1,20 +1,20 @@
 /**
  * @title PlaceHost with React 19 Activity, scoped guardClose, and usePlaceMutation
  *
- * Mounts a placed slot synchronously with `createHosts`, preserves DOM/React state when hidden via `<Activity>`, registers a dirty-close guard in `defineView` `setup` so it survives minimizing, and stamps `origin` via `usePlaceMutation`. (`useBeforeClose` is mounted/visible-only.)
+ * Mounts a placed slot synchronously with `createHosts`, preserves DOM/React state when hidden via `<Activity>`, registers a dirty-close guard in `defineController` `setup` so it survives minimizing, and stamps `origin` via `usePlaceMutation`. (`useBeforeClose` is mounted/visible-only.)
  */
 import { Api } from '@pantrykit/data';
 import { bind } from '@pantrykit/data/react';
 import { Effect, Layer, Option, Schema } from 'effect';
 import { Atom } from 'effect/reactivity';
-import { defineGroup, defineView, guardClose, Place } from '@pantrykit/place';
+import { defineController, defineGroup, guardClose, Place } from '@pantrykit/place';
 import { placeRunsPlugin, type PlaceRunMeta } from '@pantrykit/place/data';
 import {
   createHosts,
   PlaceHost,
+  useController,
   usePlaceMutation,
   usePlaceScope,
-  useView,
 } from '@pantrykit/place/react';
 
 class AppData extends Api.service<AppData>()('DocsPlaceAppData', {
@@ -33,7 +33,7 @@ const Windows = defineGroup('window');
 const runtime = Atom.runtime(Layer.mergeAll(Place.layer, AppData.layer));
 const dataHooks = bind(AppData, runtime);
 
-const EditorView = defineView('EditorView', {
+const EditorController = defineController('EditorController', {
   params: Schema.Struct({ id: Schema.String }),
   props: ['id'],
   setup: () =>
@@ -46,17 +46,17 @@ const EditorView = defineView('EditorView', {
 });
 
 const hosts = createHosts(runtime, (address, scope) =>
-  Effect.map(EditorView.open(scope, { id: address.slot }), Option.some)
+  Effect.map(EditorController.open(scope, { id: address.slot }), Option.some)
 );
 
 function Editor() {
   const scope = usePlaceScope();
-  const view = useView(EditorView);
+  const ctrl = useController(EditorController);
   const save = usePlaceMutation(dataHooks.useMutation(saveDoc), { cancelOnClose: true });
   return (
     <button
       onClick={() => {
-        view.value.dirty.current = false;
+        ctrl.value.dirty.current = false;
         void save.start(scope.origin.slot);
       }}
     >

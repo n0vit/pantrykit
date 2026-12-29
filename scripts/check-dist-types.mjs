@@ -130,8 +130,8 @@ try {
 import { bind } from '@pantrykit/data/react';
 import {
   CurrentPlace,
+  defineController,
   defineGroup,
-  defineView,
   Place,
   whenActive,
 } from '@pantrykit/place';
@@ -141,6 +141,8 @@ import {
   PlaceHost,
   type PlaceHosts,
   useBeforeClose,
+  useController,
+  useControllerState,
   usePlaceMutation,
   usePlaceRunner,
   usePlaceScope,
@@ -157,11 +159,25 @@ const hosts = createHosts(runtime);
 // @ts-expect-error Hand-forged PlaceHosts object without createHosts brand must be rejected
 export const badHosts: PlaceHosts = { runtime };
 
-export const DocView = defineView('DocView', {
+export const DocController = defineController('DocController', {
   params: Schema.Struct({ id: Schema.String, tab: Schema.String }),
   props: ['id'],
-  setup: ({ props }) => Effect.succeed({ id: props.id }),
+  setup: ({ props, state }) =>
+    Effect.gen(function* () {
+      const initial = yield* Atom.get(state);
+      return { id: props.id, initialTab: initial.tab };
+    }),
 });
+const _assertNoRegistryInR: typeof DocController extends import('@pantrykit/place').ControllerDef<
+  any,
+  any,
+  any,
+  any,
+  never
+>
+  ? true
+  : never = true;
+void _assertNoRegistryInR;
 
 class PlaceData extends Api.service<PlaceData>()('PlaceCheckData', {
   staleTime: '1 minute',
@@ -198,11 +214,29 @@ export const gated = whenActive(Atom.make(true), Atom.make(1), 0);
 
 const Inner = () => {
   const scope = usePlaceScope();
+  const ctrl = useController(DocController);
+  const tab = useControllerState(DocController, (s) => s.tab);
   useBeforeClose(() => true);
   const runInPlace = usePlaceRunner(placeDataHooks.useEffectRunner());
   const placeSave = usePlaceMutation(placeDataHooks.useMutation(savePlace), {
     cancelOnClose: true,
   });
+  const refreshPlace = placeDataHooks.useRefresh(
+    PlaceData.query('placeQ', { fetch: (id: string) => Effect.succeed(id) }),
+    '1'
+  );
+  const refreshVoid = placeDataHooks.useRefresh(
+    PlaceData.query('placeVoid', { fetch: () => Effect.succeed(1) })
+  );
+  const refreshOpt = placeDataHooks.useRefresh(
+    PlaceData.query('placeOpt', { fetch: (id: string) => Effect.succeed(id) }),
+    Option.some('1')
+  );
+  void refreshPlace;
+  void refreshVoid;
+  void refreshOpt;
+  void ctrl.value.id;
+  void tab;
   // @ts-expect-error usePlaceRunner must reject unprovided service requirements
   void runInPlace(Unprovided);
   // @ts-expect-error usePlaceMutation must reject mutations whose meta lacks PlaceRunMeta.origin
@@ -304,7 +338,8 @@ export const UseDemo = () => {
 };
 `;
 
-  const formsCheckSource = `import { Effect, Option, Schema } from 'effect';
+  const formsCheckSource = `import { Context, Effect, Option, Schema, Stream } from 'effect';
+import { AsyncResult } from 'effect/reactivity';
 import {
   Field,
   Form,
@@ -312,14 +347,24 @@ import {
   FormSchema,
   FormSpec,
   replayFacts,
+  type BoundSubmit,
   type FormApi,
   type FormFact,
   type FormPlugin,
   type Subscribable,
 } from '@pantrykit/form';
 import { makeRunner, Persist, type Runner } from '@pantrykit/form/persist';
-import { useFieldRows, useFieldValue, useFormIssues, useSubmitState } from '@pantrykit/form/react';
+import {
+  type FormEffectRunner,
+  useFieldRows,
+  useFieldValue,
+  useFormIssues,
+  useSubmit,
+  useSubmitState,
+} from '@pantrykit/form/react';
 import { FormTest } from '@pantrykit/form/testing';
+
+class FormSaveSvc extends Context.Service<FormSaveSvc, { readonly ok: true }>()('FormSaveSvc') {}
 
 const TagId = Schema.String.pipe(Schema.brand('TagId'));
 const Nested = Schema.Struct({ label: Schema.String });
@@ -369,19 +414,36 @@ export const demo = Effect.scoped(
     // @ts-expect-error Form.write must reject mismatched value types after stripInternal
     Form.write(title, 123);
     yield* form.edit(title, Option.some('Hello'));
+    yield* form.sourceStream(Stream.empty as Stream.Stream<AsyncResult.AsyncResult<ItemOutput, string>>);
+    const boundOk: BoundSubmit<string, never, never> = form.bindSubmit(() => Effect.succeed('ok'));
+    void boundOk.run;
     yield* Persist.field(form, title, { runner, write: () => Effect.void });
   })
 );
 
-export const FormsDemo = ({ form }: { readonly form: FormApi<ItemInput, ItemOutput> }) => {
+export const FormsDemo = ({
+  form,
+  svcRunner,
+}: {
+  readonly form: FormApi<ItemInput, ItemOutput>;
+  readonly svcRunner: FormEffectRunner<FormSaveSvc, 'runner-err'>;
+}) => {
   const [title] = useFieldValue(form.field('title'));
   const submit = useSubmitState(form);
   const issues = useFormIssues(form);
+  const boundPlain = form.bindSubmit(() => Effect.succeed('saved'));
+  const plainSubmit = useSubmit(boundPlain);
+  const boundWithSvc = form.bindSubmit(() => Effect.map(FormSaveSvc, (s) => s.ok));
+  const svcSubmit = useSubmit(boundWithSvc, { run: svcRunner });
+  // @ts-expect-error Service-requiring BoundSubmit must reject omitting run
+  useSubmit(boundWithSvc);
   // @ts-expect-error useFieldRows must reject branded string arrays after stripInternal
   useFieldRows(form.field('tags'));
   const rows = useFieldRows(form.field('rows'));
   void Field.at(form.field('nested'), 'label');
   void Field.external;
+  void plainSubmit;
+  void svcSubmit;
   void rows;
   void issues;
   return <span>{Option.isSome(title) ? submit._tag : 'loading'}</span>;
@@ -650,9 +712,9 @@ import { Form } from '@pantrykit/form';
 import { Persist } from '@pantrykit/form/persist';
 import { useTextField } from '@pantrykit/form/react';
 import { FormTest } from '@pantrykit/form/testing';
-import { Place, defineView } from '@pantrykit/place';
+import { Place, defineController } from '@pantrykit/place';
 import { placeRunsPlugin, syncPlaceRuns } from '@pantrykit/place/data';
-import { PlaceHost, createHosts } from '@pantrykit/place/react';
+import { PlaceHost, createHosts, useController, useControllerState } from '@pantrykit/place/react';
 import {
   Core as UmbrellaCore,
   Data as UmbrellaData,
@@ -709,7 +771,9 @@ assert.equal(typeof useTextField, 'function');
 assert.equal(typeof FormTest.make, 'function');
 assert.equal(typeof PlaceHost, 'function');
 assert.equal(typeof createHosts, 'function');
-assert.equal(typeof defineView, 'function');
+assert.equal(typeof defineController, 'function');
+assert.equal(typeof useController, 'function');
+assert.equal(typeof useControllerState, 'function');
 assert.equal(typeof placeRunsPlugin, 'function');
 assert.equal(typeof syncPlaceRuns, 'function');
 assert.equal(UmbrellaCore.Observable, Observable);
@@ -730,12 +794,12 @@ assert.equal(pPlaceRunsPlugin, placeRunsPlugin);
 assert.equal(PPlaceHost, PlaceHost);
 
 const Windows = Place.group('window');
-const smokeView = defineView('SmokeView', {
+const smokeController = defineController('SmokeController', {
   params: Schema.Struct({ id: Schema.String, tab: Schema.String }),
   props: ['id'],
   setup: ({ props }) => Effect.succeed(props.id),
 });
-assert.equal(typeof smokeView.open, 'function');
+assert.equal(typeof smokeController.open, 'function');
 
 class PlaceS extends Api.service()('PlaceSmoke', {
   staleTime: '1 minute',

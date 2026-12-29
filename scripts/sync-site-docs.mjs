@@ -129,6 +129,7 @@ const demoteMarkdownHeadings = (markdown) => {
 };
 
 const CONCEPT_MDX_FILES = [
+  'architecture.mdx',
   'comparisons.mdx',
   'data/operations.mdx',
   'data/runs-and-lanes.mdx',
@@ -138,7 +139,7 @@ const CONCEPT_MDX_FILES = [
   'form/fields-and-lifecycle.mdx',
   'form/react.mdx',
   'form/persist.mdx',
-  'place/groups-and-views.mdx',
+  'place/groups-and-controllers.mdx',
   'place/react.mdx',
   'place/data.mdx',
 ];
@@ -233,12 +234,13 @@ const renderLlmsTxt = () => {
     `- [@pantrykit/core](${SITE_URL}/llms/core.md): \`Observable\`, \`Subscribable\`, \`notify\`, \`Batcher\`, and \`KeyMap\`.`,
     `- [@pantrykit/data](${SITE_URL}/llms/data.md): Caching, contracts, optimistic edits, serial lanes, plugins, and React bindings.`,
     `- [@pantrykit/form](${SITE_URL}/llms/form.md): Schema-derived forms, keyed rows, \`useField\` / slice hooks, persistence, and testing.`,
-    `- [@pantrykit/place](${SITE_URL}/llms/place.md): Groups, close guards, scoped views, React 19 \`<Activity>\` hosts, and Data presence.`,
-    `- [Concepts, Comparisons & FAQ](${SITE_URL}/llms/concepts-and-faq.md): Mental models (\`staleTime\`, \`gcTime\`, tags, \`Option\` drafts, \`open\`/\`hidden\`/\`closed\`), comparisons, and FAQ.`,
+    `- [@pantrykit/place](${SITE_URL}/llms/place.md): Groups, close guards, scoped controllers, React 19 \`<Activity>\` hosts, and Data presence.`,
+    `- [Concepts, Comparisons & FAQ](${SITE_URL}/llms/concepts-and-faq.md): Mental models (\`staleTime\`, \`gcTime\`, tags, \`Option\` drafts, \`open\`/\`hidden\`/\`closed\`), architecture, comparisons, and FAQ.`,
     '',
     '## Documentation',
     '',
     `- [Overview & Install](${SITE_URL}/docs/): Package matrix, install commands, and entry points.`,
+    `- [Architecture: Hooks vs. Controllers](${SITE_URL}/docs/architecture/): MVVM mental model, \`defineController\`, \`AtomRegistry\` in \`setup\`, \`AtomRef\`, \`form.sourceStream\`, \`form.bindSubmit\`, and \`useRefresh\`.`,
     `- [Comparisons & FAQ](${SITE_URL}/docs/comparisons/): Pantry Data vs TanStack Query / \`@effect/atom-react\`, Pantry Form vs React Hook Form / TanStack Form, and FAQ.`,
     `- [Full-Stack Example](${SITE_URL}/docs/pantrykit/examples/): End-to-end example combining Core, Data, Form, and Place.`,
     `- [Data: Quick Start](${SITE_URL}/docs/data/): Mental model (\`staleTime\`, \`gcTime\`, tags, runs) and quick start.`,
@@ -256,7 +258,7 @@ const renderLlmsTxt = () => {
     `- [Form: Testing & Fact Replay](${SITE_URL}/docs/form/testing/): Pure \`FormModel\` tests, \`FormTest\`, and fact replay.`,
     `- [Form: Compiled Examples](${SITE_URL}/docs/form/examples/): Type-checked examples synced from \`packages/form/ai-docs/src/\`.`,
     `- [Place: Quick Start](${SITE_URL}/docs/place/): Entry points and overview.`,
-    `- [Place: Groups, Guards & Views](${SITE_URL}/docs/place/groups-and-views/): \`open\` / \`hidden\` / \`closed\` model, \`PlaceScope\`, \`defineView\`, and \`whenActive\`.`,
+    `- [Place: Groups, Guards & Controllers](${SITE_URL}/docs/place/groups-and-controllers/): \`open\` / \`hidden\` / \`closed\` model, \`PlaceScope\`, \`defineController\`, and \`whenActive\`.`,
     `- [Place: React 19 Hosts & Hooks](${SITE_URL}/docs/place/react/): \`createHosts\`, \`<PlaceHost>\` hide modes, \`useBeforeClose\`, and \`usePlaceMutation\`.`,
     `- [Place: Data Run Presence](${SITE_URL}/docs/place/data/): \`placeRunsPlugin\`, \`syncPlaceRuns\`, and origin-scoped run tracking.`,
     `- [Place: Compiled Examples](${SITE_URL}/docs/place/examples/): Type-checked examples synced from \`packages/place/ai-docs/src/\`.`,

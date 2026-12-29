@@ -77,7 +77,7 @@ export * as Data from '@pantrykit/data';
 export * as Form from '@pantrykit/form';
 
 /**
- * Re-export of `@pantrykit/place` (`Place`, `CurrentPlace`, `defineGroup`, `defineView`, `whenActive`).
+ * Re-export of `@pantrykit/place` (`Place`, `CurrentPlace`, `defineGroup`, `defineController`, `whenActive`).
  *
  * @stability experimental
  * @category exports
