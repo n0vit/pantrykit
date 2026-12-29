@@ -14,6 +14,8 @@ interface Props {
 const { title, description, section = 'kit' } = Astro.props;
 const siteOrigin = Astro.site ?? new URL('https://pantrykit.novlabs.cc');
 const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const cleanPath = Astro.url.pathname.replace(/\/+$/, '');
+const pageMdPath = cleanPath ? `${cleanPath}.md` : '/index.md';
 const imagePath =
   section === 'data'
     ? '/brand/pantry-data-tile-512.png'
@@ -66,6 +68,7 @@ const jsonLd = {
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="alternate" type="text/markdown" href={pageMdPath} title="Markdown version" />
     <link rel="alternate" type="text/markdown" href="/llms.txt" title="LLMs.txt" />
     <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
     <script is:inline>

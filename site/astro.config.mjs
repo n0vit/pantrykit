@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import react from '@astrojs/react';
 import starlight from '@astrojs/starlight';
+import agentMarkdown from 'astro-agent-markdown';
 import { defineConfig } from 'astro/config';
 
 const corePkg = fileURLToPath(new URL('../packages/core/src/', import.meta.url));
@@ -98,6 +99,40 @@ export default defineConfig({
       ],
     }),
     react(),
+    agentMarkdown({
+      llmsTxt: false,
+      outputPath: 'sibling',
+      alternateLink: true,
+      contentNegotiation: true,
+      cloudflare: false,
+      frontmatter: ['title', 'description', 'url'],
+      jsonLd: false,
+      exclude: [
+        '/404',
+        '/data/api',
+        '/data/runs',
+        '/data/plugins',
+        '/data/together',
+        '/data/docs',
+        '/data/docs/**',
+        '/forms',
+        '/places',
+      ],
+      removeSelectors: [
+        '.sl-anchor-link',
+        '.pagination-links',
+        '.copy',
+        '.pk-shelf',
+        '.pk-stage',
+        '.hero-flip-hint',
+      ],
+      keepSelectors: ['.pk-codetabs-panel'],
+      transform: (markdown) =>
+        markdown
+          .replace(/<!--(?:astro:end|\s*)-->\n?/g, '')
+          .replace(/\n{3,}/g, '\n\n')
+          .trimStart(),
+    }),
   ],
   vite: {
     // The site imports the libraries from source, so examples always match the code in this repo.

@@ -6,6 +6,8 @@ const route = Astro.locals.starlightRoute;
 const entry = route?.entry?.data;
 const siteOrigin = Astro.site ?? new URL('https://pantrykit.novlabs.cc');
 const pageUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const cleanPath = Astro.url.pathname.replace(/\/+$/, '');
+const pageMdPath = cleanPath && cleanPath !== '/404' ? `${cleanPath}.md` : null;
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'TechArticle',
@@ -27,4 +29,5 @@ const jsonLd = {
 ---
 <FontPreload />
 <Default><slot /></Default>
+{pageMdPath && <link rel="alternate" type="text/markdown" href={pageMdPath} title="Markdown version" />}
 <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />

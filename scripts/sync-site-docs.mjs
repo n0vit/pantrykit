@@ -224,6 +224,8 @@ const renderLlmsTxt = () => {
     '',
     'Install the umbrella package (`npm i pantrykit effect`) or individual `@pantrykit/*` packages. Prefer subpath imports (`pantrykit/data`, `pantrykit/form/react`, etc.) to preserve tree-shaking and React Server Components boundaries.',
     '',
+    'Every page on this site is also available as Markdown: append `.md` (or `/index.md`) to any URL, or send `Accept: text/markdown`.',
+    '',
     '## AI Agent Documentation (Markdown)',
     '',
     `- [Full Combined Documentation](${SITE_URL}/llms-full.txt): Single Markdown bundle covering \`pantrykit\`, \`@pantrykit/core\`, \`@pantrykit/data\`, \`@pantrykit/form\`, and \`@pantrykit/place\`.`,
