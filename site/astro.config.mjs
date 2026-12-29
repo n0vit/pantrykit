@@ -44,6 +44,7 @@ export default defineConfig({
           label: 'Getting Started',
           items: [
             { label: 'Overview & Install', link: '/docs/' },
+            { label: 'Comparisons & FAQ', link: '/docs/comparisons/' },
             { label: 'Full-Stack Example', link: '/docs/pantrykit/examples/' },
           ],
         },

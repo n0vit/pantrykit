@@ -12,10 +12,12 @@ Install the umbrella package (`npm i pantrykit effect`) or individual `@pantryki
 - [@pantrykit/data](https://pantrykit.novlabs.cc/llms/data.md): Caching, contracts, optimistic edits, serial lanes, plugins, and React bindings.
 - [@pantrykit/form](https://pantrykit.novlabs.cc/llms/form.md): Schema-derived forms, keyed rows, `useField` / slice hooks, persistence, and testing.
 - [@pantrykit/place](https://pantrykit.novlabs.cc/llms/place.md): Groups, close guards, scoped views, React 19 `<Activity>` hosts, and Data presence.
+- [Concepts, Comparisons & FAQ](https://pantrykit.novlabs.cc/llms/concepts-and-faq.md): Mental models (`staleTime`, `gcTime`, tags, `Option` drafts, `open`/`hidden`/`closed`), comparisons, and FAQ.
 
 ## Documentation
 
 - [Overview & Install](https://pantrykit.novlabs.cc/docs/): Package matrix, install commands, and entry points.
+- [Comparisons & FAQ](https://pantrykit.novlabs.cc/docs/comparisons/): Pantry Data vs TanStack Query / `@effect/atom-react`, Pantry Form vs React Hook Form / TanStack Form, and FAQ.
 - [Full-Stack Example](https://pantrykit.novlabs.cc/docs/pantrykit/examples/): End-to-end example combining Core, Data, Form, and Place.
 - [Data: Quick Start](https://pantrykit.novlabs.cc/docs/data/): Mental model (`staleTime`, `gcTime`, tags, runs) and quick start.
 - [Data: Operations & Contracts](https://pantrykit.novlabs.cc/docs/data/operations/): Core concepts, `Api.service`, `Api.tag`, six operations, `Api.http` / `Api.rpc`, and `Api.drift`.

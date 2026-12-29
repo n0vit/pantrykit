@@ -128,6 +128,92 @@ const demoteMarkdownHeadings = (markdown) => {
     .join('\n');
 };
 
+const CONCEPT_MDX_FILES = [
+  'comparisons.mdx',
+  'data/operations.mdx',
+  'data/runs-and-lanes.mdx',
+  'form/schema.mdx',
+  'form/fields-and-lifecycle.mdx',
+  'form/react.mdx',
+  'form/persist.mdx',
+  'place/groups-and-views.mdx',
+  'place/react.mdx',
+  'place/data.mdx',
+];
+
+const extractConceptMarkdown = (relPath) => {
+  const fullPath = path.join(docsRoot, relPath);
+  const { meta, body } = parseFrontmatter(fs.readFileSync(fullPath, 'utf8'));
+  const lines = body.split('\n');
+  const out = [];
+  let inSync = false;
+  let inFence = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (inFence === null) {
+      if (/^\{\/\*\s*sync:start\b/.test(trimmed)) {
+        inSync = true;
+        continue;
+      }
+      if (/^\{\/\*\s*sync:end\s*\*\/\}$/.test(trimmed)) {
+        inSync = false;
+        continue;
+      }
+    }
+    if (inSync) continue;
+
+    const fenceMatch = /^(`{3,}|~{3,})/.exec(trimmed);
+    if (fenceMatch) {
+      const ch = fenceMatch[1][0];
+      const len = fenceMatch[1].length;
+      if (inFence === null) {
+        inFence = { char: ch, len };
+      } else if (inFence.char === ch && len >= inFence.len && trimmed === ch.repeat(len)) {
+        inFence = null;
+      }
+    }
+
+    if (inFence === null) {
+      // Strip Starlight directive wrappers while keeping inner text readable in plain Markdown.
+      if (/^:::(?:note|tip|caution|danger)(?:\[([^\]]+)\])?\s*$/.test(trimmed)) {
+        const m = /^:::(?:note|tip|caution|danger)(?:\[([^\]]+)\])?\s*$/.exec(trimmed);
+        if (m?.[1]) out.push(`**${m[1]}:**`);
+        continue;
+      }
+      if (trimmed === ':::') continue;
+    }
+
+    out.push(line);
+  }
+
+  const cleaned = out
+    .join('\n')
+    .replaceAll('\n(/docs/', `\n(${SITE_URL}/docs/`)
+    .replaceAll('](/docs/', `](${SITE_URL}/docs/`)
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  const title = meta?.title ?? relPath;
+  const pageUrl =
+    relPath === 'comparisons.mdx'
+      ? `${SITE_URL}/docs/comparisons/`
+      : `${SITE_URL}/docs/${relPath.replace(/\.mdx$/, '/')}`;
+  return [`## ${title}`, '', `Source: ${pageUrl}`, '', demoteMarkdownHeadings(cleaned)].join('\n');
+};
+
+const renderConceptsLlms = () => {
+  const sections = [
+    '# PantryKit — Concepts, Comparisons & FAQ',
+    '',
+    '> Mental models (`staleTime`, `gcTime`, tags, `Option` drafts, `RowKey`, `open`/`hidden`/`closed`), library comparisons, and frequently asked questions synced from the documentation site.',
+  ];
+  for (const rel of CONCEPT_MDX_FILES) {
+    sections.push('', '---', '', extractConceptMarkdown(rel));
+  }
+  return `${sections.join('\n').trimEnd()}\n`;
+};
+
 const renderLlmsTxt = () => {
   const lines = [
     '# PantryKit',
@@ -144,10 +230,12 @@ const renderLlmsTxt = () => {
     `- [@pantrykit/data](${SITE_URL}/llms/data.md): Caching, contracts, optimistic edits, serial lanes, plugins, and React bindings.`,
     `- [@pantrykit/form](${SITE_URL}/llms/form.md): Schema-derived forms, keyed rows, \`useField\` / slice hooks, persistence, and testing.`,
     `- [@pantrykit/place](${SITE_URL}/llms/place.md): Groups, close guards, scoped views, React 19 \`<Activity>\` hosts, and Data presence.`,
+    `- [Concepts, Comparisons & FAQ](${SITE_URL}/llms/concepts-and-faq.md): Mental models (\`staleTime\`, \`gcTime\`, tags, \`Option\` drafts, \`open\`/\`hidden\`/\`closed\`), comparisons, and FAQ.`,
     '',
     '## Documentation',
     '',
     `- [Overview & Install](${SITE_URL}/docs/): Package matrix, install commands, and entry points.`,
+    `- [Comparisons & FAQ](${SITE_URL}/docs/comparisons/): Pantry Data vs TanStack Query / \`@effect/atom-react\`, Pantry Form vs React Hook Form / TanStack Form, and FAQ.`,
     `- [Full-Stack Example](${SITE_URL}/docs/pantrykit/examples/): End-to-end example combining Core, Data, Form, and Place.`,
     `- [Data: Quick Start](${SITE_URL}/docs/data/): Mental model (\`staleTime\`, \`gcTime\`, tags, runs) and quick start.`,
     `- [Data: Operations & Contracts](${SITE_URL}/docs/data/operations/): Core concepts, \`Api.service\`, \`Api.tag\`, six operations, \`Api.http\` / \`Api.rpc\`, and \`Api.drift\`.`,
@@ -184,17 +272,18 @@ const renderLlmsTxt = () => {
   return `${lines.join('\n').trimEnd()}\n`;
 };
 
-const renderLlmsFull = (packageDocs) => {
+const renderLlmsFull = (packageDocs, conceptsMarkdown) => {
   const sections = [
     '# PantryKit — Full Documentation',
     '',
-    '> Effect-first building blocks for React 19 apps. Combined AI agent reference for `pantrykit`, `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, and `@pantrykit/place`.',
+    '> Effect-first building blocks for React 19 apps. Combined AI agent reference for `pantrykit`, `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, `@pantrykit/place`, plus concepts, comparisons, and FAQ.',
     '',
     `Index: ${SITE_URL}/llms.txt`,
   ];
   for (const { content } of packageDocs) {
     sections.push('', '---', '', demoteMarkdownHeadings(content));
   }
+  sections.push('', '---', '', demoteMarkdownHeadings(conceptsMarkdown));
   return `${sections.join('\n').trimEnd()}\n`;
 };
 
@@ -584,8 +673,14 @@ const packageLlmsDocs = LLMS_PACKAGES.map((pkg) => ({
 for (const { pkg, content } of packageLlmsDocs) {
   setExpectedWrite(path.join(publicRoot, 'llms', `${pkg}.md`), `${content}\n`, publicRoot);
 }
+const conceptsMarkdown = renderConceptsLlms();
+setExpectedWrite(path.join(publicRoot, 'llms', 'concepts-and-faq.md'), conceptsMarkdown, publicRoot);
 setExpectedWrite(path.join(publicRoot, 'llms.txt'), renderLlmsTxt(), publicRoot);
-setExpectedWrite(path.join(publicRoot, 'llms-full.txt'), renderLlmsFull(packageLlmsDocs), publicRoot);
+setExpectedWrite(
+  path.join(publicRoot, 'llms-full.txt'),
+  renderLlmsFull(packageLlmsDocs, conceptsMarkdown),
+  publicRoot
+);
 
 if (check) {
   let dirty = false;

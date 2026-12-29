@@ -106,11 +106,13 @@ export const editAndSaveTodo = (id: string, nextTitle: string) =>
 
 Each published package ships `LLMS.md`, `AGENTS.md`, `CLAUDE.md`, and type-checked examples under `ai-docs/src/`. Point your coding agent at `node_modules/@pantrykit/<pkg>/AGENTS.md` (or `node_modules/pantrykit/AGENTS.md`).
 
-For web-based AI agents, this site publishes synced Markdown docs at [`/llms.txt`](https://pantrykit.novlabs.cc/llms.txt) (index), [`/llms-full.txt`](https://pantrykit.novlabs.cc/llms-full.txt) (combined reference), and `/llms/<pkg>.md` for `pantrykit`, `core`, `data`, `form`, and `place`.
+For web-based AI agents, this site publishes synced Markdown docs at [`/llms.txt`](https://pantrykit.novlabs.cc/llms.txt) (index), [`/llms-full.txt`](https://pantrykit.novlabs.cc/llms-full.txt) (combined reference), [`/llms/concepts-and-faq.md`](https://pantrykit.novlabs.cc/llms/concepts-and-faq.md) (mental models, comparisons, and FAQ), and `/llms/<pkg>.md` for `pantrykit`, `core`, `data`, `form`, and `place`.
 
 On this site, the **Compiled Examples** pages and every fenced block wrapped with `sync:start` markers are automatically synced from `packages/*/ai-docs/src/` via `npm run site:docs` and verified in CI via `npm run site:docs:check`.
 
 ## Where to go next
+
+- [Comparisons & FAQ](/docs/comparisons/) — side-by-side comparisons with TanStack Query, `@effect/atom-react`, React Hook Form, and TanStack Form.
 
 - [Pantry Data](/docs/data/) — cached reads, contracts, runs, serial lanes, and plugins.
 - [Pantry Form](/docs/form/) — schema-derived forms, keyed rows, React slice hooks, and persistence.

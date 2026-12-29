@@ -1,6 +1,6 @@
 # PantryKit — Full Documentation
 
-> Effect-first building blocks for React 19 apps. Combined AI agent reference for `pantrykit`, `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, and `@pantrykit/place`.
+> Effect-first building blocks for React 19 apps. Combined AI agent reference for `pantrykit`, `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/form`, `@pantrykit/place`, plus concepts, comparisons, and FAQ.
 
 Index: https://pantrykit.novlabs.cc/llms.txt
 
@@ -590,3 +590,598 @@ export const program = Effect.scoped(
   })
 ).pipe(Effect.provide(Layer.mergeAll(Place.layer, Data.layer)));
 ```
+
+---
+
+## PantryKit — Concepts, Comparisons & FAQ
+
+> Mental models (`staleTime`, `gcTime`, tags, `Option` drafts, `RowKey`, `open`/`hidden`/`closed`), library comparisons, and frequently asked questions synced from the documentation site.
+
+---
+
+### Comparisons & FAQ
+
+Source: https://pantrykit.novlabs.cc/docs/comparisons/
+
+PantryKit is designed for teams building TypeScript and React 19 applications on **Effect 4** who want typed caching, schema-derived forms, and scoped UI lifecycles without bolting together incompatible state layers.
+
+#### Pantry Data vs. TanStack Query & `@effect/atom-react`
+
+| Capability | `@pantrykit/data` | TanStack Query | `@effect/atom-react` |
+| --- | --- | --- | --- |
+| Primary execution model | Effect-first (`Api.service`, `Clock`, `Scope`, `Layer`) | Promise-first (`queryFn`, `mutationFn`) | General-purpose reactive atoms (with Effect integration) |
+| Typed API contracts | Direct `Api.http` (`HttpApi`) & `Api.rpc` (`RpcGroup`) with `Api.drift` checks | Manual wrapper functions & query keys | Built manually on top of atoms |
+| Cache invalidation | Typed `Api.tag` (`Todo.at(id)` / bare `Todo`) + `op.where(...)` | String/array `queryKey` matching | Manual invalidation / atom resets |
+| Mutation lifecycle | Detached `Run` journal on `Data.runs`, `serial` FIFO tag lanes, opt-in `dedupe` | `useMutation` state tied to caller or `MutationCache` | Custom per app |
+| Optimistic writes | Stacked `optimistic` patches folding over `base`, per-write rollback | Manual `onMutate` snapshot & rollback | Manual atom updates |
+| Time-travel / deterministic tests | Built-in `Data.layerTest`, `Api.fake`, and `TestClock` for `staleTime`/`gcTime` | Fake timers + mocked fetch | Atom registry overrides |
+| Non-React consumers | First-class Effect `.read()` / `.watch()` sharing the same cache | Possible via `QueryClient` outside React | Possible via `AtomRegistry` |
+
+**When to pick `@pantrykit/data`:** your domain logic already uses Effect services, `HttpApi`/`RpcGroup`, or `TestClock`, and you want queries, mutations, optimistic overlays, and detached background runs to share one cache across React and Effect.
+
+#### Pantry Form vs. React Hook Form & TanStack Form
+
+| Capability | `@pantrykit/form` | React Hook Form | TanStack Form |
+| --- | --- | --- | --- |
+| Schema source of truth | Effect `Schema.Struct` via `FormSchema.fromStruct` | Resolvers (Zod, Yup, Valibot, etc.) | Validators (Standard Schema, Zod, etc.) |
+| Incomplete draft representation | Leaves wrapped in `Option` (`Encoded`) vs. validated domain `Type` | Partial JS objects / `undefined` | JS values |
+| Dynamic arrays / lists | Stable `RowKey` identity (`FormSchema.rows({ id })`) independent of array index | `useFieldArray` with generated `id` | Array field helpers |
+| Nested unions | Explicit `FormSchema.variants()` narrowed via `Field.variant` / `useFieldVariant` | Manual discriminated checks | Manual conditional rendering |
+| Server snapshot refreshes | Built-in `source()` with `merge: 'keepLocalEdit' \| 'takeSource'` or custom callback | Manual `reset(..., { keepDirtyValues: true })` | Manual updates |
+| Incremental persistence | Built-in `Persist.list` / `Persist.field` with `commitAt` (`'none' \| 'submit' \| 'live'`) | Custom handlers | Custom handlers |
+| React subscription model | One-call `useField(field)` or fine-grained slice hooks (`useFieldValue`, `useFieldIssues`, `useFieldActions`) | `useWatch` / `Controller` / `register` | `form.Subscribe` selectors |
+| Testing & replay | Immutable `FormFact` logs, `FormTest`, `Deferred`-gated async checks | DOM / component tests | Unit & component tests |
+
+**When to pick `@pantrykit/form`:** you use Effect Schema for domain validation, edit complex nested structs/unions/lists, receive background server updates while the user is typing, or need per-row incremental saving without clearing unfinished drafts.
+
+#### Why Pantry Place (and React 19 `<Activity>`)?
+
+Standard routers and modal booleans (`const [open, setOpen] = useState(false)`) drop local state when hidden and tie close guards to mounted React components.
+
+| Concern | `@pantrykit/place` | Ad-hoc state / router modal |
+| --- | --- | --- |
+| Lifecycle states | Explicit `open` (visible), `hidden` (`<Activity>` or unmounted), `closed` (disposed `Scope`) | Usually binary mounted / unmounted |
+| Close guards when minimized | `guardClose` lives on `PlaceScope` and stays active even when hidden | Lost once component unmounts |
+| Identity vs. UI state | `defineView` separates immutable `props` (re-key to change) from mutable `state` (e.g. active tab) | Mixed together in component props/state |
+| Background mutation presence | `placeRunsPlugin` + `syncPlaceRuns(Data)` stamp origin, cancel on close, and quiet toasts while visible | Manual tracking per modal |
+
+#### FAQ
+
+##### Should I install `pantrykit` or individual `@pantrykit/*` packages?
+
+Both export the exact same APIs. Install `pantrykit` if you want all modules at once, and import from subpaths (`pantrykit/data`, `pantrykit/form/react`, `pantrykit/place/react`) so bundlers tree-shake unused code and preserve `'use client'` boundaries for React Server Components. Install scoped packages (`@pantrykit/data`, `@pantrykit/form`, `@pantrykit/place`, `@pantrykit/core`) if you only need one layer.
+
+##### What versions of Effect and React are required?
+
+All packages target **Effect 4** (`effect@^4.1.5`) and **Node.js 24+**. React bindings are optional peer dependencies (`@effect/atom-react@^4.1.5`, `react@^19.0.0` for Data and Form; `react@^19.2.0` for `@pantrykit/place/react` to support `<Activity>` / `hide="activity"`).
+
+##### Can I use PantryKit without React?
+
+Yes. `@pantrykit/core`, `@pantrykit/data`, `@pantrykit/data/plugins`, `@pantrykit/form`, `@pantrykit/form/persist`, `@pantrykit/form/testing`, `@pantrykit/place`, and `@pantrykit/place/data` have zero React dependency and run in Node, workers, and Effect tests.
+
+##### How do `staleTime` and `gcTime` differ in `@pantrykit/data`?
+
+`staleTime` controls **freshness**: within that window, reads return from memory with zero requests; once stale, cached data still renders immediately while revalidating in the background. `gcTime` controls **memory retention** for *idle* entries (no active subscribers, no in-flight request, no running optimistic writes, and no derived readers). Watched entries are never evicted.
+
+##### When should I use `useField` vs. slice hooks in `@pantrykit/form/react`?
+
+Use `useField(field)` when a control reads value/loading state (`AsyncResult.match(title.result, ...)`), issues, dirty flags, and actions together in one call. Use individual slice hooks (`useFieldActions`, `useFieldValue`, `useFieldIssues`, `useFieldStatus`) when minimizing re-renders matters — for example, `useFieldActions` never re-renders.
+
+##### Are PantryKit APIs stable?
+
+During `0.1.x`, public exports carry `@stability experimental` while ergonomics settle. Every published package includes compiled examples (`ai-docs/src/`), `AGENTS.md`, `CLAUDE.md`, and `LLMS.md`.
+
+##### Where can AI coding agents read PantryKit docs?
+
+- Site index: [`/llms.txt`](https://pantrykit.novlabs.cc/llms.txt)
+- Full combined Markdown bundle: [`/llms-full.txt`](https://pantrykit.novlabs.cc/llms-full.txt)
+- Concepts, comparisons & FAQ: [`/llms/concepts-and-faq.md`](https://pantrykit.novlabs.cc/llms/concepts-and-faq.md)
+- Inside installed packages: `node_modules/@pantrykit/<pkg>/AGENTS.md` (or `node_modules/pantrykit/AGENTS.md`)
+
+---
+
+### Operations & Contracts
+
+Source: https://pantrykit.novlabs.cc/docs/data/operations/
+
+#### Service & tags
+
+`Api.service<Self, R>()(name, options)` creates a typed Effect service owning one cache, run journal, and default clock policies (`staleTime` and `gcTime`, both running on Effect's `Clock`). Any service in `R` flows into `Data.layer`.
+
+```ts
+export const Todo = Api.tag<TodoId>('Todo'); // keyed tag (supports branded Schema IDs)
+export const TodoList = Api.tag('TodoList'); // unkeyed tag
+
+export class Data extends Api.service<Data, TodosClient>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  meta: { toast: null as { readonly doing: string; readonly done: string } | null },
+  plugins: [Plugins.focusRefetch()],
+}) {}
+```
+
+Passing a bare keyed tag (`Todo`) in `invalidates` or `Data.invalidate` matches every `Todo.at(*)` entry; passing `Todo.at(id)` targets one entry.
+
+#### Core concepts
+
+##### `staleTime` — how long data stays fresh
+
+`staleTime` is the freshness window (on Effect's `Clock`) set after a value is fetched, seeded, or written locally.
+
+- **Fresh (`now < freshUntil`):** `read()` and new subscribers return the cached value from memory with **zero** network requests.
+- **Stale (`now >= freshUntil`):** readers still see the cached value immediately instead of flashing a loading state, while a single background refetch runs (`waiting: true` on `AsyncResult`).
+- **Defaults and overrides:** set a service-wide default on `Api.service` and override per query when some data changes slower (e.g. `staleTime: '1 hour'` for settings) or faster (`'0 millis'` to always revalidate).
+- **Derived queries:** a query whose `fetch` calls `.read()` on another query inherits a freshness cap — it is never treated as fresher than its least-fresh dependency.
+
+##### `gcTime` — how long idle entries stay in memory
+
+`gcTime` controls garbage collection of **idle** cache entries after they are no longer needed (also driven by Effect's `Clock`, so `TestClock` tests eviction deterministically).
+
+An entry is **idle** only when all four conditions hold:
+
+1. No active subscribers (`watch`, `useQuery`, `usePull`).
+2. No in-flight request (`flight`).
+3. No running optimistic writes targeting it.
+4. No derived queries still reading from it.
+
+While watched, an entry is **never** evicted. Once idle, a sweeper drops it after `gcTime` elapses (pass `Infinity` to keep entries forever):
+
+- **Revisit before `gcTime`:** the previous value renders immediately (and revalidates in the background if stale).
+- **Revisit after `gcTime`:** the entry is gone, so the next reader starts from `AsyncResult.initial` and fetches fresh data.
+
+##### Tags (`Api.tag`) and invalidation
+
+Instead of brittle string arrays, declare typed tags once and reuse them across queries and mutations:
+
+- **One record:** `Todo.at(id)` targets only entries tagged with that specific ID.
+- **All keys of a tag:** bare `Todo` matches every `Todo.at(*)` entry (useful after bulk imports or sign-out).
+- **Operation targets:** target a query directly with `getTodo.at(id)`, `getTodo.where((key) => ...)`, or bare `getTodo`.
+- **Watched vs. unwatched:** `invalidates` / `Data.invalidate` refetches **watched** entries immediately and only marks **unwatched** entries stale (zero wasted requests for closed screens).
+- **Queue sharing:** returning `Todo.at(id)` from a mutation's `serial` option shares one FIFO lane across every mutation touching that tag.
+
+##### Structural keys & in-flight deduplication
+
+Cache entries are keyed by `(operation, key)`, and object/tuple keys compare **by value** (`{ page: 1, search: '' }` hits the same entry on every render). When two components request the same empty or stale key at the same moment, they share **one** in-flight request instead of firing duplicates.
+
+##### Optimistic overlays & `seeds`
+
+Every entry keeps two layers:
+
+- **`base`:** the last confirmed value from the server (or a direct `set`/`update`).
+- **`shown`:** `base` with any active `optimistic` edits folded on top in order.
+
+Concurrent writes stack their optimistic patches independently — if one fails, only that write's patch rolls back while the others remain intact. Use `seeds` when a list query or mutation already returns full objects so detail entries (`Data.seeded`) populate without an extra request.
+
+#### Six operations
+
+| Operation | Signature | Extra requirements |
+| --- | --- | --- |
+| `Data.query` | `(label, { fetch, refetch?, tags?, seeds?, staleTime?, gcTime?, use? })` | — |
+| `Data.seeded` | `<K, V>(label, { tags?, use? })` | Filled only via `seeds`, `set`, or `update` |
+| `Data.live` | `(label, { open: (key) => Stream, gcTime?, use? })` | Push stream while watched; never invalidated |
+| `Data.pull` | `(label, { open: (key) => Stream, tags?, seeds?, staleTime?, gcTime?, use? })` | Pull-driven accumulating feed `{ items, done }` |
+| `Data.mutation` | `(label, { run, invalidates, optimistic?, seeds?, serial?, dedupe?, awaitRefetch?, meta?, use? })` | `invalidates` is required |
+| `Data.mutationStream` | `(label, { run: (input) => Stream, invalidates, ... })` | Same contract as `mutation`; tracks progress |
+
+`Data.live` is intentionally not named `queryStream`: unlike `Data.mutationStream`, a live subscription has no `.read()`, no `staleTime`, no tags, and never appears in `invalidates`. It emits every event (even equal consecutive values) while watched and reconnects via `.reopen()`.
+
+##### Seeded rows & derived queries
+
+When a list query already returns full records, populate a `Data.seeded` entry via `seeds`. Reading an absent seeded row fails with `Api.NotCached`, and invalidating removes it instead of refetching.
+
+Queries whose `fetch` calls `.read()` on other queries track those dependencies automatically (by entry `epoch`) — propagating staleness and optimistic edits with no manual tags required.
+
+##### Pull-driven streams (`Data.pull`)
+
+Built on `Stream.toPull`, `Data.pull` accumulates chunks into `{ items, done }` inside the cache with support for `tags`, per-chunk `seeds`, optimistic edits, `Plugins.retry` (without retrying `Cause.Done`), and automatic `Scope` cleanup on invalidation, GC, or shutdown. Revalidation re-opens the stream and re-pulls the loaded chunk count, so keep `staleTime` generous and tags narrow for long feeds.
+
+#### Contracts (`Api.http` and `Api.rpc`)
+
+`Api.http(HttpApi)` and `Api.rpc(RpcGroup)` expose endpoints as plain typed functions usable straight in `fetch`, `open`, or `run`. Clients are built once per transport/protocol in `ClientCache`.
+
+#### Operation handle methods
+
+| Method | Signature | Behavior |
+| --- | --- | --- |
+| `read` | `op.read(key): Effect<V, E, S>` | Returns fresh cached value or fetches once, deduping concurrent callers. |
+| `refresh` | `op.refresh(key): Effect<V, E, S>` | Bypasses `staleTime`, supersedes in-flight fetch, asks server again. |
+| `peek` | `op.peek(key): Effect<Option<V>, never, S>` | Reads current cached value (including optimistic overlays) without fetching. |
+| `watch` | `op.watch(key): Stream<AsyncResult<V, E>, never, S>` | Streams every entry transition until interrupted. |
+| `watchFrom` | `op.watchFrom(keys, { keepPrevious? }?): Stream<...>` | Tracks a stream of keys; `Option.none()` pauses without fetching. |
+| `set` / `update` | `op.set(key, v)` / `op.update(key, (prev) => next)` | Writes a confirmed value straight into cache (`update` only if present). |
+| `entry` | `op.entry(key, value): Seed<S>` | Constructor used inside `seeds`. |
+| `edit` / `editAll` | `op.edit(key, fn)` / `op.editAll(fn)` | Constructors used inside `optimistic`; concurrent patches fold and roll back independently. |
+| `at` / `where` | `op.at(key)` / `op.where(pred)` / bare `op` | Builds typed invalidation targets for `invalidates` or `Data.invalidate`. |
+| `Data.invalidate` | `Data.invalidate(targets, { awaitRefetch? }?)` | Watched entries refetch immediately; unwatched ones mark stale. |
+
+#### Keeping declarations honest (`Api.drift`)
+
+Assert `Api.drift(Data, modules)` returns `[]` in tests. It catches:
+
+- A label string that does not match the exported variable name.
+- An operation nobody exported, or belonging to another service.
+- Two queries reusing the same bare contract function directly.
+
+---
+
+### Runs, Lanes & Dedupe
+
+Source: https://pantrykit.novlabs.cc/docs/data/runs-and-lanes/
+
+Every mutation invocation creates a tracked `Run` recorded on `Data.runs`.
+
+- **Direct call `saveTodo(input)`:** executes inside the caller's fiber and cancels if that fiber is interrupted.
+- **Detached run `saveTodo.start(input, meta?)` / `useMutation(saveTodo)`:** runs on the service scope so saves finish and update the cache even after the originating component unmounts.
+- **Why `serial` lanes matter:** when two rapid clicks fire `saveTodo` and `toggleTodo` for the same record, overlapping HTTP requests can arrive out of order and leave stale server state. Returning `Todo.at(id)` from `serial` queues writes for that record in FIFO order while unrelated IDs run in parallel.
+- **Why `showsRun` matters:** when a component renders a run's progress inline (`showsRun: true`), `runs.show(run)` suppresses duplicate floating toasts from `Plugins.notices`. If the view unmounts mid-flight, suppression releases automatically so the user still sees the outcome.
+
+#### Canonical example
+
+#### The `Run` handle
+
+| Property / method | Type | Purpose |
+| --- | --- | --- |
+| `run.id` | `number` | Unique run identifier. |
+| `run.retryOf` | `Option<number>` | Points to the first run in a retry chain so toast notices update in place. |
+| `run.mutation` | `{ readonly id: number; readonly label: string }` | Mutation descriptor. |
+| `run.input` | `I` | Input passed to the mutation. |
+| `run.meta` | `Meta` | Merged metadata (service default + declaration meta + per-start override). |
+| `run.state` | `Subscribable<RunState<A, E, P>>` | Reactive state: `Queued \| Running(progress) \| Success(value) \| Failure(cause) \| Interrupted`. |
+| `run.join` | `Effect<A, E>` | Awaits the run's outcome (resolves `Option<lastItem>` for `mutationStream`). |
+| `run.cancel` | `Effect<void>` | Interrupts queued or running work. |
+| `run.retry` | `Effect<Run<I, A, E, P, Meta>>` | Starts a fresh run reusing `input` and `meta` linked via `retryOf`. |
+
+`useMutation().state` returns `RunResult` (`Idle | RunState`). Match exhaustively with `RunResult.match` or `RunResult.matchWithError`, or project to `AsyncResult` with `RunResult.toAsyncResult`.
+
+#### Serial lanes (`serial`)
+
+By default, overlapping mutation calls run concurrently. Pass `serial` to route calls through a strict FIFO lane:
+
+- **Value key (`string | number | tuple`)**: private FIFO queue scoped to that single mutation (e.g. `() => 'import'` or `(t) => t.id`).
+- **Tag key (`Todo.at(id)` or bare `Api.tag`)**: shared FIFO queue across every mutation returning that tag, so `saveTodo` and `toggleTodo` for todo #7 serialize while todo #9 runs concurrently.
+
+Queued runs apply optimistic edits immediately, wait for the preceding write to finish `seeds` and `invalidates`, avoid deadlock on nested calls in the same fiber, and roll back only their own optimistic edit on failure. Set `awaitRefetch: true` when callers want watched refetches settled before completion.
+
+#### In-flight deduplication (`dedupe`)
+
+- `dedupe: true`: compares inputs structurally using Effect `Equal` / `Hash`.
+- `dedupe: (input) => key`: derives a custom key such as `() => 'import'` or `(item) => item.id`.
+- Composes with `serial`: joining an unsettled `Queued` or `Running` run returns that same `Run` without duplicating optimistic edits.
+- Ref-counted cancellation: interrupting one joined caller never aborts the shared run for remaining callers; `.start()` detaches it for the service lifetime.
+- Late `mutationStream` joiners receive only subsequent elements, while `run.join` still resolves with `Option<lastItem>`.
+
+Use plain data or Effect `Equal` values for dedupe keys (avoid `URLSearchParams` or classes with `#private` fields).
+
+#### `Data.runs` service journal
+
+| Member | Signature | Purpose |
+| --- | --- | --- |
+| `runs.active` | `Subscribable<ReadonlyArray<Run>>` | All queued and running mutations across the service, oldest first. |
+| `runs.events` | `Stream<RunEvent>` | Every state transition across all mutations. |
+| `runs.show(run)` | `() => void` | Suppresses a toast while UI displays the run inline; returns a release callback. |
+| `runs.dismiss(run)` | `void` | Clears a settled notice. |
+
+---
+
+### FormSchema DSL
+
+Source: https://pantrykit.novlabs.cc/docs/form/schema/
+
+`FormSchema.fromStruct` derives an input codec whose **`Encoded`** side is what the user edits (leaves wrapped in `Option`) and whose **`Type`** side is your validated domain value.
+
+#### Why Option-wrapped drafts?
+
+Domain schemas describe *valid finished data* — positive integers (`Schema.Int`), non-empty strings, or required nested records. A half-typed form cannot satisfy those types while the user clears an input or creates a new blank record.
+
+Wrapping leaf values in `Option` separates **what the user currently has in the field** (`Option.none()` when empty, `Option.some(draft)` while editing) from **what the app submits** (strict domain `Type`, decoded only once validation passes).
+
+Similarly, `FormSchema.rows({ id })` assigns a stable internal `RowKey` to every list item instead of using its array index. When you insert, remove, or reorder rows, focus, dirty state, and validation errors stay pinned to the right item instead of shifting onto a neighbor.
+
+#### Explicit decision rule
+
+Every nested struct, union, record, or list of structs must be explicitly decided inside `FormSchema.fromStruct((f) => ...)` so the engine knows how to key rows, isolate edits, and validate leaves.
+
+| Combinator | Use when |
+| --- | --- |
+| `FormSchema.whole` | Edit a nested value atomically as one opaque leaf (e.g. a date range or uploaded file). |
+| `FormSchema.values` | List of scalar/primitive values edited directly (e.g. `string[]` tags). |
+| `FormSchema.rows({ id })` | List of structs with stable row identity keys surviving add, remove, and reorder. |
+| `FormSchema.variantRows(...)` | List of tagged union structs where each row keeps its own variant shape and key. |
+| `FormSchema.struct(...)` | Nested struct whose child fields are edited independently. |
+| `FormSchema.optionalStruct(...)` | Optional nested struct edited field by field when present. |
+| `FormSchema.record(...)` | Finite record edited by key. |
+| `FormSchema.variants(...)` | Tagged union narrowed per `_tag` via `Field.variant`. |
+
+#### Example
+
+```ts
+import { Option, Schema } from 'effect';
+import { FormSchema } from '@pantrykit/form';
+
+const Ingredient = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String.check(Schema.isMinLength(1)),
+  grams: Schema.Number.check(Schema.isGreaterThan(0)),
+});
+
+const Note = Schema.Union([
+  Schema.TaggedStruct('Manual', { text: Schema.String }),
+  Schema.TaggedStruct('Imported', { url: Schema.String }),
+]);
+
+export const Recipe = Schema.Struct({
+  title: Schema.String.check(Schema.isMinLength(1)),
+  ingredients: Schema.Array(Ingredient),
+  note: Schema.optional(Note),
+});
+
+export const RecipeForm = Recipe.pipe(
+  FormSchema.fromStruct((f) => ({
+    ...f,
+    ingredients: f.ingredients.pipe(
+      FormSchema.rows({ id: (row) => Option.getOrElse(row.id, () => '') })
+    ),
+    note: f.note.pipe(FormSchema.variants()),
+  }))
+);
+```
+
+#### Helpers
+
+- `FormSchema.empty(schema)`: builds an empty initial `Encoded` draft matching the derived form schema.
+- `FormSchema.validator(schema)`: builds the memoized node-tree validator used by `FormSpec` and testable directly against codec decode.
+- `FormSchema.nodeOf(schema)`: inspects the internal `FormNode` AST.
+- `FormSchema.lengthBounds(listSchema)`: extracts min/max length bounds from the original Effect Schema list (`Schema.Array(...)`).
+
+---
+
+### Fields, Sync & Checks
+
+Source: https://pantrykit.novlabs.cc/docs/form/fields-and-lifecycle/
+
+#### Creating and configuring a form
+
+`Form.make(schema, options?)` returns a scoped `FormApi` holding the reactive `FormModel` (with monotonic `revision`), path-indexed notifiers, async check fibers, and submit orchestration.
+
+##### Core concepts
+
+- **`initial` vs. `input` (`isDirty` / `isEdited`):** `initial` is the last confirmed baseline; `input` is the live draft the user edits. `isDirty` compares `input` against `initial`, while `isEdited` tracks whether the user has actively modified the path.
+- **`seed` vs. `source` vs. `commit` / `commitAt`:**
+  - `seed(input)` loads an initial form-encoded draft once.
+  - `source(domain)` merges a fresh server snapshot later — keeping touched local edits under `merge: 'keepLocalEdit'` or replacing them under `'takeSource'`.
+  - `commit(saved)` advances `initial` for the whole form after a save so dirty flags clear; `commitAt(field, next)` advances only the field or row you just saved so unfinished drafts elsewhere stay dirty.
+- **`revealIssues` (`'blur' | 'change' | 'always'`):** controls when validation errors become visible instead of shouting at the user on the first keystroke. Calling `actions.set` (or `useField().set`) marks a field both `edited` and `touched` (a finished pick, so `'blur'` reveals issues immediately); `useTextField` buffers raw typing until valid or blurred.
+
+| Option | Values / notes |
+| --- | --- |
+| `merge` | `'keepLocalEdit'` (preserves touched local edits during `source()` refreshes), `'takeSource'` (overwrites with incoming server data), or a custom merge callback. |
+| `revealIssues` | Controls when validation issues become visible: `'blur'`, `'change'`, or `'always'`. |
+| `checks` | Array of debounced form-wide `AsyncCheck` definitions awaited before `submit` decodes. |
+| `rowChecks` | Array of debounced per-row `RowCheck` definitions scoped to keyed list rows. |
+| `plugins` | Array of `FormPlugin` observers (supporting `onFact`, `onSubmit`, etc.). |
+
+#### Lifecycle methods
+
+- `form.seed(input)`: initializes both `input` and `initial` from a form-encoded value (fails with `FormAlreadySeeded` if already seeded).
+- `form.source(value)`: adopts a domain snapshot from the server, preserving local edits under `merge: 'keepLocalEdit'`.
+- `form.edit(field, value)` / `form.editMany(writes)`: updates one or many fields in one revision.
+- `form.serverIssues(issues)`: attaches backend validation objections without blocking retries.
+- `form.submit(save)`: waits for running async checks, decodes against the domain schema, marks submit state `Saving`, and runs `save(domainValue)`.
+- `form.commit(saved)` / `form.commitAt(field, next)`: updates `initial` after accepted writes so saved edits read clean while unsubmitted edits stay dirty.
+- `form.decide`: resolves checks and validates without executing a save handler.
+- `form.reset`: reverts edits back to `initial` (fails with `FormSaving` while saving).
+
+##### Syncing server values & server issues
+
+#### Navigating fields, rows & variants
+
+| Helper | Purpose |
+| --- | --- |
+| `form.field('title')` | Opens a root field handle. |
+| `Field.at(field, 'name')` | Descends into a struct property. |
+| `Field.some(optField)` | Unwraps an optional field (`Option<T>`) safely. |
+| `Field.row(listField, rowKey)` | Targets a row by stable `RowKey`, independent of array index. |
+| `Field.variant(unionField, 'Manual')` | Narrows a tagged union member with stale-variant guards. |
+| `Field.external(atoms, { at })` | Adapts external/legacy `FieldAtoms` without leaking them into core form logic. |
+
+#### Async & per-row checks
+
+#### Facts, plugins & errors
+
+- Every accepted command produces an immutable `FormFact`. Observe facts via `FormPlugin.onFact`, or apply/replay them with `applyFact` and `replayFacts`.
+- `PickOrNew` models select-or-create-new field workflows cleanly.
+- Tagged error classes: `FormNotReady`, `FormAlreadySeeded`, `FormInvalid`, `FormSaving`, and `FieldAbsent`.
+
+---
+
+### React Hooks & Codecs
+
+Source: https://pantrykit.novlabs.cc/docs/form/react/
+
+React bindings subscribe to individual path topics (`value`, `initial`, `rejected`, `rowKeys`, `status`, `issues`), so typing in one field never re-renders unrelated siblings or the whole form.
+
+#### Canonical example
+
+#### Hooks (`@pantrykit/form/react`)
+
+| Hook | Purpose |
+| --- | --- |
+| `useField(field)` | Combined convenience hook returning `UseFieldResult<A>`: grouped slices (`result`, `status`, `meta`, `actions`) plus flat properties (`value`, `isLoading`, `issues`, `isDirty`, `isEdited`, `isChecking`, `isRequired`, `set`, `update`, `blur`, `reset`). Re-renders whenever value, visible issues, or status changes. |
+| `useFieldValue(field)` | Returns `[value: Option<A>, isLoading: boolean]`. |
+| `useFieldResult(field)` | Returns `AsyncResult<A, unknown>` for the field. |
+| `useFieldIssues(field)` | Visible `FieldIssue` list obeying `revealIssues`. |
+| `useFieldStatus(field)` | Returns `{ isDirty, isEdited, isChecking }`. |
+| `useFieldMeta(field)` | Static schema metadata (`{ isRequired }`). |
+| `useFieldActions(field)` | Stable `{ set, update, blur, reset }` actions. |
+| `useFieldRows(listField)` | Keyed list of `{ key, field }` handles. |
+| `useRowActions(listField)` | Stable `{ add, remove, removeWhere, move }` row mutators. |
+| `useFieldVariant(Field.some(union))` | Returns `Option<{ _tag, field }>` for the active member; switch variants using `useFieldActions(unionField).set(...)`. |
+| `useSubmitState(form)` | Current `SubmitState` tag: `NotReady \| Saving \| Invalid \| Checking \| Clean \| Ready`. |
+| `useFormIssues(form)` | Form-level validation issues. |
+| `useSourceStatus(form)` | Server `source()` sync state. |
+| `useTextField(field, codec)` | Buffers raw keystrokes for parseable text inputs until valid or blurred. |
+
+#### `useField` vs. slice hooks
+
+Reach for `useField(field)` when a control reads value, validation issues, status flags, and actions together and you want one call instead of four imports:
+
+```tsx
+const title = useField(form.field('title'));
+
+return AsyncResult.match(title.result, {
+  onInitial: () => <input disabled placeholder="Loading…" />,
+  onFailure: () => <input disabled placeholder="Failed to load" />,
+  onSuccess: ({ value }) => (
+    <input
+      data-dirty={title.isDirty}
+      value={Option.getOrElse(value, () => '')}
+      onChange={(e) => {
+        const next = e.target.value;
+        title.set(next ? Option.some(next) : Option.none());
+      }}
+      onBlur={title.blur}
+      aria-invalid={title.issues.length > 0}
+    />
+  ),
+});
+```
+
+Reach for individual slice hooks when minimizing subscriptions matters: `useFieldActions` never re-renders, `useFieldValue` ignores issue/status churn, and `useFieldIssues` ignores value changes until visible issues change.
+
+#### Text codecs
+
+- `NumberText`: floating-point number text codec.
+- `IntegerText`: integer text codec.
+- `BigDecimalText`: high-precision `BigDecimal` text codec.
+- `stringText`: string codec helper.
+- Pure state helpers: `converterOf`, `textInitial`, `textOnChange`, `textOnExternalValue`, `writeText`.
+
+#### Path-indexed atom builders (`@pantrykit/form`)
+
+Outside React (or for custom derived atoms), use `atomsOf`, `issuesOf`, `rowKeysOf`, `rowEditsOf`, `initialOf`, `submitStateOf`, `formIssuesOf`, `sourceStatusOf`, `derived`, and `byValue`.
+
+---
+
+### Incremental Persistence
+
+Source: https://pantrykit.novlabs.cc/docs/form/persist/
+
+`@pantrykit/form/persist` lets you save changed rows or single fields independently and acknowledge accepted writes via `commitAt`. Remaining unsubmitted edits stay dirty.
+
+#### Why incremental persistence?
+
+Full-form submit forces users to finish every row before anything can be saved, and clears the whole form's dirty state together. With incremental persistence, saving one finished ingredient sends only that row's diff and calls `commitAt` on it — unfinished draft rows stay untouched and visibly dirty until ready.
+
+- **`'none'`:** leaves saving entirely to your normal `form.submit(...)` flow.
+- **`'submit'`:** collects row diffs as the user edits and sends them only when you call `listPersist.flush`.
+- **`'live'`:** persists added, updated, and removed rows automatically as changes happen.
+
+#### Canonical example
+
+#### API summary
+
+| Export | Purpose |
+| --- | --- |
+| `Persist.diff(prev, next, idOf)` | Pure diff returning `{ added, removed, updated }` keyed by domain id. |
+| `Persist.list(form, listField, options)` | Tracks keyed list changes under `'none'` (defers saving to the form's normal submit), `'submit'` (buffers diffs until `flush`), or `'live'` (persists changes automatically as edits occur). Calls `write.add`, `write.update`, and `write.remove`, then commits accepted rows with `commitAt`. |
+| `Persist.field(form, field, options)` | Tracks and writes one scalar field independently, surfacing failures via `message`. |
+| `makeRunner()` | Default `Runner` serializing writes per key and evicting idle locks automatically. Pass a custom `runner?: Runner` to bridge into your own execution manager (such as `@pantrykit/data`). |
+
+---
+
+### Groups, Guards & Views
+
+Source: https://pantrykit.novlabs.cc/docs/place/groups-and-views/
+
+#### Mental model: open, hidden, closed
+
+Every UI opening (window, drawer, modal, or exclusive page) moves through three distinct states:
+
+- **Open (visible):** mounted in `<PlaceHost>`, visible on screen, `PlaceScope` active, and close guards armed.
+- **Hidden (minimized / inactive):** UI is hidden via React 19 `<Activity mode="hidden">` (preserving DOM and state) or unmounted (`hide="unmount"`), **but the `PlaceScope` stays alive** — `PlaceStore` data and `guardClose` protections continue working in the background.
+- **Closed:** `owner` `Scope` is disposed, resources clean up, and any `@pantrykit/data` runs started with `cancelOnClose: true` are interrupted.
+
+Inside `defineView`, split **immutable identity `props`** (e.g. document `id` — changing it means opening a different view) from **mutable `state`** (e.g. active `tab` — updating it keeps the same `PlaceScope` and `serial`).
+
+#### Canonical example
+
+#### Groups (`Place.group` / `defineGroup`)
+
+A group defines slot cardinality:
+
+- `defineGroup('window')`: multi-slot group where many openings (`doc-1`, `doc-2`, …) can coexist.
+- `defineGroup('page', { exclusive: true })`: single active slot — opening a different slot replaces the current one.
+
+#### `PlaceScope` handle
+
+Every opening receives a `PlaceScope` containing:
+
+| Member | Purpose |
+| --- | --- |
+| `origin` | `Origin` value identifying `{ group, slot, key }`. |
+| `serial` | Strictly increasing id unique to this opening. |
+| `owner` | `Scope.Scope` closed when the opening closes (**not** when hidden). |
+| `store` | `PlaceStore` (`peek`, `get`, `getSync`) holding values scoped to this opening. |
+| `visible` | `Subscribable<boolean>` tracking visibility. |
+| `isClosed()` / `onClose(fn)` | Checks or listens synchronously for opening disposal. |
+| `beforeClose(guard)` | Registers a `CloseGuard` (`() => boolean \| Effect<boolean>`). Returning `false` vetoes `requestClose` and exclusive `requestOpen`. |
+
+#### Scoped views (`defineView`)
+
+`defineView(name, { params, props, key?, setup })` separates immutable identity `props` from mutable `state` (backed by an `Atom.Writable<State>` — either local or synced with a URL atom):
+
+- Update mutable `state` (such as switching `tab` from `'details'` to `'history'`) through `AtomRegistry` (`registry.set(view.state, next)`) or a React atom setter; the `PlaceScope` and `serial` stay unchanged.
+- To switch identity `props` (such as opening a different `id`), open a new slot or replace the existing opening keyed by `DocView.key(params)` (`Windows.open(slot, DocView.key(params))`) before calling `DocView.open(scope, params)`. Reusing the same `PlaceScope` with a different identity defects loudly.
+- Use `guardClose(guard)` inside `setup` so close guards live for the entire opening lifetime, even when minimized.
+
+#### Gating reactive atoms (`whenActive`)
+
+`whenActive(active, source, fallback)` gates an `Atom` by a boolean activity atom so hidden views stop recomputing expensive derived atoms until revealed again.
+
+---
+
+### React 19 Hosts & Hooks
+
+Source: https://pantrykit.novlabs.cc/docs/place/react/
+
+#### Canonical example
+
+#### `<PlaceHost>` hide modes
+
+| Mode | Behavior when hidden |
+| --- | --- |
+| `hide="activity"` | Wraps children in React 19 `<Activity mode="hidden">`, preserving DOM, scroll, and local React state while pausing effects. |
+| `hide="unmount"` | Unmounts children while keeping the `PlaceScope` (and its `guardClose` guards and `PlaceStore`) alive. |
+| `hide="keep"` | Keeps children mounted without hiding them. |
+
+#### Hooks (`@pantrykit/place/react`)
+
+| Hook / helper | Purpose |
+| --- | --- |
+| `createHosts(runtime, openView)` | Creates host manager binding `Place.layer` and view opening effects synchronously. |
+| `usePlaceScope()` / `usePlaceScopeOption()` | Reads the nearest `<PlaceHost>`'s `PlaceScope`. |
+| `useView(viewDef)` | Reads the materialized `ViewInstance` (`props`, `state`, `value`) from the nearest scope. |
+| `useViewState(viewDef, selector)` | Subscribes to a slice of the view's `state` atom. |
+| `useBeforeClose(guard)` | Registers a close guard while the component stays mounted (removed on unmount or `<Activity mode="hidden">`; stays registered under `hide="keep"`). For drafts that must survive minimizing, use `guardClose` in `defineView` `setup`. |
+| `usePlaceRunner(runner)` | Runs Effects inside `CurrentPlace` for the nearest opening. |
+| `usePlaceMutation(mutation, opts?)` | Wraps `@pantrykit/data/react`'s `useMutation(...)` to stamp `origin: scope.origin` and apply `cancelOnClose` without coupling `@pantrykit/place/react` to `@pantrykit/data`. |
+
+---
+
+### Data Run Presence
+
+Source: https://pantrykit.novlabs.cc/docs/place/data/
+
+`@pantrykit/place/data` is a React-free bridge connecting `Place` visibility and closing with `@pantrykit/data` runs and `Plugins.notices`.
+
+#### Canonical example
+
+#### Key exports
+
+| Export | Purpose |
+| --- | --- |
+| `PlaceRunMeta` | Metadata contract `{ origin?: Origin; cancelOnClose?: boolean }`. |
+| `placeRunsPlugin<Meta>()` | Service plugin installed on `Api.service` that stamps `CurrentPlace`'s `origin` onto started runs and cancels queued/active runs on close when `cancelOnClose: true`. It does **not** suppress toasts on its own. |
+| `syncPlaceRuns(Data, options?)` | Scoped bridge returning a `PlaceRunTracker` indexed by `Origin` (`keepSuccess` defaults to `'2 seconds'`, `keepFailure` defaults to `'5 minutes'`). Calls `runs.show(run)` while the run's origin is visible so `Plugins.notices` suppresses duplicate toasts, releasing suppression once hidden or closed. |
+| `tracker.runsFor(origin)` | `Subscribable<ReadonlyArray<TrackedRun<Meta>>>`, oldest first. |
+| `tracker.latestFor(origin, matcher?)` | `Subscribable<Option<TrackedRun<Meta>>>`, optionally filtered by a mutation handle, `{ label }`, or predicate (`RunMatcher`). |

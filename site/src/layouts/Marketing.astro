@@ -12,12 +12,37 @@ interface Props {
   section?: 'kit' | 'data' | 'form' | 'place' | 'brand';
 }
 const { title, description, section = 'kit' } = Astro.props;
-const image =
+const siteOrigin = Astro.site ?? new URL('https://pantrykit.novlabs.cc');
+const canonicalUrl = new URL(Astro.url.pathname, siteOrigin).toString();
+const imagePath =
   section === 'data'
     ? '/brand/pantry-data-tile-512.png'
     : section === 'form'
       ? '/brand/pantry-forms-tile-512.png'
       : '/brand/pantrykit-tile-512.png';
+const ogImageUrl = new URL(imagePath, siteOrigin).toString();
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'SoftwareSourceCode',
+  name: section === 'data'
+    ? 'Pantry Data (@pantrykit/data)'
+    : section === 'form'
+      ? 'Pantry Form (@pantrykit/form)'
+      : section === 'place'
+        ? 'Pantry Place (@pantrykit/place)'
+        : 'PantryKit',
+  description,
+  url: canonicalUrl,
+  codeRepository: 'https://github.com/n0vit/pantrykit',
+  programmingLanguage: 'TypeScript',
+  runtimePlatform: 'Node.js 24+, React 19, Effect 4',
+  license: 'https://opensource.org/license/mit',
+  keywords: 'Effect-TS, Effect 4, React 19, data fetching, schema forms, state management, TanStack Query alternative',
+  sameAs: [
+    'https://github.com/n0vit/pantrykit',
+    'https://www.npmjs.com/package/pantrykit',
+  ],
+};
 ---
 <!doctype html>
 <html lang="en">
@@ -27,13 +52,22 @@ const image =
     <FontPreload />
     <title>{title}</title>
     <meta name="description" content={description} />
+    <link rel="canonical" href={canonicalUrl} />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PantryKit" />
+    <meta property="og:url" content={canonicalUrl} />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content={image} />
+    <meta property="og:image" content={ogImageUrl} />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content={title} />
+    <meta name="twitter:description" content={description} />
+    <meta name="twitter:image" content={ogImageUrl} />
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="alternate" type="text/markdown" href="/llms.txt" title="LLMs.txt" />
+    <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />
     <script is:inline>
       // Follow the theme a reader picked in the header or docs.
       try {
