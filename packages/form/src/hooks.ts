@@ -7,7 +7,14 @@
 import { useAtomValue } from '@effect/atom-react';
 import { Cause, Effect, Equal, Exit, Option, Scope, type Schema } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import {
   atomsOf,
   type FieldMeta,
@@ -266,6 +273,8 @@ export const useSourceStatus = (form: FormBound): SourceStatus =>
 // Creating and submitting a form inside React components
 
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+const useIsomorphicInsertionEffect =
+  typeof window !== 'undefined' ? useInsertionEffect : useEffect;
 
 type LastSource =
   | { readonly _tag: 'none' }
@@ -518,17 +527,25 @@ export function useSubmit<O, A, E, R = never, RE = never>(
   options?: UseSubmitOptions<A, E, never, RE> | UseSubmitOptions<A, E, R, RE>
 ): UseSubmitResult<A, E | RE> {
   const state = useSubmitState(form);
-  const run = options?.run;
-  const onSuccess = options?.onSuccess;
-  const onFailure = options?.onFailure;
   const slot = useMemo(
     () => ({
       form,
       lifetime: { active: true } as SubmitLifetime,
       pending: undefined as Array<PendingLifetime> | undefined,
+      save,
+      run: options?.run,
+      onSuccess: options?.onSuccess,
+      onFailure: options?.onFailure,
     }),
     [form]
   );
+  useIsomorphicInsertionEffect(() => {
+    slot.save = save;
+    slot.run = options?.run;
+    slot.onSuccess = options?.onSuccess;
+    slot.onFailure = options?.onFailure;
+    if (slot.pending !== undefined) slot.pending.length = 0;
+  });
   useIsomorphicLayoutEffect(() => {
     const lifetime = slot.lifetime.active ? slot.lifetime : { active: true };
     slot.lifetime = lifetime;
@@ -546,6 +563,13 @@ export function useSubmit<O, A, E, R = never, RE = never>(
   const submit = useCallback((): Promise<
     Exit.Exit<A, E | RE | FormNotReady | FormInvalid | FormSaving>
   > => {
+    const {
+      form: capturedForm,
+      save: capturedSave,
+      run: capturedRun,
+      onSuccess: capturedOnSuccess,
+      onFailure: capturedOnFailure,
+    } = slot;
     const ref: PendingLifetime = { lifetime: slot.lifetime };
     if (!ref.lifetime.active) {
       const pending = (slot.pending ??= []);
@@ -561,10 +585,10 @@ export function useSubmit<O, A, E, R = never, RE = never>(
     type SubmitExit = Exit.Exit<A, E | RE | FormNotReady | FormInvalid | FormSaving>;
     let promise: Promise<SubmitExit>;
     try {
-      const eff = slot.form.submit((value) => save(value));
+      const eff = capturedForm.submit((value) => capturedSave(value));
       const raw =
-        run !== undefined
-          ? (run as FormEffectRunner<R, RE>)(eff)
+        capturedRun !== undefined
+          ? (capturedRun as FormEffectRunner<R, RE>)(eff)
           : Effect.runPromiseExit(
               eff as Effect.Effect<A, E | FormNotReady | FormInvalid | FormSaving>
             );
@@ -580,9 +604,9 @@ export function useSubmit<O, A, E, R = never, RE = never>(
       if (ref.lifetime.active) {
         try {
           if (Exit.isSuccess(exit)) {
-            onSuccess?.(exit.value);
+            capturedOnSuccess?.(exit.value);
           } else {
-            onFailure?.(exit.cause);
+            capturedOnFailure?.(exit.cause);
           }
         } catch (error) {
           Effect.runFork(Effect.logError('useSubmit callback threw', error));
@@ -590,7 +614,7 @@ export function useSubmit<O, A, E, R = never, RE = never>(
       }
       return exit;
     });
-  }, [slot, save, run, onSuccess, onFailure]);
+  }, [slot]);
 
   const onSubmit = useCallback(
     (event: { readonly preventDefault: () => void }) => {

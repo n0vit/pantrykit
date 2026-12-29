@@ -984,9 +984,7 @@ describe('useForm & useSubmit (StrictMode)', () => {
         if (fireOnMount && label === 'B') {
           void submit();
         }
-        // Trigger once on switch to B, not on Saving/Ready re-renders with inline options.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [fireOnMount, label]);
+      }, [fireOnMount, label, submit]);
       return <span data-testid="child">{label}</span>;
     }
 
@@ -1367,10 +1365,7 @@ describe('useForm & useSubmit (StrictMode)', () => {
         if (fire) {
           void submit();
         }
-        // Intentionally fire only when `fire` transitions (and on StrictMode/Activity replay),
-        // not on Saving/Ready re-renders caused by the inline options in `Editor`.
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-      }, [fire]);
+      }, [fire, submit]);
       return null;
     }
 
@@ -1580,5 +1575,236 @@ describe('useForm & useSubmit (StrictMode)', () => {
       expect(regularRuns).toBe(2);
       expect(rowRuns).toBe(2);
     });
+  });
+
+  it('keeps submit identity stable across inline options updates and syncs retained handlers via insertion effect', async () => {
+    const calls: Array<Promise<unknown>> = [];
+    let saves = 0;
+    function Child({ submit }: { readonly submit: () => Promise<unknown> }) {
+      React.useLayoutEffect(() => {
+        if (calls.length < 4) calls.push(submit());
+      }, [submit]);
+      return null;
+    }
+    function InlineEditor() {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+      });
+      const { submit } = useSubmit(form, () => Effect.sync(() => ++saves));
+      return <Child submit={submit} />;
+    }
+    const view1 = render(
+      <RegistryProvider>
+        <InlineEditor />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      await Promise.all(calls);
+    });
+    expect({ requests: calls.length, saves }).toEqual({ requests: 1, saves: 1 });
+    view1.unmount();
+
+    const log: Array<string> = [];
+    let retained!: () => Promise<unknown>;
+    function RetainedEditor({ label }: { readonly label: string }) {
+      const form = useForm(Profile, {
+        initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+      });
+      const { submit } = useSubmit(
+        form,
+        () => Effect.sync(() => log.push(`save:${label}`)),
+        {
+          run: (effect) => {
+            log.push(`run:${label}`);
+            return Effect.runPromiseExit(effect);
+          },
+          onSuccess: () => {
+            log.push(`success:${label}`);
+          },
+        }
+      );
+      React.useLayoutEffect(() => {
+        retained = submit;
+      }, []);
+      return null;
+    }
+    const view2 = render(
+      <RegistryProvider>
+        <RetainedEditor label="old" />
+      </RegistryProvider>
+    );
+    view2.rerender(
+      <RegistryProvider>
+        <RetainedEditor label="new" />
+      </RegistryProvider>
+    );
+    await act(async () => {
+      await retained();
+    });
+    expect(log).toEqual(['run:new', 'save:new', 'success:new']);
+    view2.unmount();
+  });
+
+  it.each(['immediate reveal', 'later reveal', 'unmount'] as const)(
+    'suppresses callbacks from a retained call made while hidden (%s)',
+    async (mode) => {
+      const callbacks: Array<string> = [];
+      let retained!: () => Promise<unknown>;
+      function Editor() {
+        const form = useForm(Profile, {
+          initial: { name: Option.some('Ada'), nickname: Option.some('Lovelace') },
+        });
+        const { submit } = useSubmit(form, () => Effect.succeed('retained'), {
+          onSuccess: (value) => {
+            callbacks.push(value);
+          },
+        });
+        React.useLayoutEffect(() => {
+          retained = submit;
+        }, [submit]);
+        return null;
+      }
+      const host = (visible: boolean) => (
+        <RegistryProvider>
+          <React.Activity mode={visible ? 'visible' : 'hidden'}>
+            <Editor />
+          </React.Activity>
+        </RegistryProvider>
+      );
+      const view = render(host(true));
+      if (mode === 'unmount') view.unmount();
+      else view.rerender(host(false));
+      const done = retained();
+      if (mode === 'later reveal') await Promise.resolve();
+      if (mode !== 'unmount') view.rerender(host(true));
+      await act(async () => {
+        await done;
+      });
+      expect(callbacks).toEqual([]);
+    }
+  );
+
+  it('retries failed regular and row checks in form.decide after commit and after Activity reveal', async () => {
+    const RowDoc = Schema.Struct({
+      name: Schema.String,
+      items: Schema.Array(
+        Schema.Struct({
+          id: Schema.String,
+          label: Schema.String,
+        })
+      ),
+    }).pipe(
+      FormSchema.fromStruct((f) => ({
+        ...f,
+        items: f.items.pipe(FormSchema.rows({ id: (r) => Option.getOrElse(r.id, () => '') })),
+      }))
+    );
+
+    const namePath = Effect.runSync(
+      Form.make(RowDoc).pipe(
+        Effect.map((f) => f.field('name').path),
+        Effect.scoped
+      )
+    );
+    const itemsPath = Effect.runSync(
+      Form.make(RowDoc).pipe(
+        Effect.map((f) => f.field('items').path),
+        Effect.scoped
+      )
+    );
+
+    let regCalls = 0;
+    let rowCalls = 0;
+    const checks = [
+      {
+        id: 'decide-reg',
+        path: namePath,
+        debounce: '5 millis' as const,
+        select: (input: typeof RowDoc.Encoded) => Option.getOrElse(input.name, () => ''),
+        run: () =>
+          Effect.suspend(() => {
+            regCalls++;
+            return regCalls % 2 === 1
+              ? Effect.fail(new Error('transient reg'))
+              : Effect.succeed(Option.none());
+          }),
+      },
+    ];
+    const rowChecks = [
+      {
+        id: 'decide-row',
+        list: itemsPath,
+        at: ['label'] as const,
+        debounce: '5 millis' as const,
+        select: (row: { readonly id: Option.Option<string>; readonly label: Option.Option<string> }) =>
+          Option.getOrElse(row.label, () => ''),
+        run: () =>
+          Effect.suspend(() => {
+            rowCalls++;
+            return rowCalls % 2 === 1
+              ? Effect.fail(new Error('transient row'))
+              : Effect.succeed(Option.none());
+          }),
+      },
+    ];
+
+    let formRef!: FormApi<typeof RowDoc.Encoded, typeof RowDoc.Type>;
+    function Probe() {
+      const form = useForm(RowDoc, {
+        initial: {
+          name: Option.some('Ada'),
+          items: [{ id: Option.some('r1'), label: Option.some('One') }],
+        },
+        checks,
+        rowChecks,
+      });
+      formRef = form;
+      return null;
+    }
+
+    function Host({ visible }: { readonly visible: boolean }) {
+      return (
+        <React.Activity mode={visible ? 'visible' : 'hidden'}>
+          <Probe />
+        </React.Activity>
+      );
+    }
+
+    const view = render(
+      <RegistryProvider>
+        <Host visible={true} />
+      </RegistryProvider>
+    );
+    await waitFor(() => {
+      expect(regCalls).toBe(1);
+      expect(rowCalls).toBe(1);
+    });
+
+    // After initial commit: form.decide must retry both failed checks and resolve cleanly.
+    const decided1 = await Effect.runPromise(formRef.decide);
+    expect(decided1.name).toBe('Ada');
+    expect(regCalls).toBe(2);
+    expect(rowCalls).toBe(2);
+
+    // Trigger new failed checks, hide/reveal Activity past cleanup timer, then call form.decide.
+    Effect.runSync(formRef.edit(formRef.field('name'), Option.some('Grace')));
+    await waitFor(() => {
+      expect(regCalls).toBe(3);
+    });
+    view.rerender(
+      <RegistryProvider>
+        <Host visible={false} />
+      </RegistryProvider>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 35));
+    view.rerender(
+      <RegistryProvider>
+        <Host visible={true} />
+      </RegistryProvider>
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const decided2 = await Effect.runPromise(formRef.decide);
+    expect(decided2.name).toBe('Grace');
+    expect(regCalls).toBe(4);
   });
 });

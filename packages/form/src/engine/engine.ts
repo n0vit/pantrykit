@@ -684,10 +684,10 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
       });
     });
 
-  const retryFailedChecks = (claiming: boolean): Effect.Effect<void, FormSaving> => {
-    const fibers = activeFibers;
-    return runQueued(() => {
+  const retryFailedChecks = (claiming: boolean): Effect.Effect<void, FormSaving> =>
+    runQueued(() => {
       const m = model.current();
+      const fibers = activeFibers;
       if (claiming && FormModel.isSaving(m)) {
         return Result.fail(new FormSaving());
       }
@@ -695,16 +695,17 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
         return Result.succeed<{
           readonly failed: ReadonlyArray<readonly [AsyncCheck<I, unknown>, unknown]>;
           readonly input: I | undefined;
-        }>({ failed: [], input: undefined });
+          readonly fibers: FiberMap.FiberMap<CheckId> | undefined;
+        }>({ failed: [], input: undefined, fibers: undefined });
       }
       const failed = Checks.failedChecks(spec, m.checks, m.draft.value);
       for (let i = 0; i < failed.length; i++) {
         const [check, value] = failed[i]!;
         applyEventInner(FormEvent.CheckStarted({ id: check.id, value }));
       }
-      return Result.succeed({ failed, input: m.draft.value.tree.value });
+      return Result.succeed({ failed, input: m.draft.value.tree.value, fibers });
     }).pipe(
-      Effect.flatMap(({ failed, input }) =>
+      Effect.flatMap(({ failed, input, fibers }) =>
         failed.length === 0 || fibers === undefined || input === undefined
           ? Effect.void
           : Effect.forEach(
@@ -714,7 +715,6 @@ export const makeDetached = <S extends Schema.Codec<unknown, unknown>>(
             )
       )
     );
-  };
 
   const whenChecked = (
     claiming: boolean,
