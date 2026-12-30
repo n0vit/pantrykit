@@ -1,0 +1,101 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  select-mode:
+    if: github.ref == 'refs/heads/main' && github.actor == 'n0vit' && github.triggering_actor == 'n0vit'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - id: select
+        uses: changesets/action/select-mode@v2
+
+  version:
+    needs: select-mode
+    if: needs.select-mode.outputs.mode == 'version' && github.ref == 'refs/heads/main' && github.actor == 'n0vit' && github.triggering_actor == 'n0vit'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - uses: changesets/action/version@v2
+        with:
+          script: npm run version-packages
+          pr-title: 'chore(release): version packages'
+          commit-message: 'chore(release): version packages'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  publish:
+    needs: select-mode
+    if: needs.select-mode.outputs.mode == 'publish' && github.ref == 'refs/heads/main' && github.actor == 'n0vit' && github.triggering_actor == 'n0vit'
+    runs-on: ubuntu-latest
+    environment:
+      name: npm-release
+      url: https://www.npmjs.com/package/pantrykit
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - name: Ensure npm >= 11.5.1 for Trusted Publishing (OIDC)
+        run: |
+          npm_ver="$(npm --version)"
+          echo "Detected npm $npm_ver"
+          needs_upgrade="$(node -e 'const [maj,min,pat]=process.argv[1].split(".").map(Number); const ok = maj>11 || (maj===11 && (min>5 || (min===5 && pat>=1))); console.log(ok ? "0" : "1")' "$npm_ver")"
+          if [ "$needs_upgrade" = "1" ]; then
+            npm install -g npm@latest
+            echo "Upgraded to npm $(npm --version)"
+          fi
+      - run: npm ci
+      - run: npm run validate && npm run ai-docs:check && npm run site:docs:check
+      - id: publish
+        uses: changesets/action/publish@v2
+        with:
+          script: npm run release
+          create-github-releases: false
+          push-git-tags: true
+      - name: Create unified GitHub Release
+        if: steps.publish.outputs.published == 'true'
+        run: node scripts/create-github-release.mjs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          PUBLISHED_PACKAGES: ${{ steps.publish.outputs.published-packages }}
