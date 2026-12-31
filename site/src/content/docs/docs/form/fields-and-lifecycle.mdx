@@ -5,6 +5,10 @@ description: Form lifecycle, server merges, Field path navigation, debounced asy
 
 ## Creating and configuring a form
 
+:::tip[Visual guide]
+See [Server Merges, Validation Timing & Async Checks](/docs/form/guides/sync-and-validation/) for interactive `keepLocalEdit`, `revealIssues`, and debounced check cancellation diagrams, and [Dynamic Lists, Tagged Unions & Incremental Saves](/docs/form/guides/lists-unions-and-persist/) for keyed rows and `Field.variant`.
+:::
+
 `Form.make(schema, options?)` returns a scoped `FormApi` holding the reactive `FormModel` (with monotonic `revision`), path-indexed notifiers, async check fibers, and submit orchestration.
 
 ### Core concepts

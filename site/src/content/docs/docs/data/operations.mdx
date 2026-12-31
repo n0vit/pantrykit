@@ -5,6 +5,10 @@ description: Api.service, Api.tag, the six operation kinds, handle methods, cont
 
 ## Service & tags
 
+:::tip[Visual guide]
+Prefer a visual walkthrough first? Open [Caching, Tags & Optimistic Updates](/docs/data/guides/caching-and-invalidation/) for interactive `staleTime`/`gcTime` retention locks and tag invalidation fan-out diagrams.
+:::
+
 `Api.service<Self, R>()(name, options)` creates a typed Effect service owning one cache, run journal, and default clock policies (`staleTime` and `gcTime`, both running on Effect's `Clock`). Any service in `R` flows into `Data.layer`.
 
 ```ts

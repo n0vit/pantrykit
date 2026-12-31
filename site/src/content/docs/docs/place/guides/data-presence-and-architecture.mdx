@@ -1,0 +1,46 @@
+---
+title: "Wiring Data, Form & Place Together"
+description: Visual guide to the two-part @pantrykit/place/data bridge (placeRunsPlugin vs. syncPlaceRuns) and the complete View -> Controller -> Form -> Data blueprint.
+---
+
+import { PresenceBridgeVisual } from '../../../../../components/guides/PlaceGuideVisuals.tsx';
+
+When a user saves inside a window or drawer, three things need to stay in sync: **don't show a toast while the window is right in front of them**, **show a toast the moment they minimize**, and **cancel unfinished work if they intentionally close the window**. `@pantrykit/place/data` handles that cleanly with two separate pieces.
+
+## 1. `placeRunsPlugin()` vs. `syncPlaceRuns(Data)`
+
+A common mistake is expecting `placeRunsPlugin()` to mute toasts by itself. Step through **Visible**, **Minimized**, and **Closed** below to see which piece owns each job.
+
+<PresenceBridgeVisual client:visible />
+
+| Piece | Installed where | Responsibility |
+| --- | --- | --- |
+| `placeRunsPlugin()` | `Api.service(..., { plugins })` | Stamps `CurrentPlace.origin` onto started runs and cancels queued/active runs on close when `cancelOnClose: true`. Does **not** suppress toasts. |
+| `syncPlaceRuns(Data)` | App scope (`Effect.scoped` / layer) | Calls `runs.show(run)` while the run's origin is visible so `Plugins.notices` quiets duplicate toasts, releases suppression on hide/close, and exposes `PlaceRunTracker`. |
+| `trackKey` | `mutation.start(input, { trackKey })` | Isolates per-row or per-item status inside `tracker.latestFor(origin, matcher)` so one row's error does not hide another's. |
+| `usePlaceMutation` | Inside React (`@pantrykit/place/react`) | Wraps `bind(Data, runtime).useMutation(...)` to stamp `origin: scope.origin` and apply `cancelOnClose` automatically. |
+
+## 2. Full-stack blueprint
+
+Keep every layer focused on one job:
+
+1. **Data service (`@pantrykit/data`):** declares `staleTime`, `gcTime`, typed `Api.tag`s, `serial` lanes, `optimistic` edits, and `placeRunsPlugin()`.
+2. **Controller (`defineController`):** runs inside `PlaceScope`, owns `Form.make`, streams snapshots via `form.sourceStream(getTodo.watch(props.id))`, protects drafts with `guardClose`, and binds services once in `form.bindSubmit(...)`.
+3. **App bridge (`syncPlaceRuns(Data)` + `Plugins.notices`):** coordinates toast suppression and background notifications outside any component.
+4. **React View (`<PlaceHost>` + hooks):** renders `useController`, reads cached server state directly via `useQuery` + `useRefresh`, binds fields via `useTextField` / `useField`, and triggers saves via `useSubmit(ctrl.submit)`.
+
+```ts
+// App scope: wire presence bridge once alongside notices.
+const tracker = yield* syncPlaceRuns(Data, {
+  keepSuccess: '2 seconds',
+  keepFailure: '5 minutes',
+});
+const notices = yield* Plugins.notices(Data, { when: () => true });
+
+// Inside a controller or React component, inspect scoped run status:
+const latest = tracker.latestFor(scope.origin, saveTodo);
+```
+
+:::tip[End-to-end runnable code]
+Read the full compiled controller + hooks app in [Architecture: Hooks vs. Controllers](/docs/architecture/) or the [Full-Stack Example](/docs/pantrykit/examples/).
+:::

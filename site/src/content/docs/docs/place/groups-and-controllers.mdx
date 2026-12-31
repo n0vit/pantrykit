@@ -5,6 +5,10 @@ description: Define multi-slot windows and exclusive pages, guard close transiti
 
 ## Mental model: open, hidden, closed
 
+:::tip[Visual guide]
+Explore `<PlaceHost>` hide modes, `guardClose` vs. `useBeforeClose`, and `props` vs. `state` rotation interactively in [Windows, Drawers, `<Activity>` & Close Guards](/docs/place/guides/lifecycles-and-guards/).
+:::
+
 Every UI opening (window, drawer, modal, or exclusive page) moves through three distinct states:
 
 - **Open (visible):** mounted in `<PlaceHost>`, visible on screen, `PlaceScope` active, and close guards armed.

@@ -45,6 +45,27 @@ const features: ReadonlyArray<{
   },
 ];
 
+const guides = [
+  {
+    kicker: 'Visual guide · 01',
+    title: 'Caching, Tags & Optimistic Updates',
+    text: 'staleTime vs. gcTime retention locks, watched vs. unwatched invalidation, abortAfter, and in-place pull patches.',
+    href: '/docs/data/guides/caching-and-invalidation/',
+  },
+  {
+    kicker: 'Visual guide · 02',
+    title: 'Serial Lanes, Dedupe & Detached Runs',
+    text: 'Prevent out-of-order races with FIFO tag lanes, share active requests via ref-counted dedupe, and survive unmounts.',
+    href: '/docs/data/guides/lanes-and-runs/',
+  },
+  {
+    kicker: 'Visual guide · 03',
+    title: 'Plugins & Custom Extensions Cookbook',
+    text: 'Interactive hook map plus recipes for instant reload, toast queues, timing telemetry, and Api.tap / Api.wrap.',
+    href: '/docs/data/guides/plugins-cookbook/',
+  },
+] as const;
+
 const tabs: ReadonlyArray<CodeTab> = [
   { id: 'react', label: 'React Bindings', file: 'TodoCard.tsx', lang: 'tsx', code: dataReactTab },
   { id: 'contracts', label: 'Contracts & RPC', file: 'contracts.ts', code: dataContractsTab },
@@ -116,6 +137,26 @@ const tabs: ReadonlyArray<CodeTab> = [
         <h2>One service across contracts, lanes, plugins, and React.</h2>
       </div>
       <CodeTabs id="data-tabs" tabs={tabs} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Deep-dive guides</span>
+        <h2>Learn how to use Pantry Data well</h2>
+        <p>Interactive diagrams, trade-off tables, and practical recipes you can adopt straight away.</p>
+      </div>
+      <div class="guide-grid three">
+        {guides.map((g) => (
+          <a class="card sage guide-card" href={g.href}>
+            <span class="kicker">{g.kicker}</span>
+            <h3>{g.title}</h3>
+            <p>{g.text}</p>
+            <span class="guide-link">Open guide →</span>
+          </a>
+        ))}
+      </div>
     </div>
   </section>
 

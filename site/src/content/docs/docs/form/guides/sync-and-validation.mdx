@@ -1,0 +1,49 @@
+---
+title: "Server Merges, Validation Timing & Async Checks"
+description: Visual guide to initial vs. input drafts, keepLocalEdit server merges, revealIssues policies, debounced AsyncCheck cancellation, and commitAt.
+---
+
+import {
+  ServerMergeVisual,
+  ValidationTimingVisual,
+} from '../../../../../components/guides/FormGuideVisuals.tsx';
+
+Real forms do not live in isolation: fresh server data arrives mid-edit, users type faster than backend uniqueness checks respond, and shouting red errors on the first keystroke ruins UX. This guide shows the exact lifecycle Pantry Form uses to handle all three.
+
+## 1. Baseline (`initial`), draft (`input`), and server merges
+
+Every field tracks two values: **`initial`** (the last confirmed baseline) and **`input`** (the user's live draft). Toggle between `keepLocalEdit` and `takeSource` below and step through a background server refresh.
+
+<ServerMergeVisual client:visible />
+
+### Lifecycle methods at a glance
+
+| Method | What it moves | When to call |
+| --- | --- | --- |
+| `form.seed(input)` | Sets both `initial` and `input` once | Creating a blank draft or loading initial form-encoded values |
+| `form.source(domain)` | Merges a fresh server snapshot | Whenever a query emits updated data (`form.sourceStream(query.watch(id))` automates this) |
+| `form.commit(saved)` | Advances `initial` for the whole form | After a full-form save succeeds so `isDirty` clears |
+| `form.commitAt(field, saved)` | Advances `initial` for **one** field or row | After saving one row or setting while leaving other drafts dirty |
+| `form.serverIssues(issues)` | Attaches backend errors without blocking retry | When the API rejects a submit (e.g., duplicate title or slug) |
+
+## 2. Validation timing (`revealIssues`) & debounced checks
+
+Switch between `'blur'`, `'change'`, and `'always'` below to see how `useFieldIssues` balances calm feedback with strict `form.submit()` gating.
+
+<ValidationTimingVisual client:visible />
+
+- **Cancelled stale fibers:** typing `"Taken"` automatically interrupts the earlier check for `"T"` so slow responses never flash outdated errors.
+- **Submit always waits:** calling `form.submit(save)` awaits running `checks` and `rowChecks` before decoding the domain schema.
+- **One hook or slices:** use `useField(field)` when a control reads value, issues, status, and actions together; switch to `useFieldValue` / `useFieldIssues` / `useFieldActions` or `useTextField(field, IntegerText)` when minimizing re-renders matters.
+
+```tsx
+const form = useForm(RecipeForm, { merge: 'keepLocalEdit', revealIssues: 'blur' });
+const title = useField(form.field('title'));
+const submit = useSubmit(form, (recipe) => saveRecipe(recipe), {
+  run: useEffectRunner(),
+});
+```
+
+:::tip[Next step]
+See [Dynamic Lists, Tagged Unions & Incremental Saves](/docs/form/guides/lists-unions-and-persist/) for keyed rows, `Field.variant`, and `Persist.list`, or [React Hooks & Codecs](/docs/form/react/) for the full hook list.
+:::

@@ -131,14 +131,21 @@ const demoteMarkdownHeadings = (markdown) => {
 const CONCEPT_MDX_FILES = [
   'architecture.mdx',
   'comparisons.mdx',
+  'data/guides/caching-and-invalidation.mdx',
+  'data/guides/lanes-and-runs.mdx',
+  'data/guides/plugins-cookbook.mdx',
   'data/operations.mdx',
   'data/runs-and-lanes.mdx',
   'data/plugins.mdx',
   'data/react.mdx',
+  'form/guides/sync-and-validation.mdx',
+  'form/guides/lists-unions-and-persist.mdx',
   'form/schema.mdx',
   'form/fields-and-lifecycle.mdx',
   'form/react.mdx',
   'form/persist.mdx',
+  'place/guides/lifecycles-and-guards.mdx',
+  'place/guides/data-presence-and-architecture.mdx',
   'place/groups-and-controllers.mdx',
   'place/react.mdx',
   'place/data.mdx',
@@ -151,10 +158,19 @@ const extractConceptMarkdown = (relPath) => {
   const out = [];
   let inSync = false;
   let inFence = null;
+  let inImport = false;
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (inFence === null) {
+      if (inImport) {
+        if (/;\s*$/.test(trimmed)) inImport = false;
+        continue;
+      }
+      if (/^import\s+/.test(trimmed)) {
+        if (!/;\s*$/.test(trimmed)) inImport = true;
+        continue;
+      }
       if (/^\{\/\*\s*sync:start\b/.test(trimmed)) {
         inSync = true;
         continue;
@@ -178,6 +194,8 @@ const extractConceptMarkdown = (relPath) => {
     }
 
     if (inFence === null) {
+      // Strip interactive JSX component embeds (e.g. `<CacheLifecycleVisual client:visible />`).
+      if (/^<[A-Z][A-Za-z0-9]*\b[^>]*\/>\s*$/.test(trimmed)) continue;
       // Strip Starlight directive wrappers while keeping inner text readable in plain Markdown.
       if (/^:::(?:note|tip|caution|danger)(?:\[([^\]]+)\])?\s*$/.test(trimmed)) {
         const m = /^:::(?:note|tip|caution|danger)(?:\[([^\]]+)\])?\s*$/.exec(trimmed);
@@ -244,6 +262,9 @@ const renderLlmsTxt = () => {
     `- [Comparisons & FAQ](${SITE_URL}/docs/comparisons/): Pantry Data vs TanStack Query / \`@effect/atom-react\`, Pantry Form vs React Hook Form / TanStack Form, and FAQ.`,
     `- [Full-Stack Example](${SITE_URL}/docs/pantrykit/examples/): End-to-end example combining Core, Data, Form, and Place.`,
     `- [Data: Quick Start](${SITE_URL}/docs/data/): Mental model (\`staleTime\`, \`gcTime\`, tags, runs) and quick start.`,
+    `- [Data Guide: Caching, Tags & Optimistic Updates](${SITE_URL}/docs/data/guides/caching-and-invalidation/): Interactive retention locks, tag blast radius, \`abortAfter\`, \`patchAll\`, and \`.pipe(...)\` combinators.`,
+    `- [Data Guide: Serial Lanes, Dedupe & Detached Runs](${SITE_URL}/docs/data/guides/lanes-and-runs/): Race conditions vs. FIFO tag lanes, ref-counted \`dedupe\`, detached \`.start()\`, and \`RunResult.match\`.`,
+    `- [Data Guide: Plugins & Custom Extensions Cookbook](${SITE_URL}/docs/data/guides/plugins-cookbook/): Hook pipeline map, SSR-safe recipes, custom \`Api.Plugin\` patterns, \`Api.tap\`, and \`Api.wrap\`.`,
     `- [Data: Operations & Contracts](${SITE_URL}/docs/data/operations/): Core concepts, \`Api.service\`, \`Api.tag\`, six operations, \`Api.http\` / \`Api.rpc\`, and \`Api.drift\`.`,
     `- [Data: Runs, Lanes & Dedupe](${SITE_URL}/docs/data/runs-and-lanes/): Detached \`Run\` handles, \`RunResult\`, FIFO \`serial\` lanes, and in-flight deduplication.`,
     `- [Data: Plugins](${SITE_URL}/docs/data/plugins/): Eight shipped plugins, environment guards, and custom \`Api.Plugin\` authoring.`,
@@ -251,6 +272,8 @@ const renderLlmsTxt = () => {
     `- [Data: Testing](${SITE_URL}/docs/data/testing/): \`layerTest\`, \`Api.fake\`, \`Api.real\`, and \`TestClock\`.`,
     `- [Data: Compiled Examples](${SITE_URL}/docs/data/examples/): Type-checked examples synced from \`packages/data/ai-docs/src/\`.`,
     `- [Form: Quick Start](${SITE_URL}/docs/form/): Entry points and quick start.`,
+    `- [Form Guide: Server Merges, Validation Timing & Async Checks](${SITE_URL}/docs/form/guides/sync-and-validation/): \`initial\` vs \`input\`, \`keepLocalEdit\`, \`revealIssues\`, debounced check cancellation, and \`commitAt\`.`,
+    `- [Form Guide: Dynamic Lists, Tagged Unions & Incremental Saves](${SITE_URL}/docs/form/guides/lists-unions-and-persist/): Stable \`RowKey\`s vs array indices, \`Field.variant\`, \`PickOrNew\`, and \`Persist.list\` policies.`,
     `- [Form: FormSchema DSL](${SITE_URL}/docs/form/schema/): \`Option\`-wrapped drafts, stable \`RowKey\`s, and \`FormSchema.fromStruct\` combinators.`,
     `- [Form: Fields, Sync & Checks](${SITE_URL}/docs/form/fields-and-lifecycle/): \`initial\` vs \`input\`, \`source\` / \`commitAt\`, \`revealIssues\`, and async checks.`,
     `- [Form: React Hooks & Codecs](${SITE_URL}/docs/form/react/): \`useField\`, slice hooks, \`useTextField\`, and numeric codecs.`,
@@ -258,6 +281,8 @@ const renderLlmsTxt = () => {
     `- [Form: Testing & Fact Replay](${SITE_URL}/docs/form/testing/): Pure \`FormModel\` tests, \`FormTest\`, and fact replay.`,
     `- [Form: Compiled Examples](${SITE_URL}/docs/form/examples/): Type-checked examples synced from \`packages/form/ai-docs/src/\`.`,
     `- [Place: Quick Start](${SITE_URL}/docs/place/): Entry points and overview.`,
+    `- [Place Guide: Windows, Drawers, <Activity> & Close Guards](${SITE_URL}/docs/place/guides/lifecycles-and-guards/): \`open\` / \`hidden\` / \`closed\`, hide modes, \`guardClose\` vs \`useBeforeClose\`, and \`props\` / \`state\` splits.`,
+    `- [Place Guide: Wiring Data, Form & Place Together](${SITE_URL}/docs/place/guides/data-presence-and-architecture/): \`placeRunsPlugin\` vs \`syncPlaceRuns\`, toast suppression handoffs, \`trackKey\`, and full-stack blueprint.`,
     `- [Place: Groups, Guards & Controllers](${SITE_URL}/docs/place/groups-and-controllers/): \`open\` / \`hidden\` / \`closed\` model, \`PlaceScope\`, \`defineController\`, and \`whenActive\`.`,
     `- [Place: React 19 Hosts & Hooks](${SITE_URL}/docs/place/react/): \`createHosts\`, \`<PlaceHost>\` hide modes, \`useBeforeClose\`, and \`usePlaceMutation\`.`,
     `- [Place: Data Run Presence](${SITE_URL}/docs/place/data/): \`placeRunsPlugin\`, \`syncPlaceRuns\`, and origin-scoped run tracking.`,
