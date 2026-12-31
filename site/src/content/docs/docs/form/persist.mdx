@@ -5,6 +5,10 @@ description: Persist keyed lists and scalar fields incrementally under none, sub
 
 `@pantrykit/form/persist` lets you save changed rows or single fields independently and acknowledge accepted writes via `commitAt`. Remaining unsubmitted edits stay dirty.
 
+:::tip[Visual guide]
+Try the interactive `'none'` / `'submit'` / `'live'` row-saving comparison in [Dynamic Lists, Tagged Unions & Incremental Saves](/docs/form/guides/lists-unions-and-persist/).
+:::
+
 ## Why incremental persistence?
 
 Full-form submit forces users to finish every row before anything can be saved, and clears the whole form's dirty state together. With incremental persistence, saving one finished ingredient sends only that row's diff and calls `commitAt` on it — unfinished draft rows stay untouched and visibly dirty until ready.

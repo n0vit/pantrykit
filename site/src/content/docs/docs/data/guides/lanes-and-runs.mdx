@@ -1,0 +1,65 @@
+---
+title: "Serial Lanes, Dedupe & Detached Runs"
+description: Visual guide to preventing write race conditions with shared FIFO tag lanes, ref-counted in-flight deduplication, and detached runs that survive unmounts.
+---
+
+import {
+  DetachedRunVisual,
+  LanesRaceVisual,
+} from '../../../../../components/guides/DataGuideVisuals.tsx';
+
+Fast users double-click buttons, toggle switches while saving titles, and close drawers mid-request. This guide shows how `@pantrykit/data` keeps writes ordered, deduplicated, and alive without locking up unrelated UI.
+
+## 1. Races vs. shared FIFO lanes vs. `dedupe`
+
+Switch between all three modes below to see why unqueued writes corrupt state, how tag-keyed `serial` lanes fix ordering without blocking other records, and how `dedupe` shares one active `Run` across callers.
+
+<LanesRaceVisual client:visible />
+
+### When to use `serial`, `dedupe`, or both
+
+| Option | Behavior | Best for |
+| --- | --- | --- |
+| `serial: (x) => TodoTag.at(x.id)` | Shared FIFO queue across **every mutation** returning that tag; different IDs run in parallel | `saveTodo`, `toggleTodo`, `deleteTodo` touching the same record |
+| `serial: () => 'import'` | Private FIFO queue scoped to one mutation | Strict one-at-a-time batch operations |
+| `dedupe: true` / `(x) => key` | Overlapping callers join the active `Run` with ref-counted cancellation | Refresh buttons, idempotent imports, double-click guards |
+| `serial` + `dedupe` together | Joins unsettled `Queued` or `Running` run before entering the lane | Heavy `mutationStream` imports that must neither duplicate nor overlap |
+
+:::note[Good to know]
+Queued runs apply their `optimistic` edit right away and roll back **only their own patch** on failure. Set `awaitRefetch: '5 seconds'` when callers need watched refetches settled before `run.join` completes — a timed-out refetch never fails a write that already landed.
+:::
+
+## 2. Direct calls vs. detached `Run` handles
+
+How you invoke a mutation decides whether it dies with the component or finishes safely on the service scope.
+
+<DetachedRunVisual client:visible />
+
+```ts
+// Inside React, `useMutation` calls `.start(...)` for you.
+// Inside Effect code, pick explicitly:
+yield* saveTodo(todo);                  // Tied to caller fiber (cancels on interrupt)
+const run = yield* saveTodo.start(todo); // Detached on service scope (survives unmount)
+```
+
+### Handling `RunResult` exhaustively
+
+`useMutation().state` returns `RunResult` (`Idle | Queued | Running | Success | Failure | Interrupted`). Use `RunResult.match` for inline progress, and let `Plugins.notices` take over once `showsRun` releases:
+
+```ts
+const statusLabel = RunResult.match(save.state, {
+  onIdle: () => 'Save',
+  onQueued: () => 'Queued…',
+  onRunning: (progress) =>
+    Option.match(progress, { onNone: () => 'Saving…', onSome: (pct) => `${pct}%` }),
+  onSuccess: () => 'Saved',
+  onFailure: () => 'Failed — retry',
+  onInterrupted: () => 'Cancelled',
+});
+```
+
+When a user retries a failed notice via `run.retry`, the new run links back via `run.retryOf` so `Plugins.notices` updates the existing toast in place instead of stacking duplicates.
+
+:::tip[Reference]
+See [Runs, Lanes & Dedupe](/docs/data/runs-and-lanes/) for the full `Run` and `Data.runs` API tables, or [Plugins Cookbook](/docs/data/guides/plugins-cookbook/) to wire `notices` and `guardUnload`.
+:::

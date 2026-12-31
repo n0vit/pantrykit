@@ -54,6 +54,14 @@ export default defineConfig({
           label: 'Pantry Data',
           items: [
             { label: 'Quick Start', link: '/docs/data/' },
+            {
+              label: 'Guides',
+              items: [
+                { label: 'Caching & Invalidation', link: '/docs/data/guides/caching-and-invalidation/' },
+                { label: 'Serial Lanes & Runs', link: '/docs/data/guides/lanes-and-runs/' },
+                { label: 'Plugins Cookbook', link: '/docs/data/guides/plugins-cookbook/' },
+              ],
+            },
             { label: 'Operations & Contracts', link: '/docs/data/operations/' },
             { label: 'Runs, Lanes & Dedupe', link: '/docs/data/runs-and-lanes/' },
             { label: 'Plugins', link: '/docs/data/plugins/' },
@@ -66,6 +74,13 @@ export default defineConfig({
           label: 'Pantry Form',
           items: [
             { label: 'Quick Start', link: '/docs/form/' },
+            {
+              label: 'Guides',
+              items: [
+                { label: 'Sync & Validation', link: '/docs/form/guides/sync-and-validation/' },
+                { label: 'Lists, Unions & Persist', link: '/docs/form/guides/lists-unions-and-persist/' },
+              ],
+            },
             { label: 'FormSchema DSL', link: '/docs/form/schema/' },
             { label: 'Fields, Sync & Checks', link: '/docs/form/fields-and-lifecycle/' },
             { label: 'React Hooks & Codecs', link: '/docs/form/react/' },
@@ -78,6 +93,13 @@ export default defineConfig({
           label: 'Pantry Place',
           items: [
             { label: 'Quick Start', link: '/docs/place/' },
+            {
+              label: 'Guides',
+              items: [
+                { label: 'Lifecycles & Guards', link: '/docs/place/guides/lifecycles-and-guards/' },
+                { label: 'Data Presence & Wiring', link: '/docs/place/guides/data-presence-and-architecture/' },
+              ],
+            },
             { label: 'Groups, Guards & Controllers', link: '/docs/place/groups-and-controllers/' },
             { label: 'React 19 Hosts & Hooks', link: '/docs/place/react/' },
             { label: 'Data Run Presence', link: '/docs/place/data/' },
@@ -126,6 +148,7 @@ export default defineConfig({
         '.copy',
         '.pk-shelf',
         '.pk-stage',
+        '.pk-guide',
         '.hero-flip-hint',
       ],
       keepSelectors: ['.pk-codetabs-panel'],

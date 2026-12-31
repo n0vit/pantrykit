@@ -1,0 +1,113 @@
+---
+title: "Plugins & Custom Extensions Cookbook"
+description: Visual map of every Api.Plugin hook and practical recipes combining built-in plugins with custom analytics, auth, and refresh extensions.
+---
+
+import { PluginPipelineVisual } from '../../../../../components/guides/DataGuideVisuals.tsx';
+
+`@pantrykit/data` keeps its core engine intentionally small. Retries, polling, offline hydration, tab-focus refetching, logging, unload guards, and toast queues all live outside the engine as composable plugins.
+
+## 1. Where plugins hook into the Data Engine
+
+Click each attachment point to see what ships in `@pantrykit/data/plugins` and what you can build yourself.
+
+<PluginPipelineVisual client:visible />
+
+## 2. Service `plugins` vs. per-operation `use`
+
+- **Service-wide (`Api.service(..., { plugins: [...] })`):** applies to every operation on that service (`focusRefetch`, `log`, `placeRunsPlugin`, custom audit/timing hooks).
+- **Per-operation (`use: [...]` or `.pipe(Api.withPlugin(...))`):** scopes `host.entries()` and `Invalidated` events to just that query or mutation (`retry`, `poll`, `persist`).
+- **Testing:** none of your plugins run inside `Data.layerTest`, keeping unit tests fast and deterministic.
+
+## 3. Ready-to-use plugin recipes
+
+### Instant reload + resilient fetches (browser & SSR safe)
+
+Combine `persist` (synchronous hydration on entry creation), `retry` (query-only backoff), and `focusRefetch` (refresh stale watched screens on tab focus). Swap browser-only layers in Node/SSR:
+
+```ts
+export class Data extends Api.service<Data, Plugins.PersistStore>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  plugins: [
+    Plugins.focusRefetch({
+      // In SSR/Node pass `signal: Stream.never`
+      exclude: ['staticConfig'],
+    }),
+  ],
+}) {}
+
+export const getTodo = Data.query('getTodo', {
+  fetch: (id: string) => client.get(id),
+  use: [
+    Plugins.retry({ times: 2 }),
+    Plugins.persist({ schema: TodoSchema, id: (id) => `todo/${id}` }),
+  ],
+});
+```
+
+### Background toast queue + tab-close guard
+
+Use `Data.runs` observers with typed `meta` so unimportant reads stay quiet while critical writes warn before closing the browser tab:
+
+```ts
+const todoNotices = yield* Plugins.notices(Data, {
+  when: (run) => run.meta.toast !== null,
+  keepSuccess: '4 seconds',
+  showSuccessWhenVisible: true,
+});
+yield* Plugins.guardUnload(Data, (run) => run.meta.important);
+```
+
+## 4. Authoring custom plugins (3 patterns)
+
+### Timing & audit telemetry (`mutation` / `query`)
+
+```ts
+const trackTiming: Api.Plugin = {
+  name: 'trackTiming',
+  setup: (host) => ({
+    mutation: ({ op, run }, exec) =>
+      Effect.timed(exec).pipe(
+        Effect.tap(([duration]) =>
+          host.fork(Effect.logInfo(`${op.label}#${run.id} took ${duration}`))
+        ),
+        Effect.map(([, value]) => value)
+      ),
+  }),
+};
+```
+
+### Custom event observer (`event`)
+
+React to `Asked`, `Answered`, `Written`, `Invalidated`, or `Swept` after every batch settles — ideal for bridging external caches or logging cache misses:
+
+```ts
+const logRejections: Api.Plugin = {
+  name: 'logRejections',
+  setup: () => ({
+    event: (event) => {
+      if (event._tag === 'Answered' && !event.accepted) {
+        console.debug(`Dropped stale response for ${event.entry.op.label}`);
+      }
+    },
+  }),
+};
+```
+
+### Lightweight one-off hooks (`Api.tap` & `Api.wrap`)
+
+Before writing a full plugin, reach for `Api.tap` (side effects on success) or `Api.wrap` (timeouts, error mapping, `Effect.ensuring`) directly in `.pipe(...)`:
+
+```ts
+export const searchTodos = Data.query('searchTodos', {
+  fetch: (q: string) => client.search(q),
+}).pipe(
+  Api.wrap((fx) => fx.pipe(Effect.timeout('4 seconds'))),
+  Api.tap((rows, q) => Effect.logDebug(`Matched ${rows.length} for "${q}"`))
+);
+```
+
+:::tip[Reference]
+See [Plugins](/docs/data/plugins/) for the full shipped plugin signatures and browser-only environment guard rules.
+:::

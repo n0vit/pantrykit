@@ -1,0 +1,84 @@
+---
+title: "Caching, Tags & Optimistic Updates"
+description: Visual guide to staleTime vs. gcTime retention locks, surgical tag invalidation, abortAfter, optimistic base/shown layers, and in-place pull feed patches.
+---
+
+import {
+  CacheLifecycleVisual,
+  InvalidationFanoutVisual,
+} from '../../../../../components/guides/DataGuideVisuals.tsx';
+
+Use this guide to tune cache lifetimes, design tag granularity, and ship optimistic writes without flashing loaders or re-pulling long feeds.
+
+## 1. Freshness (`staleTime`) vs. retention (`gcTime`)
+
+A common misconception is treating `staleTime` and `gcTime` as two names for expiration. They solve opposite problems:
+
+- **`staleTime`** decides **whether a read hits the network** (fresh data returns immediately with 0 requests; stale data still renders immediately while revalidating in the background).
+- **`gcTime`** decides **when an idle entry is dropped from RAM** — and only starts counting once all four retention locks release.
+
+<CacheLifecycleVisual client:visible />
+
+### Practical tuning table
+
+| Data kind | `staleTime` | `gcTime` | `abortAfter` | Why |
+| --- | --- | --- | --- | --- |
+| Typeahead / search | `'0 millis'` | `'2 minutes'` | `0` | Always revalidate; cancel immediately when typing moves on |
+| Normal detail / list | `'30 seconds'` | `'5 minutes'` | `'2 seconds'` | Instant back-navigation without hammering the API |
+| Reference / settings | `'1 hour'` | `'30 minutes'` | `Infinity` | Rarely changes; finish warming the cache even if closed |
+| Long `Data.pull` feed | `'5 minutes'` | `'10 minutes'` | `'2 seconds'` | Avoids re-pulling every loaded chunk unnecessarily |
+
+## 2. Tag granularity & invalidation blast radius
+
+Target mutations with typed `Api.tag` values instead of hand-typed string arrays. Every invalidation follows one rule: **watched entries refetch right away; unwatched entries only mark stale** (zero wasted traffic for closed screens).
+
+<InvalidationFanoutVisual client:visible />
+
+### Choosing the right invalidation target
+
+- **Single record (`Todo.at(id)`):** best default for edit, rename, and toggle mutations.
+- **Entire entity family (bare `Todo`):** use after bulk imports, account switches, or workspace resets.
+- **Filtered query (`listTodos.where((key) => ...)`):** use when a write affects only certain filter views (for instance, only `{ archived: false }`).
+- **In-place feed commit (`feed.patchAll(...)` + `invalidates: () => []`):** use for infinite scroll (`Data.pull`) when the mutation response already contains the confirmed row.
+
+```ts
+const TodoTag = Api.tag<TodoId>('Todo');
+const TodoListTag = Api.tag('TodoList');
+
+export const saveTodoInFeed = Data.mutation('saveTodoInFeed', {
+  run: (todo: Todo) => TodoClient.use((c) => c.save(todo)),
+  serial: (todo) => TodoTag.at(todo.id),
+  optimistic: (todo) => [
+    todoFeed.editAll((feed) => ({
+      ...feed,
+      items: feed.items.map((item) => (item.id === todo.id ? todo : item)),
+    })),
+  ],
+  seeds: (saved) => [
+    todoFeed.patchAll((feed) => ({
+      ...feed,
+      items: feed.items.map((item) => (item.id === saved.id ? saved : item)),
+    })),
+  ],
+  invalidates: () => [],
+});
+```
+
+## 3. Keep declarations reusable with `.pipe(...)`
+
+Every operation implements Effect's `Pipeable`. Extract shared invalidations, toast metadata, or per-operation plugins once and compose them with `Api.withInvalidates`, `Api.withMeta`, and `Api.withPlugin`:
+
+```ts
+const auditList = Api.withInvalidates([TodoListTag]);
+const toast = (doing: string, done: string) => Api.withMeta({ toast: { doing, done } });
+
+export const renameTodo = Data.mutation('renameTodo', {
+  run: (input: { readonly id: TodoId; readonly title: string }) =>
+    TodoClient.use((c) => c.rename(input)),
+  invalidates: ({ id }) => [TodoTag.at(id)],
+}).pipe(auditList, toast('Renaming…', 'Renamed'));
+```
+
+:::tip[Next step]
+See [Serial Lanes, Dedupe & Detached Runs](/docs/data/guides/lanes-and-runs/) for handling concurrent writes safely, or the full API table in [Operations & Contracts](/docs/data/operations/).
+:::

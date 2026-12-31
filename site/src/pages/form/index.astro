@@ -45,6 +45,21 @@ const features: ReadonlyArray<{
   },
 ];
 
+const guides = [
+  {
+    kicker: 'Visual guide · 01',
+    title: 'Server Merges, Validation Timing & Async Checks',
+    text: 'See initial vs. input baselines, keepLocalEdit refreshes, revealIssues policies, and cancelled stale check fibers.',
+    href: '/docs/form/guides/sync-and-validation/',
+  },
+  {
+    kicker: 'Visual guide · 02',
+    title: 'Dynamic Lists, Tagged Unions & Incremental Saves',
+    text: 'Compare index keys vs. RowKey, narrow unions with Field.variant, and save finished rows via Persist.list + commitAt.',
+    href: '/docs/form/guides/lists-unions-and-persist/',
+  },
+] as const;
+
 const tabs: ReadonlyArray<CodeTab> = [
   { id: 'react-use-field', label: 'React (useField)', file: 'RecipeEditor.tsx', lang: 'tsx', code: formUseFieldTab },
   { id: 'react-slices', label: 'Slice Hooks & Codecs', file: 'ServingsInput.tsx', lang: 'tsx', code: formReactTab },
@@ -115,6 +130,26 @@ const tabs: ReadonlyArray<CodeTab> = [
         <h2>React-first hooks, backed by Effect Schema.</h2>
       </div>
       <CodeTabs id="form-tabs" tabs={tabs} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Deep-dive guides</span>
+        <h2>Learn how to use Pantry Form well</h2>
+        <p>Interactive diagrams, lifecycle trade-offs, and practical React patterns.</p>
+      </div>
+      <div class="guide-grid two">
+        {guides.map((g) => (
+          <a class="card peach guide-card" href={g.href}>
+            <span class="kicker">{g.kicker}</span>
+            <h3>{g.title}</h3>
+            <p>{g.text}</p>
+            <span class="guide-link">Open guide →</span>
+          </a>
+        ))}
+      </div>
     </div>
   </section>
 

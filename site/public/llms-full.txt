@@ -867,11 +867,256 @@ During `0.2.x`, public exports carry `@stability experimental` while ergonomics 
 
 ---
 
+### Caching, Tags & Optimistic Updates
+
+Source: https://pantrykit.novlabs.cc/docs/data/guides/caching-and-invalidation/
+
+Use this guide to tune cache lifetimes, design tag granularity, and ship optimistic writes without flashing loaders or re-pulling long feeds.
+
+#### 1. Freshness (`staleTime`) vs. retention (`gcTime`)
+
+A common misconception is treating `staleTime` and `gcTime` as two names for expiration. They solve opposite problems:
+
+- **`staleTime`** decides **whether a read hits the network** (fresh data returns immediately with 0 requests; stale data still renders immediately while revalidating in the background).
+- **`gcTime`** decides **when an idle entry is dropped from RAM** — and only starts counting once all four retention locks release.
+
+##### Practical tuning table
+
+| Data kind | `staleTime` | `gcTime` | `abortAfter` | Why |
+| --- | --- | --- | --- | --- |
+| Typeahead / search | `'0 millis'` | `'2 minutes'` | `0` | Always revalidate; cancel immediately when typing moves on |
+| Normal detail / list | `'30 seconds'` | `'5 minutes'` | `'2 seconds'` | Instant back-navigation without hammering the API |
+| Reference / settings | `'1 hour'` | `'30 minutes'` | `Infinity` | Rarely changes; finish warming the cache even if closed |
+| Long `Data.pull` feed | `'5 minutes'` | `'10 minutes'` | `'2 seconds'` | Avoids re-pulling every loaded chunk unnecessarily |
+
+#### 2. Tag granularity & invalidation blast radius
+
+Target mutations with typed `Api.tag` values instead of hand-typed string arrays. Every invalidation follows one rule: **watched entries refetch right away; unwatched entries only mark stale** (zero wasted traffic for closed screens).
+
+##### Choosing the right invalidation target
+
+- **Single record (`Todo.at(id)`):** best default for edit, rename, and toggle mutations.
+- **Entire entity family (bare `Todo`):** use after bulk imports, account switches, or workspace resets.
+- **Filtered query (`listTodos.where((key) => ...)`):** use when a write affects only certain filter views (for instance, only `{ archived: false }`).
+- **In-place feed commit (`feed.patchAll(...)` + `invalidates: () => []`):** use for infinite scroll (`Data.pull`) when the mutation response already contains the confirmed row.
+
+```ts
+const TodoTag = Api.tag<TodoId>('Todo');
+const TodoListTag = Api.tag('TodoList');
+
+export const saveTodoInFeed = Data.mutation('saveTodoInFeed', {
+  run: (todo: Todo) => TodoClient.use((c) => c.save(todo)),
+  serial: (todo) => TodoTag.at(todo.id),
+  optimistic: (todo) => [
+    todoFeed.editAll((feed) => ({
+      ...feed,
+      items: feed.items.map((item) => (item.id === todo.id ? todo : item)),
+    })),
+  ],
+  seeds: (saved) => [
+    todoFeed.patchAll((feed) => ({
+      ...feed,
+      items: feed.items.map((item) => (item.id === saved.id ? saved : item)),
+    })),
+  ],
+  invalidates: () => [],
+});
+```
+
+#### 3. Keep declarations reusable with `.pipe(...)`
+
+Every operation implements Effect's `Pipeable`. Extract shared invalidations, toast metadata, or per-operation plugins once and compose them with `Api.withInvalidates`, `Api.withMeta`, and `Api.withPlugin`:
+
+```ts
+const auditList = Api.withInvalidates([TodoListTag]);
+const toast = (doing: string, done: string) => Api.withMeta({ toast: { doing, done } });
+
+export const renameTodo = Data.mutation('renameTodo', {
+  run: (input: { readonly id: TodoId; readonly title: string }) =>
+    TodoClient.use((c) => c.rename(input)),
+  invalidates: ({ id }) => [TodoTag.at(id)],
+}).pipe(auditList, toast('Renaming…', 'Renamed'));
+```
+
+**Next step:**
+See [Serial Lanes, Dedupe & Detached Runs](https://pantrykit.novlabs.cc/docs/data/guides/lanes-and-runs/) for handling concurrent writes safely, or the full API table in [Operations & Contracts](https://pantrykit.novlabs.cc/docs/data/operations/).
+
+---
+
+### Serial Lanes, Dedupe & Detached Runs
+
+Source: https://pantrykit.novlabs.cc/docs/data/guides/lanes-and-runs/
+
+Fast users double-click buttons, toggle switches while saving titles, and close drawers mid-request. This guide shows how `@pantrykit/data` keeps writes ordered, deduplicated, and alive without locking up unrelated UI.
+
+#### 1. Races vs. shared FIFO lanes vs. `dedupe`
+
+Switch between all three modes below to see why unqueued writes corrupt state, how tag-keyed `serial` lanes fix ordering without blocking other records, and how `dedupe` shares one active `Run` across callers.
+
+##### When to use `serial`, `dedupe`, or both
+
+| Option | Behavior | Best for |
+| --- | --- | --- |
+| `serial: (x) => TodoTag.at(x.id)` | Shared FIFO queue across **every mutation** returning that tag; different IDs run in parallel | `saveTodo`, `toggleTodo`, `deleteTodo` touching the same record |
+| `serial: () => 'import'` | Private FIFO queue scoped to one mutation | Strict one-at-a-time batch operations |
+| `dedupe: true` / `(x) => key` | Overlapping callers join the active `Run` with ref-counted cancellation | Refresh buttons, idempotent imports, double-click guards |
+| `serial` + `dedupe` together | Joins unsettled `Queued` or `Running` run before entering the lane | Heavy `mutationStream` imports that must neither duplicate nor overlap |
+
+**Good to know:**
+Queued runs apply their `optimistic` edit right away and roll back **only their own patch** on failure. Set `awaitRefetch: '5 seconds'` when callers need watched refetches settled before `run.join` completes — a timed-out refetch never fails a write that already landed.
+
+#### 2. Direct calls vs. detached `Run` handles
+
+How you invoke a mutation decides whether it dies with the component or finishes safely on the service scope.
+
+```ts
+// Inside React, `useMutation` calls `.start(...)` for you.
+// Inside Effect code, pick explicitly:
+yield* saveTodo(todo);                  // Tied to caller fiber (cancels on interrupt)
+const run = yield* saveTodo.start(todo); // Detached on service scope (survives unmount)
+```
+
+##### Handling `RunResult` exhaustively
+
+`useMutation().state` returns `RunResult` (`Idle | Queued | Running | Success | Failure | Interrupted`). Use `RunResult.match` for inline progress, and let `Plugins.notices` take over once `showsRun` releases:
+
+```ts
+const statusLabel = RunResult.match(save.state, {
+  onIdle: () => 'Save',
+  onQueued: () => 'Queued…',
+  onRunning: (progress) =>
+    Option.match(progress, { onNone: () => 'Saving…', onSome: (pct) => `${pct}%` }),
+  onSuccess: () => 'Saved',
+  onFailure: () => 'Failed — retry',
+  onInterrupted: () => 'Cancelled',
+});
+```
+
+When a user retries a failed notice via `run.retry`, the new run links back via `run.retryOf` so `Plugins.notices` updates the existing toast in place instead of stacking duplicates.
+
+**Reference:**
+See [Runs, Lanes & Dedupe](https://pantrykit.novlabs.cc/docs/data/runs-and-lanes/) for the full `Run` and `Data.runs` API tables, or [Plugins Cookbook](https://pantrykit.novlabs.cc/docs/data/guides/plugins-cookbook/) to wire `notices` and `guardUnload`.
+
+---
+
+### Plugins & Custom Extensions Cookbook
+
+Source: https://pantrykit.novlabs.cc/docs/data/guides/plugins-cookbook/
+
+`@pantrykit/data` keeps its core engine intentionally small. Retries, polling, offline hydration, tab-focus refetching, logging, unload guards, and toast queues all live outside the engine as composable plugins.
+
+#### 1. Where plugins hook into the Data Engine
+
+Click each attachment point to see what ships in `@pantrykit/data/plugins` and what you can build yourself.
+
+#### 2. Service `plugins` vs. per-operation `use`
+
+- **Service-wide (`Api.service(..., { plugins: [...] })`):** applies to every operation on that service (`focusRefetch`, `log`, `placeRunsPlugin`, custom audit/timing hooks).
+- **Per-operation (`use: [...]` or `.pipe(Api.withPlugin(...))`):** scopes `host.entries()` and `Invalidated` events to just that query or mutation (`retry`, `poll`, `persist`).
+- **Testing:** none of your plugins run inside `Data.layerTest`, keeping unit tests fast and deterministic.
+
+#### 3. Ready-to-use plugin recipes
+
+##### Instant reload + resilient fetches (browser & SSR safe)
+
+Combine `persist` (synchronous hydration on entry creation), `retry` (query-only backoff), and `focusRefetch` (refresh stale watched screens on tab focus). Swap browser-only layers in Node/SSR:
+
+```ts
+export class Data extends Api.service<Data, Plugins.PersistStore>()('Todos', {
+  staleTime: '30 seconds',
+  gcTime: '5 minutes',
+  plugins: [
+    Plugins.focusRefetch({
+      // In SSR/Node pass `signal: Stream.never`
+      exclude: ['staticConfig'],
+    }),
+  ],
+}) {}
+
+export const getTodo = Data.query('getTodo', {
+  fetch: (id: string) => client.get(id),
+  use: [
+    Plugins.retry({ times: 2 }),
+    Plugins.persist({ schema: TodoSchema, id: (id) => `todo/${id}` }),
+  ],
+});
+```
+
+##### Background toast queue + tab-close guard
+
+Use `Data.runs` observers with typed `meta` so unimportant reads stay quiet while critical writes warn before closing the browser tab:
+
+```ts
+const todoNotices = yield* Plugins.notices(Data, {
+  when: (run) => run.meta.toast !== null,
+  keepSuccess: '4 seconds',
+  showSuccessWhenVisible: true,
+});
+yield* Plugins.guardUnload(Data, (run) => run.meta.important);
+```
+
+#### 4. Authoring custom plugins (3 patterns)
+
+##### Timing & audit telemetry (`mutation` / `query`)
+
+```ts
+const trackTiming: Api.Plugin = {
+  name: 'trackTiming',
+  setup: (host) => ({
+    mutation: ({ op, run }, exec) =>
+      Effect.timed(exec).pipe(
+        Effect.tap(([duration]) =>
+          host.fork(Effect.logInfo(`${op.label}#${run.id} took ${duration}`))
+        ),
+        Effect.map(([, value]) => value)
+      ),
+  }),
+};
+```
+
+##### Custom event observer (`event`)
+
+React to `Asked`, `Answered`, `Written`, `Invalidated`, or `Swept` after every batch settles — ideal for bridging external caches or logging cache misses:
+
+```ts
+const logRejections: Api.Plugin = {
+  name: 'logRejections',
+  setup: () => ({
+    event: (event) => {
+      if (event._tag === 'Answered' && !event.accepted) {
+        console.debug(`Dropped stale response for ${event.entry.op.label}`);
+      }
+    },
+  }),
+};
+```
+
+##### Lightweight one-off hooks (`Api.tap` & `Api.wrap`)
+
+Before writing a full plugin, reach for `Api.tap` (side effects on success) or `Api.wrap` (timeouts, error mapping, `Effect.ensuring`) directly in `.pipe(...)`:
+
+```ts
+export const searchTodos = Data.query('searchTodos', {
+  fetch: (q: string) => client.search(q),
+}).pipe(
+  Api.wrap((fx) => fx.pipe(Effect.timeout('4 seconds'))),
+  Api.tap((rows, q) => Effect.logDebug(`Matched ${rows.length} for "${q}"`))
+);
+```
+
+**Reference:**
+See [Plugins](https://pantrykit.novlabs.cc/docs/data/plugins/) for the full shipped plugin signatures and browser-only environment guard rules.
+
+---
+
 ### Operations & Contracts
 
 Source: https://pantrykit.novlabs.cc/docs/data/operations/
 
 #### Service & tags
+
+**Visual guide:**
+Prefer a visual walkthrough first? Open [Caching, Tags & Optimistic Updates](https://pantrykit.novlabs.cc/docs/data/guides/caching-and-invalidation/) for interactive `staleTime`/`gcTime` retention locks and tag invalidation fan-out diagrams.
 
 `Api.service<Self, R>()(name, options)` creates a typed Effect service owning one cache, run journal, and default clock policies (`staleTime` and `gcTime`, both running on Effect's `Clock`). Any service in `R` flows into `Data.layer`.
 
@@ -1006,6 +1251,9 @@ Source: https://pantrykit.novlabs.cc/docs/data/runs-and-lanes/
 
 Every mutation invocation creates a tracked `Run` recorded on `Data.runs`.
 
+**Visual guide:**
+See [Serial Lanes, Dedupe & Detached Runs](https://pantrykit.novlabs.cc/docs/data/guides/lanes-and-runs/) to compare race conditions, shared FIFO tag lanes, ref-counted deduplication, and detached unmounted saves interactively.
+
 - **Direct call `saveTodo(input)`:** executes inside the caller's fiber and cancels if that fiber is interrupted.
 - **Detached run `saveTodo.start(input, meta?)` / `useMutation(saveTodo)`:** runs on the service scope so saves finish and update the cache even after the originating component unmounts.
 - **Why `serial` lanes matter:** when two rapid clicks fire `saveTodo` and `toggleTodo` for the same record, overlapping HTTP requests can arrive out of order and leave stale server state. Returning `Todo.at(id)` from `serial` queues writes for that record in FIFO order while unrelated IDs run in parallel.
@@ -1064,6 +1312,9 @@ Use plain data or Effect `Equal` values for dedupe keys (avoid `URLSearchParams`
 Source: https://pantrykit.novlabs.cc/docs/data/plugins/
 
 Plugins extend services and individual operations from the outside. Put service-wide plugins in `plugins` on `Api.service`, or per-operation plugins in `use` on a query or mutation. None execute inside `Data.layerTest`.
+
+**Visual guide:**
+Explore the interactive hook pipeline and practical recipes in [Plugins & Custom Extensions Cookbook](https://pantrykit.novlabs.cc/docs/data/guides/plugins-cookbook/).
 
 #### Canonical example
 
@@ -1124,6 +1375,87 @@ Call `bind(Data, runtime)` once per app to build typed React hooks and atom buil
 | `useEffectRunner()` | Runs any Effect against the runtime from DOM event handlers, resolving to `Exit`. |
 | `useSubscribable(eff, initial)` | Bridges any service or plugin `Subscribable<A>` (such as `notices.list`) into React state. |
 | `replaceLayer(layer)` | Builds an `Atom.InitialValue` swapping the service layer inside `<RegistryProvider>` for tests or stories. |
+
+---
+
+### Server Merges, Validation Timing & Async Checks
+
+Source: https://pantrykit.novlabs.cc/docs/form/guides/sync-and-validation/
+
+Real forms do not live in isolation: fresh server data arrives mid-edit, users type faster than backend uniqueness checks respond, and shouting red errors on the first keystroke ruins UX. This guide shows the exact lifecycle Pantry Form uses to handle all three.
+
+#### 1. Baseline (`initial`), draft (`input`), and server merges
+
+Every field tracks two values: **`initial`** (the last confirmed baseline) and **`input`** (the user's live draft). Toggle between `keepLocalEdit` and `takeSource` below and step through a background server refresh.
+
+##### Lifecycle methods at a glance
+
+| Method | What it moves | When to call |
+| --- | --- | --- |
+| `form.seed(input)` | Sets both `initial` and `input` once | Creating a blank draft or loading initial form-encoded values |
+| `form.source(domain)` | Merges a fresh server snapshot | Whenever a query emits updated data (`form.sourceStream(query.watch(id))` automates this) |
+| `form.commit(saved)` | Advances `initial` for the whole form | After a full-form save succeeds so `isDirty` clears |
+| `form.commitAt(field, saved)` | Advances `initial` for **one** field or row | After saving one row or setting while leaving other drafts dirty |
+| `form.serverIssues(issues)` | Attaches backend errors without blocking retry | When the API rejects a submit (e.g., duplicate title or slug) |
+
+#### 2. Validation timing (`revealIssues`) & debounced checks
+
+Switch between `'blur'`, `'change'`, and `'always'` below to see how `useFieldIssues` balances calm feedback with strict `form.submit()` gating.
+
+- **Cancelled stale fibers:** typing `"Taken"` automatically interrupts the earlier check for `"T"` so slow responses never flash outdated errors.
+- **Submit always waits:** calling `form.submit(save)` awaits running `checks` and `rowChecks` before decoding the domain schema.
+- **One hook or slices:** use `useField(field)` when a control reads value, issues, status, and actions together; switch to `useFieldValue` / `useFieldIssues` / `useFieldActions` or `useTextField(field, IntegerText)` when minimizing re-renders matters.
+
+```tsx
+const form = useForm(RecipeForm, { merge: 'keepLocalEdit', revealIssues: 'blur' });
+const title = useField(form.field('title'));
+const submit = useSubmit(form, (recipe) => saveRecipe(recipe), {
+  run: useEffectRunner(),
+});
+```
+
+**Next step:**
+See [Dynamic Lists, Tagged Unions & Incremental Saves](https://pantrykit.novlabs.cc/docs/form/guides/lists-unions-and-persist/) for keyed rows, `Field.variant`, and `Persist.list`, or [React Hooks & Codecs](https://pantrykit.novlabs.cc/docs/form/react/) for the full hook list.
+
+---
+
+### Dynamic Lists, Tagged Unions & Incremental Saves
+
+Source: https://pantrykit.novlabs.cc/docs/form/guides/lists-unions-and-persist/
+
+Complex editors combine dynamic arrays, discriminated unions, and per-row saving. This guide shows how Pantry Form avoids index-shift bugs, prevents stale-branch writes, and saves finished rows without blocking unfinished drafts.
+
+#### 1. Stable `RowKey`s & tagged unions
+
+Toggle between **Index keys (bug)** and **`FormSchema.rows (RowKey)`**, delete row 0 (`Pasta`), and then click step 3 to test `Field.variant`.
+
+- **Lists (`FormSchema.rows` + `rowEditsOf`):** every row receives an opaque `RowKey`. `Field.row(list, key)` keeps local edits and `RowCheck` issues glued to the right record even after deletes or drag-reordering.
+- **Tagged unions (`Field.variant`):** open optional unions with `Field.some(note)` and narrow to one branch with `Field.variant(..., 'Manual')`. Writes targeting the inactive branch are guarded automatically.
+- **Select-or-create (`PickOrNew`):** model dropdowns that switch cleanly between picking an existing entity and drafting a brand-new one.
+
+```ts
+const rows = rowEditsOf(form.field('ingredients'));
+const key = rows.add({ id: Option.none(), name: Option.some('Basil'), grams: Option.some(10) }, {});
+yield* form.edit(Field.at(Field.row(form.field('ingredients'), key), 'name'), Option.some('Fresh Basil'));
+
+const manualText = Field.at(Field.variant(Field.some(form.field('note')), 'Manual'), 'text');
+yield* form.edit(manualText, Option.some('Simmer slowly'));
+```
+
+#### 2. Incremental persistence (`Persist.list` & `Persist.field`)
+
+Full-form submit forces users to finish every single draft row before saving anything. `Persist.list` computes `Persist.diff`, sends only valid changed rows, and calls `commitAt` on accepted writes.
+
+| Policy | When writes fire | Typical screen |
+| --- | --- | --- |
+| `'none'` | Only on full `form.submit()` | Short dialogs, create-new wizards |
+| `'submit'` | Buffered until `listPersist.flush` | Multi-row editors with an explicit Save button |
+| `'live'` | Immediately as valid edits happen | Settings panels, spreadsheet-like ingredient tables |
+
+For production apps using `@pantrykit/data`, pass a custom `runner` (or wire `write.add` / `write.update` / `write.remove` straight to your `Data.mutation` handles) so incremental row writes inherit `serial` lanes, retries, and offline notices automatically.
+
+**Reference:**
+See [Incremental Persistence](https://pantrykit.novlabs.cc/docs/form/persist/) for the `IngredientRowCodec` and `Persist.field` signatures, or [Testing & Fact Replay](https://pantrykit.novlabs.cc/docs/form/testing/) to replay `FormFact` logs deterministically.
 
 ---
 
@@ -1204,6 +1536,9 @@ export const RecipeForm = Recipe.pipe(
 Source: https://pantrykit.novlabs.cc/docs/form/fields-and-lifecycle/
 
 #### Creating and configuring a form
+
+**Visual guide:**
+See [Server Merges, Validation Timing & Async Checks](https://pantrykit.novlabs.cc/docs/form/guides/sync-and-validation/) for interactive `keepLocalEdit`, `revealIssues`, and debounced check cancellation diagrams, and [Dynamic Lists, Tagged Unions & Incremental Saves](https://pantrykit.novlabs.cc/docs/form/guides/lists-unions-and-persist/) for keyed rows and `Field.variant`.
 
 `Form.make(schema, options?)` returns a scoped `FormApi` holding the reactive `FormModel` (with monotonic `revision`), path-indexed notifiers, async check fibers, and submit orchestration.
 
@@ -1336,6 +1671,9 @@ Source: https://pantrykit.novlabs.cc/docs/form/persist/
 
 `@pantrykit/form/persist` lets you save changed rows or single fields independently and acknowledge accepted writes via `commitAt`. Remaining unsubmitted edits stay dirty.
 
+**Visual guide:**
+Try the interactive `'none'` / `'submit'` / `'live'` row-saving comparison in [Dynamic Lists, Tagged Unions & Incremental Saves](https://pantrykit.novlabs.cc/docs/form/guides/lists-unions-and-persist/).
+
 #### Why incremental persistence?
 
 Full-form submit forces users to finish every row before anything can be saved, and clears the whole form's dirty state together. With incremental persistence, saving one finished ingredient sends only that row's diff and calls `commitAt` on it — unfinished draft rows stay untouched and visibly dirty until ready.
@@ -1357,11 +1695,94 @@ Full-form submit forces users to finish every row before anything can be saved, 
 
 ---
 
+### Windows, Drawers, <Activity> & Close Guards
+
+Source: https://pantrykit.novlabs.cc/docs/place/guides/lifecycles-and-guards/
+
+A router answers *which URL is active*. `@pantrykit/place` answers *which windows, drawers, and pages are alive right now — and which ones are allowed to close*.
+
+#### 1. `Open`, `Hidden`, and `Closed` across hide modes
+
+Switch between `hide="activity"`, `hide="unmount"`, and `hide="keep"` below, then step through minimizing and closing to see what survives and what stops.
+
+##### Choosing the right `<PlaceHost>` hide mode
+
+| Mode | DOM & scroll when hidden | `useBeforeClose` | `guardClose` | Best for |
+| --- | --- | --- | --- | --- |
+| `hide="activity"` | Preserved via React 19 `<Activity>` | Removed | **Armed** | Multi-tab workspaces, docked editors, expensive scroll lists |
+| `hide="unmount"` | Unmounted (lower memory) | Removed | **Armed** | Occasional drawers/modals with Effect-scoped drafts |
+| `hide="keep"` | Stay mounted & visible | **Armed** | **Armed** | Always-live panels or custom CSS transitions |
+
+##### Groups: multi-slot vs. exclusive
+
+- `defineGroup('window')` lets multiple slots (`doc-1`, `doc-2`) coexist open or minimized.
+- `defineGroup('page', { exclusive: true })` keeps a single active slot — calling `requestOpen` on another route runs `guardClose` on the outgoing page before replacing it.
+
+#### 2. Splitting `props` vs. `state` in `defineController`
+
+Try switching tabs (`edit` ↔ `history`) versus opening a different document (`doc-1` → `doc-2`) while `dirty` is enabled.
+
+- **Mutable `state` (`tab`, `filter`, `sort`)** updates in place through `Atom.set` / `AtomRegistry` — the `PlaceScope`, `serial`, and unsaved `Form.make` draft stay intact.
+- **Immutable `props` (`id`)** defines identity — changing it consults `guardClose` and rotates to a fresh `PlaceScope`.
+- **Gate expensive derived atoms** with `whenActive(active, source, fallback)` so hidden controllers stop recomputing until revealed again.
+- **Test headlessly** by opening `Controller.open(scope, params)` with `AtomRegistry.make()` inside Effect without React or a DOM.
+
+**Next step:**
+See [Wiring Data, Form & Place Together](https://pantrykit.novlabs.cc/docs/place/guides/data-presence-and-architecture/) to connect runs, toast suppression, and forms cleanly.
+
+---
+
+### Wiring Data, Form & Place Together
+
+Source: https://pantrykit.novlabs.cc/docs/place/guides/data-presence-and-architecture/
+
+When a user saves inside a window or drawer, three things need to stay in sync: **don't show a toast while the window is right in front of them**, **show a toast the moment they minimize**, and **cancel unfinished work if they intentionally close the window**. `@pantrykit/place/data` handles that cleanly with two separate pieces.
+
+#### 1. `placeRunsPlugin()` vs. `syncPlaceRuns(Data)`
+
+A common mistake is expecting `placeRunsPlugin()` to mute toasts by itself. Step through **Visible**, **Minimized**, and **Closed** below to see which piece owns each job.
+
+| Piece | Installed where | Responsibility |
+| --- | --- | --- |
+| `placeRunsPlugin()` | `Api.service(..., { plugins })` | Stamps `CurrentPlace.origin` onto started runs and cancels queued/active runs on close when `cancelOnClose: true`. Does **not** suppress toasts. |
+| `syncPlaceRuns(Data)` | App scope (`Effect.scoped` / layer) | Calls `runs.show(run)` while the run's origin is visible so `Plugins.notices` quiets duplicate toasts, releases suppression on hide/close, and exposes `PlaceRunTracker`. |
+| `trackKey` | `mutation.start(input, { trackKey })` | Isolates per-row or per-item status inside `tracker.latestFor(origin, matcher)` so one row's error does not hide another's. |
+| `usePlaceMutation` | Inside React (`@pantrykit/place/react`) | Wraps `bind(Data, runtime).useMutation(...)` to stamp `origin: scope.origin` and apply `cancelOnClose` automatically. |
+
+#### 2. Full-stack blueprint
+
+Keep every layer focused on one job:
+
+1. **Data service (`@pantrykit/data`):** declares `staleTime`, `gcTime`, typed `Api.tag`s, `serial` lanes, `optimistic` edits, and `placeRunsPlugin()`.
+2. **Controller (`defineController`):** runs inside `PlaceScope`, owns `Form.make`, streams snapshots via `form.sourceStream(getTodo.watch(props.id))`, protects drafts with `guardClose`, and binds services once in `form.bindSubmit(...)`.
+3. **App bridge (`syncPlaceRuns(Data)` + `Plugins.notices`):** coordinates toast suppression and background notifications outside any component.
+4. **React View (`<PlaceHost>` + hooks):** renders `useController`, reads cached server state directly via `useQuery` + `useRefresh`, binds fields via `useTextField` / `useField`, and triggers saves via `useSubmit(ctrl.submit)`.
+
+```ts
+// App scope: wire presence bridge once alongside notices.
+const tracker = yield* syncPlaceRuns(Data, {
+  keepSuccess: '2 seconds',
+  keepFailure: '5 minutes',
+});
+const notices = yield* Plugins.notices(Data, { when: () => true });
+
+// Inside a controller or React component, inspect scoped run status:
+const latest = tracker.latestFor(scope.origin, saveTodo);
+```
+
+**End-to-end runnable code:**
+Read the full compiled controller + hooks app in [Architecture: Hooks vs. Controllers](https://pantrykit.novlabs.cc/docs/architecture/) or the [Full-Stack Example](https://pantrykit.novlabs.cc/docs/pantrykit/examples/).
+
+---
+
 ### Groups, Guards & Controllers
 
 Source: https://pantrykit.novlabs.cc/docs/place/groups-and-controllers/
 
 #### Mental model: open, hidden, closed
+
+**Visual guide:**
+Explore `<PlaceHost>` hide modes, `guardClose` vs. `useBeforeClose`, and `props` vs. `state` rotation interactively in [Windows, Drawers, `<Activity>` & Close Guards](https://pantrykit.novlabs.cc/docs/place/guides/lifecycles-and-guards/).
 
 Every UI opening (window, drawer, modal, or exclusive page) moves through three distinct states:
 
@@ -1457,6 +1878,9 @@ If `createHosts`'s resolver fails (`died`), `<PlaceHost>` clears the failed reso
 Source: https://pantrykit.novlabs.cc/docs/place/data/
 
 `@pantrykit/place/data` is a React-free bridge connecting `Place` visibility and closing with `@pantrykit/data` runs and `Plugins.notices`.
+
+**Visual guide:**
+Step through visible, minimized, and closed toast suppression handoffs in [Wiring Data, Form & Place Together](https://pantrykit.novlabs.cc/docs/place/guides/data-presence-and-architecture/).
 
 #### Canonical example
 

@@ -1,0 +1,45 @@
+---
+title: "Windows, Drawers, <Activity> & Close Guards"
+description: Visual guide to Place's open/hidden/closed lifecycle, React 19 Activity hide modes, guardClose vs. useBeforeClose, and props/state splits in defineController.
+---
+
+import {
+  ControllerSplitVisual,
+  PlaceLifecycleVisual,
+} from '../../../../../components/guides/PlaceGuideVisuals.tsx';
+
+A router answers *which URL is active*. `@pantrykit/place` answers *which windows, drawers, and pages are alive right now — and which ones are allowed to close*.
+
+## 1. `Open`, `Hidden`, and `Closed` across hide modes
+
+Switch between `hide="activity"`, `hide="unmount"`, and `hide="keep"` below, then step through minimizing and closing to see what survives and what stops.
+
+<PlaceLifecycleVisual client:visible />
+
+### Choosing the right `<PlaceHost>` hide mode
+
+| Mode | DOM & scroll when hidden | `useBeforeClose` | `guardClose` | Best for |
+| --- | --- | --- | --- | --- |
+| `hide="activity"` | Preserved via React 19 `<Activity>` | Removed | **Armed** | Multi-tab workspaces, docked editors, expensive scroll lists |
+| `hide="unmount"` | Unmounted (lower memory) | Removed | **Armed** | Occasional drawers/modals with Effect-scoped drafts |
+| `hide="keep"` | Stay mounted & visible | **Armed** | **Armed** | Always-live panels or custom CSS transitions |
+
+### Groups: multi-slot vs. exclusive
+
+- `defineGroup('window')` lets multiple slots (`doc-1`, `doc-2`) coexist open or minimized.
+- `defineGroup('page', { exclusive: true })` keeps a single active slot — calling `requestOpen` on another route runs `guardClose` on the outgoing page before replacing it.
+
+## 2. Splitting `props` vs. `state` in `defineController`
+
+Try switching tabs (`edit` ↔ `history`) versus opening a different document (`doc-1` → `doc-2`) while `dirty` is enabled.
+
+<ControllerSplitVisual client:visible />
+
+- **Mutable `state` (`tab`, `filter`, `sort`)** updates in place through `Atom.set` / `AtomRegistry` — the `PlaceScope`, `serial`, and unsaved `Form.make` draft stay intact.
+- **Immutable `props` (`id`)** defines identity — changing it consults `guardClose` and rotates to a fresh `PlaceScope`.
+- **Gate expensive derived atoms** with `whenActive(active, source, fallback)` so hidden controllers stop recomputing until revealed again.
+- **Test headlessly** by opening `Controller.open(scope, params)` with `AtomRegistry.make()` inside Effect without React or a DOM.
+
+:::tip[Next step]
+See [Wiring Data, Form & Place Together](/docs/place/guides/data-presence-and-architecture/) to connect runs, toast suppression, and forms cleanly.
+:::

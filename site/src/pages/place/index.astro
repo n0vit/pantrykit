@@ -45,6 +45,21 @@ const features: ReadonlyArray<{
   },
 ];
 
+const guides = [
+  {
+    kicker: 'Visual guide · 01',
+    title: 'Windows, Drawers, <Activity> & Close Guards',
+    text: 'Interactive open/hidden/closed matrix, hide modes, guardClose vs. useBeforeClose, and props/state splits.',
+    href: '/docs/place/guides/lifecycles-and-guards/',
+  },
+  {
+    kicker: 'Visual guide · 02',
+    title: 'Wiring Data, Form & Place Together',
+    text: 'Understand placeRunsPlugin vs. syncPlaceRuns, toast suppression handoffs, trackKey, and the full-stack blueprint.',
+    href: '/docs/place/guides/data-presence-and-architecture/',
+  },
+] as const;
+
 const tabs: ReadonlyArray<CodeTab> = [
   { id: 'react', label: 'React 19 Host', file: 'WindowFrame.tsx', lang: 'tsx', code: placeReactTab },
   { id: 'views', label: 'Scoped Controllers', file: 'doc-controller.ts', code: placeViewsTab },
@@ -116,6 +131,26 @@ const tabs: ReadonlyArray<CodeTab> = [
         <h2>Synchronous core, React 19 hosts, and Data presence.</h2>
       </div>
       <CodeTabs id="place-tabs" tabs={tabs} />
+    </div>
+  </section>
+
+  <section class="section" style="padding-top:0">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow">Deep-dive guides</span>
+        <h2>Learn how to use Pantry Place well</h2>
+        <p>Visual lifecycle diagrams and practical patterns for React 19 windows, drawers, and routes.</p>
+      </div>
+      <div class="guide-grid two">
+        {guides.map((g) => (
+          <a class="card mist guide-card" href={g.href}>
+            <span class="kicker">{g.kicker}</span>
+            <h3>{g.title}</h3>
+            <p>{g.text}</p>
+            <span class="guide-link">Open guide →</span>
+          </a>
+        ))}
+      </div>
     </div>
   </section>
 

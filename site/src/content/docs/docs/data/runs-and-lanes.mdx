@@ -5,6 +5,10 @@ description: Detached mutation runs, RunResult state matching, shared serial lan
 
 Every mutation invocation creates a tracked `Run` recorded on `Data.runs`.
 
+:::tip[Visual guide]
+See [Serial Lanes, Dedupe & Detached Runs](/docs/data/guides/lanes-and-runs/) to compare race conditions, shared FIFO tag lanes, ref-counted deduplication, and detached unmounted saves interactively.
+:::
+
 - **Direct call `saveTodo(input)`:** executes inside the caller's fiber and cancels if that fiber is interrupted.
 - **Detached run `saveTodo.start(input, meta?)` / `useMutation(saveTodo)`:** runs on the service scope so saves finish and update the cache even after the originating component unmounts.
 - **Why `serial` lanes matter:** when two rapid clicks fire `saveTodo` and `toggleTodo` for the same record, overlapping HTTP requests can arrive out of order and leave stale server state. Returning `Todo.at(id)` from `serial` queues writes for that record in FIFO order while unrelated IDs run in parallel.

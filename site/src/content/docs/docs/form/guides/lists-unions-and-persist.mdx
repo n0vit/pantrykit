@@ -1,0 +1,48 @@
+---
+title: "Dynamic Lists, Tagged Unions & Incremental Saves"
+description: Visual guide to stable RowKey list identities, Field.variant tagged-union guards, and Persist.list incremental commitAt policies.
+---
+
+import {
+  IncrementalPersistVisual,
+  KeyedRowsVisual,
+} from '../../../../../components/guides/FormGuideVisuals.tsx';
+
+Complex editors combine dynamic arrays, discriminated unions, and per-row saving. This guide shows how Pantry Form avoids index-shift bugs, prevents stale-branch writes, and saves finished rows without blocking unfinished drafts.
+
+## 1. Stable `RowKey`s & tagged unions
+
+Toggle between **Index keys (bug)** and **`FormSchema.rows (RowKey)`**, delete row 0 (`Pasta`), and then click step 3 to test `Field.variant`.
+
+<KeyedRowsVisual client:visible />
+
+- **Lists (`FormSchema.rows` + `rowEditsOf`):** every row receives an opaque `RowKey`. `Field.row(list, key)` keeps local edits and `RowCheck` issues glued to the right record even after deletes or drag-reordering.
+- **Tagged unions (`Field.variant`):** open optional unions with `Field.some(note)` and narrow to one branch with `Field.variant(..., 'Manual')`. Writes targeting the inactive branch are guarded automatically.
+- **Select-or-create (`PickOrNew`):** model dropdowns that switch cleanly between picking an existing entity and drafting a brand-new one.
+
+```ts
+const rows = rowEditsOf(form.field('ingredients'));
+const key = rows.add({ id: Option.none(), name: Option.some('Basil'), grams: Option.some(10) }, {});
+yield* form.edit(Field.at(Field.row(form.field('ingredients'), key), 'name'), Option.some('Fresh Basil'));
+
+const manualText = Field.at(Field.variant(Field.some(form.field('note')), 'Manual'), 'text');
+yield* form.edit(manualText, Option.some('Simmer slowly'));
+```
+
+## 2. Incremental persistence (`Persist.list` & `Persist.field`)
+
+Full-form submit forces users to finish every single draft row before saving anything. `Persist.list` computes `Persist.diff`, sends only valid changed rows, and calls `commitAt` on accepted writes.
+
+<IncrementalPersistVisual client:visible />
+
+| Policy | When writes fire | Typical screen |
+| --- | --- | --- |
+| `'none'` | Only on full `form.submit()` | Short dialogs, create-new wizards |
+| `'submit'` | Buffered until `listPersist.flush` | Multi-row editors with an explicit Save button |
+| `'live'` | Immediately as valid edits happen | Settings panels, spreadsheet-like ingredient tables |
+
+For production apps using `@pantrykit/data`, pass a custom `runner` (or wire `write.add` / `write.update` / `write.remove` straight to your `Data.mutation` handles) so incremental row writes inherit `serial` lanes, retries, and offline notices automatically.
+
+:::tip[Reference]
+See [Incremental Persistence](/docs/form/persist/) for the `IngredientRowCodec` and `Persist.field` signatures, or [Testing & Fact Replay](/docs/form/testing/) to replay `FormFact` logs deterministically.
+:::
